@@ -4,6 +4,7 @@ on:
     push:
         branches:
             - dev
+            - listen-together
     workflow_dispatch:
     workflow_call:
         inputs:
@@ -21,16 +22,17 @@ permissions:
 
 jobs:
     checks:
-        if: inputs.ref != '' || github.ref == 'refs/heads/dev'
+        if: inputs.ref != '' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/listen-together'
         uses: ./.github/workflows/ci.yml
         with:
             ref: ${{ inputs.ref || github.sha }}
+            branch: ${{ inputs.ref && 'dev' || github.ref_name }}
             force_build: ${{ inputs.ref != '' || github.event_name == 'workflow_dispatch' }}
 
     build:
-        name: Build signed dev artifacts
+        name: Build signed ${{ inputs.ref && 'dev' || github.ref_name }} artifacts
         concurrency:
-            group: mod-build-dev
+            group: mod-build-${{ inputs.ref && 'dev' || github.ref_name }}
             cancel-in-progress: true
         outputs:
             artifact: ${{ steps.upload.outputs.artifact-id }}
@@ -41,7 +43,7 @@ jobs:
         env:
             NO_COLOR: 1
             BUILD_SHA: ${{ inputs.ref || github.sha }}
-            BUILD_BRANCH: dev
+            BUILD_BRANCH: ${{ inputs.ref && 'dev' || github.ref_name }}
 
         steps:
             - name: Download checked Git pack
@@ -147,7 +149,7 @@ jobs:
               id: upload
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: dev-${{ env.BUILD_SHA }}-${{ github.run_attempt }}
+                  name: ${{ env.BUILD_BRANCH }}-${{ env.BUILD_SHA }}-${{ github.run_attempt }}
                   if-no-files-found: error
                   compression-level: 0
                   retention-days: 1
@@ -164,10 +166,11 @@ jobs:
         permissions:
             contents: write
         concurrency:
-            group: mod-publish-dev
+            group: mod-publish-${{ inputs.ref && 'dev' || github.ref_name }}
             cancel-in-progress: false
         env:
             BUILD_SHA: ${{ inputs.ref || github.sha }}
+            BUILD_BRANCH: ${{ inputs.ref && 'dev' || github.ref_name }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:

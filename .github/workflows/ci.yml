@@ -9,19 +9,23 @@ on:
                 description: Full commit SHA to check
                 required: true
                 type: string
+            branch:
+                description: Branch for the signed preview build
+                type: string
+                default: dev
             force_build:
-                description: Always package the current dev head for Spoof or manual builds
+                description: Always package the current branch head for Spoof or manual builds
                 type: boolean
                 default: false
         outputs:
             checkout_artifact:
-                description: Artifact ID of the checked commit for the Windows dev build
+                description: Artifact ID of the checked commit for the Windows branch build
                 value: ${{ jobs.checks.outputs.checkout_artifact }}
             native_manifest:
-                description: Native input keys and unsigned SHA-256 from the verified dev release
+                description: Native input keys and unsigned SHA-256 from the verified branch release
                 value: ${{ jobs.checks.outputs.native_manifest }}
             build:
-                description: Whether the checked dev commit needs a Windows build
+                description: Whether the checked commit needs a Windows build
                 value: ${{ jobs.checks.outputs.build }}
 
 permissions:
@@ -56,11 +60,12 @@ jobs:
                   node-version: 24
                   package-manager-cache: false
 
-            - name: Find verified dev comparison base
+            - name: Find verified branch comparison base
               id: published
               if: inputs.ref != ''
               env:
                   GH_TOKEN: ${{ github.token }}
+                  BUILD_BRANCH: ${{ inputs.branch }}
               run: node toolset/ci/branchRelease.js --base
 
             - name: Determine scope and check JavaScript syntax
@@ -156,15 +161,17 @@ jobs:
               if: inputs.ref != ''
               env:
                   GH_TOKEN: ${{ github.token }}
+                  BUILD_BRANCH: ${{ inputs.branch }}
                   BUILD_SHA: ${{ inputs.ref }}
                   FORCE_BUILD: ${{ inputs.force_build }}
                   CI_BASE: ${{ steps.published.outputs.base }}
               run: |
                   # The checkout may be stale by the time the checks finish.
-                  head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)
+                  branch=${BUILD_BRANCH:-dev}
+                  head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)
                   if [ "$head" != "$BUILD_SHA" ]; then
                     echo 'build=false' >> "$GITHUB_OUTPUT"
-                    echo 'Skipping superseded dev commit.' >> "$GITHUB_STEP_SUMMARY"
+                    echo "Skipping superseded $branch commit." >> "$GITHUB_STEP_SUMMARY"
                   elif [ "$FORCE_BUILD" = true ]; then
                     echo 'build=true' >> "$GITHUB_OUTPUT"
                   else
