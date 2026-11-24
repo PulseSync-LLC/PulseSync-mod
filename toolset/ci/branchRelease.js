@@ -4,7 +4,9 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { github, digest, downloadAsset, replaceAssets } = require('./githubAssets.js');
 
-const tag = 'branch-dev';
+const branch = process.env.BUILD_BRANCH ?? 'dev';
+if (branch !== 'dev' && branch !== 'listen-together') throw new Error('Unsupported branch for preview publication.');
+const tag = `branch-${branch}`;
 const files = ['app.asar.zst', 'app.asar.unpacked.zip'];
 const tagPath = `git/refs/tags/${tag}`;
 const getTag = async () => (await github(`git/ref/tags/${tag}`, { optional: true }))?.object.sha;
@@ -14,7 +16,7 @@ async function readMetadata(release) {
     if (!release || release.draft || !release.prerelease || release.tag_name !== tag) return null;
     const metadata = JSON.parse(await downloadAsset(release, 'build.json'));
     if (
-        metadata.branch !== 'dev' ||
+        metadata.branch !== branch ||
         !/^[a-f0-9]{40}$/.test(metadata.commit) ||
         !metadata.version ||
         !metadata.yandexMusicVersion ||
@@ -73,7 +75,7 @@ async function reportBase() {
             native[name] = { key: entry.key, sha256: entry.sha256 };
         }
     }
-    console.log(`Dev comparison base: ${base ?? 'full tree'}`);
+    console.log(`${branch} comparison base: ${base ?? 'full tree'}`);
     await appendFile(process.env.GITHUB_OUTPUT, `base=${base ?? ''}\nnative_manifest=${JSON.stringify(native)}\n`);
 }
 
@@ -86,7 +88,7 @@ function checkoutSha() {
 async function prepare() {
     const sha = checkoutSha();
     const metadata = JSON.parse(await readFile('build.json'));
-    if (metadata.commit !== sha || metadata.branch !== 'dev') throw new Error('Unexpected build metadata.');
+    if (metadata.commit !== sha || metadata.branch !== branch) throw new Error('Unexpected build metadata.');
     const archive = path.resolve('builds/latest/app.asar');
     await require('../utils/unpackedZip.js').packUnpackedZip(`${archive}.unpacked`, `${archive}.unpacked.zip`, { includeRoot: true });
     await require('./windowsNative.js').verifyWindowsPackage(archive, { dev: true });
@@ -98,16 +100,16 @@ async function prepare() {
 
 async function publish() {
     const sha = checkoutSha();
-    const currentHead = async () => (await github('git/ref/heads/dev')).object.sha;
+    const currentHead = async () => (await github(`git/ref/heads/${branch}`)).object.sha;
     if ((await currentHead()) !== sha) {
-        console.log('Skipping publication because dev has moved to a newer commit.');
+        console.log(`Skipping publication because ${branch} has moved to a newer commit.`);
         return;
     }
     const rawMetadata = await readFile('builds/latest/build.json');
     const metadata = JSON.parse(rawMetadata);
     if (
         metadata.commit !== sha ||
-        metadata.branch !== 'dev' ||
+        metadata.branch !== branch ||
         metadata.version !== require('../../package.json').version ||
         metadata.yandexMusicVersion !== require('../../src/package.json').version
     )
@@ -123,7 +125,7 @@ async function publish() {
     if (release) {
         if (!release.prerelease || release.draft) throw new Error('Expected a published development prerelease.');
     } else {
-        release = await github('releases', { method: 'POST', json: { tag_name: tag, target_commitish: sha, name: 'dev', prerelease: true } });
+        release = await github('releases', { method: 'POST', json: { tag_name: tag, target_commitish: sha, name: branch, prerelease: true } });
         previousTag = await getTag();
     }
     await replaceAssets(
@@ -158,7 +160,7 @@ async function publish() {
     await appendFile(
         process.env.GITHUB_STEP_SUMMARY,
         [
-            `### Dev · ${metadata.version} · Яндекс Музыка ${metadata.yandexMusicVersion}`,
+            `### ${branch} · ${metadata.version} · Яндекс Музыка ${metadata.yandexMusicVersion}`,
             '',
             `Коммит \`${sha}\` опубликован. Подписи и SHA-256 проверены.`,
             '',
