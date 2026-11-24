@@ -12292,14 +12292,19 @@
                 return { phonoteka_source: e };
             }
             // for PulseSync: BEGIN project Ynison playback status independently of the queue
-            function getYnisonPlaybackStatus(playback, fallbackPaused, deviceId) {
+            function getYnisonPlaybackStatus(playback, fallbackPaused, deviceId, localSnapshot = false) {
                 const { playerState, queueState } = playback.state;
                 const duration = rK(playback);
-                const progress = 1000 * Math.floor(playerState.progress.value.position);
+                const paused = rx(playback, fallbackPaused);
+                // for PulseSync: BEGIN preserve precise position in local Ynison snapshots
+                const pendingPosition = queueState.currentEntity.value?.positionSec;
+                const position = localSnapshot && paused && Number.isFinite(pendingPosition) ? pendingPosition : playerState.progress.value.position;
+                const progress = localSnapshot ? Math.round(1000 * position) : 1000 * Math.floor(position);
+                // for PulseSync: END preserve precise position in local Ynison snapshots
                 return {
                     duration_ms: duration,
                     progress_ms: queueState.currentEntity.value?.context.data.type !== ea.K.Generative && progress < duration ? progress : 0,
-                    paused: rx(playback, fallbackPaused),
+                    paused,
                     playback_speed: playerState.speed.value,
                     version: (0, w.fD)(deviceId),
                 };
@@ -12636,7 +12641,7 @@
                                     let i = a.findLast((e) => String(r.entity.data.meta.id) === e.playable_id);
                                     return i ? [i] : [];
                                 })({ playback: u, playableList: P, firstNotPlayedVibeEntity: b }),
-                                x = getYnisonPlaybackStatus(u, m.paused, c),
+                                x = getYnisonPlaybackStatus(u, m.paused, c, h.localSnapshot),
                                 T = ((e) => {
                                     var t, a;
                                     let r = null == (t = e.state.queueState.currentEntity.value) ? void 0 : t.context;
@@ -12733,7 +12738,13 @@
                             const current = queueState.currentEntity.value;
                             const context = current?.context;
                             const remote = this.ynisonStateController.state.player_state;
-                            const snapshot = { canRestore: this.variables.shouldApplyState, volume: playerState.exponentVolume.value };
+                            const snapshot = {
+                                canRestore: this.variables.shouldApplyState,
+                                // for PulseSync: BEGIN expose actual native status in local Ynison snapshots
+                                playbackStatus: playerState.status.value,
+                                // for PulseSync: END expose actual native status in local Ynison snapshots
+                                volume: playerState.exponentVolume.value,
+                            };
                             if (!current) return snapshot;
                             const readPlayerState = () => this.updateYnisonState({ localSnapshot: true, useWaveQueue: true, useYnisonStatus: false })?.player_state;
                             return {
@@ -12757,7 +12768,7 @@
                                     context?.data?.seeds,
                                     remote.player_queue_inject_optional,
                                 ],
-                                status: getYnisonPlaybackStatus(this.playback, remote.status.paused, this.deviceConfig.info.device_id),
+                                status: getYnisonPlaybackStatus(this.playback, remote.status.paused, this.deviceConfig.info.device_id, true),
                                 get playerState() {
                                     return readPlayerState();
                                 },
@@ -13621,7 +13632,10 @@
                         ? { status: L.N.BLOCKED, blockingPlaybackId: r }
                         : { status: L.N.UNBLOCKED };
                 }
-                callIfUnblocked(e, t) {
+                // for PulseSync: BEGIN block listener controls at the native public playback boundary
+                callIfUnblocked(e, t, operation) {
+                    if ((void 0 === t || t === T.MAIN) && Date.now() < window.__pulseSyncListeningLockUntil && operation !== 'volume') return Promise.resolve();
+                    // for PulseSync: END block listener controls at the native public playback boundary
                     let { status: a, blockingPlaybackId: r } = this.checkPlaybackBlockingStatus(t);
                     return a === L.N.UNBLOCKED
                         ? e()
@@ -13765,11 +13779,15 @@
                 }
                 setExponentVolume(e, t) {
                     let a = this.playbackController.getPlayback(t);
-                    return this.playbackController.callIfUnblocked(() => a.setExponentVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t);
+                    // for PulseSync: BEGIN keep local listening volume controls available
+                    return this.playbackController.callIfUnblocked(() => a.setExponentVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t, 'volume');
+                    // for PulseSync: END keep local listening volume controls available
                 }
                 setVolume(e, t) {
                     let a = this.playbackController.getPlayback(t);
-                    return this.playbackController.callIfUnblocked(() => a.setVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t);
+                    // for PulseSync: BEGIN keep local listening volume controls available
+                    return this.playbackController.callIfUnblocked(() => a.setVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t, 'volume');
+                    // for PulseSync: END keep local listening volume controls available
                 }
                 setSpeed(e, t) {
                     let a = this.playbackController.getPlayback(t);
@@ -13785,19 +13803,27 @@
                 }
                 increaseExponentVolume(e, t) {
                     let a = this.playbackController.getPlayback(t);
-                    return this.playbackController.callIfUnblocked(() => a.increaseExponentVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t);
+                    // for PulseSync: BEGIN keep local listening volume controls available
+                    return this.playbackController.callIfUnblocked(() => a.increaseExponentVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t, 'volume');
+                    // for PulseSync: END keep local listening volume controls available
                 }
                 increaseVolume(e, t) {
                     let a = this.playbackController.getPlayback(t);
-                    return this.playbackController.callIfUnblocked(() => a.increaseVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t);
+                    // for PulseSync: BEGIN keep local listening volume controls available
+                    return this.playbackController.callIfUnblocked(() => a.increaseVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t, 'volume');
+                    // for PulseSync: END keep local listening volume controls available
                 }
                 decreaseVolume(e, t) {
                     let a = this.playbackController.getPlayback(t);
-                    return this.playbackController.callIfUnblocked(() => a.decreaseVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t);
+                    // for PulseSync: BEGIN keep local listening volume controls available
+                    return this.playbackController.callIfUnblocked(() => a.decreaseVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t, 'volume');
+                    // for PulseSync: END keep local listening volume controls available
                 }
                 decreaseExponentVolume(e, t) {
                     let a = this.playbackController.getPlayback(t);
-                    return this.playbackController.callIfUnblocked(() => a.decreaseExponentVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t);
+                    // for PulseSync: BEGIN keep local listening volume controls available
+                    return this.playbackController.callIfUnblocked(() => a.decreaseExponentVolume(e).catch((e) => (a.hooks.afterError.promise(e), 0)), t, 'volume');
+                    // for PulseSync: END keep local listening volume controls available
                 }
                 moveForward(e, t) {
                     let a = this.playbackController.getPlayback(e);
