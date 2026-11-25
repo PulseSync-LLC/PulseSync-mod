@@ -11962,7 +11962,10 @@
                                 let e = this.playback.state.playerState.status.value,
                                     t = e === L.MT.PLAYING,
                                     a = Math.abs(this.playback.state.playerState.progress.value.position - r);
-                                if ((t && a > w.O5) || e === L.MT.IDLE) return this.playback.setProgress(r).then(() => Promise.resolve());
+                                // for PulseSync: BEGIN reduce drift only while following a listening room
+                                const listening = window.pulseSyncListeningRole === 'listener' && performance.now() < window.__pulseSyncListeningLockUntil;
+                                if ((t && a > (listening ? 0.2 : w.O5)) || e === L.MT.IDLE) return this.playback.setProgress(r).then(() => Promise.resolve());
+                                // for PulseSync: END reduce drift only while following a listening room
                                 let {
                                     currentEntity: { value: i },
                                 } = this.playback.state.queueState;
@@ -12303,7 +12306,9 @@
                 // for PulseSync: END preserve precise position in local Ynison snapshots
                 return {
                     duration_ms: duration,
-                    progress_ms: queueState.currentEntity.value?.context.data.type !== ea.K.Generative && progress < duration ? progress : 0,
+                    progress_ms: localSnapshot
+                        ? (duration > 0 ? Math.min(duration, Math.max(0, progress)) : 0)
+                        : (queueState.currentEntity.value?.context.data.type !== ea.K.Generative && progress < duration ? progress : 0),
                     paused,
                     playback_speed: playerState.speed.value,
                     version: (0, w.fD)(deviceId),
@@ -12708,6 +12713,9 @@
                         });
                         if (e?.localSnapshot) return t;
                         this.ynisonStateController.updateState({ newState: t, skipVersionCompare: !0, trigger: 'YnisonPlugin' });
+                        // for PulseSync: BEGIN notify listening runtime after native playback changes
+                        window.dispatchEvent(new Event('pulsesync:local-playback-change'));
+                        // for PulseSync: END notify listening runtime after native playback changes
                     };
                     if (e?.localSnapshot) return update();
                     setTimeout(update, 0);
@@ -12738,12 +12746,19 @@
                             const current = queueState.currentEntity.value;
                             const context = current?.context;
                             const remote = this.ynisonStateController.state.player_state;
+                            // for PulseSync: BEGIN identify private local tracks before sharing playback
+                            const isLocalTrack = (entry) => ['UGC', 'OWN_REPLACED_TO_UGC'].includes(entry?.entity.data.meta.trackSource);
+                            const readLocalTrackIds = () => queueState.entityList.value.filter(isLocalTrack).map((entry) => String(entry.entity.data.meta.id));
+                            // for PulseSync: END identify private local tracks before sharing playback
                             const snapshot = {
                                 canRestore: this.variables.shouldApplyState,
                                 // for PulseSync: BEGIN expose actual native status in local Ynison snapshots
                                 playbackStatus: playerState.status.value,
                                 // for PulseSync: END expose actual native status in local Ynison snapshots
                                 volume: playerState.exponentVolume.value,
+                                // for PulseSync: BEGIN identify current private local track
+                                localTrackId: isLocalTrack(current) ? String(current.entity.data.meta.id) : null,
+                                // for PulseSync: END identify current private local track
                             };
                             if (!current) return snapshot;
                             const readPlayerState = () => this.updateYnisonState({ localSnapshot: true, useWaveQueue: true, useYnisonStatus: false })?.player_state;
@@ -12769,6 +12784,11 @@
                                     remote.player_queue_inject_optional,
                                 ],
                                 status: getYnisonPlaybackStatus(this.playback, remote.status.paused, this.deviceConfig.info.device_id, true),
+                                // for PulseSync: BEGIN identify private queue tracks lazily
+                                get localTrackIds() {
+                                    return readLocalTrackIds();
+                                },
+                                // for PulseSync: END identify private queue tracks lazily
                                 get playerState() {
                                     return readPlayerState();
                                 },
@@ -13634,7 +13654,7 @@
                 }
                 // for PulseSync: BEGIN block listener controls at the native public playback boundary
                 callIfUnblocked(e, t, operation) {
-                    if ((void 0 === t || t === T.MAIN) && Date.now() < window.__pulseSyncListeningLockUntil && operation !== 'volume') return Promise.resolve();
+                    if ((void 0 === t || t === T.MAIN) && performance.now() < window.__pulseSyncListeningLockUntil && operation !== 'volume') return Promise.resolve();
                     // for PulseSync: END block listener controls at the native public playback boundary
                     let { status: a, blockingPlaybackId: r } = this.checkPlaybackBlockingStatus(t);
                     return a === L.N.UNBLOCKED
