@@ -11945,7 +11945,9 @@
                         o.push(() => this.changeOptions(t));
                     }
                     let c = l || (this.variables.stopOnActivityLoss && d) ? e.state.player_state.status : null == (s = e.diff.player_state) ? void 0 : s.status;
-                    return (c && o.push(() => (l && !u ? Promise.resolve() : this.changeStatus(c))), o.exec());
+                    // for PulseSync: BEGIN scope precise seeks to local listening commands
+                    return (c && o.push(() => (l && !u ? Promise.resolve() : this.changeStatus(c, e.options?.pulseSyncListening === true))), o.exec());
+                    // for PulseSync: END scope precise seeks to local listening commands
                 }
                 changeOptions(e) {
                     let t = ry.ynisonToPlayback(e.repeat_mode);
@@ -11955,7 +11957,8 @@
                     let t = !!(Array.isArray(e.playable_indices) && e.playable_indices.length);
                     return (this.playback.setShuffle(t), Promise.resolve());
                 }
-                changeStatus(e) {
+                // for PulseSync: BEGIN scope precise seeks to local listening commands
+                changeStatus(e, listening = false) {
                     let t = new rv(),
                         a = Number(e.playback_speed),
                         r = Number(e.progress_ms) / 1e3;
@@ -11966,10 +11969,7 @@
                                 let e = this.playback.state.playerState.status.value,
                                     t = e === L.MT.PLAYING,
                                     a = Math.abs(this.playback.state.playerState.progress.value.position - r);
-                                // for PulseSync: BEGIN reduce drift only while following a listening room
-                                const listening = window.pulseSyncListeningRole === 'listener' && performance.now() < window.__pulseSyncListeningLockUntil;
                                 if ((t && a > (listening ? 0.2 : w.O5)) || e === L.MT.IDLE) return this.playback.setProgress(r).then(() => Promise.resolve());
-                                // for PulseSync: END reduce drift only while following a listening room
                                 let {
                                     currentEntity: { value: i },
                                 } = this.playback.state.queueState;
@@ -11999,6 +11999,7 @@
                     };
                     return ((this.pendingPlaybackStart = r), this.variables.stopOnActivityLoss) ? Promise.resolve() : r.promise;
                 }
+                // for PulseSync: END scope precise seeks to local listening commands
                 changeContext(e) {
                     var t, a, r;
                     let i = ++this.diagnosticOperationId,
