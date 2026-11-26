@@ -11834,9 +11834,10 @@
                     }
                     // for PulseSync: END track remote Ynison device connection state for mod controls and indicators
                     var t;
-                    if (this.variables.shouldApplyState)
-                        return this.variables.stopOnActivityLoss
-                            ? ((this.pendingStateApplication = this.pendingStateApplication
+                    // for PulseSync: BEGIN expose completion while preserving serialized native Ynison updates
+                    if (this.variables.shouldApplyState) {
+                        const applying = this.variables.stopOnActivityLoss
+                            ? (this.pendingStateApplication = this.pendingStateApplication
                                   .then(async () => {
                                       var t;
                                       !this.destroyed &&
@@ -11847,11 +11848,14 @@
                                   })
                                   .catch((e) => {
                                       this.playback.hooks.afterError.promise(rm('ApplyYnisonStateError', e));
-                                  })),
-                              this.pendingStateApplication)
+                                  }))
                             : this.shouldRestoreMusicAsVibe(e.state) && (null == (t = e.options) ? void 0 : t.isStateForRestore)
-                              ? void this.setDefaultVibeContext(e.state)
+                              ? this.setDefaultVibeContext(e.state)
                               : this.applyYnisonDiff(e);
+                        this.pendingStateApply = Promise.allSettled([this.pendingStateApply, applying]).then(() => {});
+                        return applying;
+                    }
+                    // for PulseSync: END expose completion while preserving serialized native Ynison updates
                 }
                 shouldRestoreMusicAsVibe(e) {
                     var t, a, r, i;
@@ -12003,6 +12007,13 @@
                             this.variables.useWaveQueue &&
                             (null == (r = e.player_state) || null == (a = r.player_queue) || null == (t = a.queue) ? void 0 : t.wave_queue) !== void 0,
                         o = n ? this.getContextParamsWithWaveQueue(e) : this.getContextParams(e);
+                    // for PulseSync: BEGIN load listening queues without inherited shuffle or overlapping audio
+                    const listening =
+                        e.player_state.player_queue.from_optional === 'pulsesync-listening' &&
+                        window.pulseSyncListeningRole === 'listener' &&
+                        performance.now() < window.__pulseSyncListeningLockUntil;
+                    if (listening && o) o.queueParams = { ...o.queueParams, shuffle: false };
+                    // for PulseSync: END load listening queues without inherited shuffle or overlapping audio
                     return o
                         ? (s &&
                               this.emitQueueDiagnosticEvent(o.context.data, {
@@ -12012,8 +12023,9 @@
                                   mode: n ? 'waveQueue' : 'legacy',
                                   snapshot: s,
                               }),
-                          this.playback
-                              .setContext(o)
+                          // for PulseSync: BEGIN stop the old listening stream before replacing its context
+                          (listening ? this.playback.stop().then(() => this.playback.setContext(o)) : this.playback.setContext(o))
+                              // for PulseSync: END stop the old listening stream before replacing its context
                               .then(() => {
                                   if (n) {
                                       var t, a, r, i, s;
@@ -12027,7 +12039,9 @@
                                               : 0;
                                       this.playback.state.queueState.livePlayableIndex.value = n;
                                   }
-                                  return this.playback.stop();
+                                  // for PulseSync: BEGIN preserve the newly loaded listening stream
+                                  return listening ? this.changeOptions(e.player_state.player_queue.options) : this.playback.stop();
+                                  // for PulseSync: END preserve the newly loaded listening stream
                               })
                               .then(() => (this.emitQueueDiagnosticEvent(o.context.data, { operationId: i, timestamp: Date.now(), phase: 'applied' }), !0))
                               .catch(
@@ -12148,6 +12162,20 @@
                         (this.fallbackTypesQueueToVibe = null != s ? s : []));
                     let o = r.on(w.p$.UPDATED, this.onYnisonStateUpdated.bind(this), 'YnisonPlugin');
                     this.unlisteners.push(o);
+                    // for PulseSync: BEGIN expose completion of native Ynison playback updates
+                    const whenPlaybackSettled = async () => {
+                        let pending;
+                        do {
+                            pending = this.pendingStateApply;
+                            await pending;
+                            await this.pendingPlaybackStart?.promise;
+                        } while (pending !== this.pendingStateApply || this.pendingPlaybackStart?.promise);
+                    };
+                    r.whenPlaybackSettled = whenPlaybackSettled;
+                    this.unlisteners.push(() => {
+                        if (r.whenPlaybackSettled === whenPlaybackSettled) delete r.whenPlaybackSettled;
+                    });
+                    // for PulseSync: END expose completion of native Ynison playback updates
                     let l = r.fullState;
                     this.onYnisonStateUpdated({ prevState: l.prevState, state: l.state, diff: l.state });
                 }
