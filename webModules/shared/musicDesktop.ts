@@ -3,6 +3,21 @@ import type { DownloadOperation } from './downloads';
 type Cleanup = () => void;
 type Subscription<Args extends unknown[]> = (listener: (...args: Args) => void) => Cleanup;
 type Snapshot = Record<string, unknown>;
+
+export interface ListeningRoomDetails {
+    roomId: string;
+    connected: boolean;
+    participants: {
+        userId: string;
+        name: string;
+        avatarUrl: string | null;
+        role: 'host' | 'listener';
+        self: boolean;
+        connection: 'online' | 'reconnecting';
+        canTransfer?: boolean;
+        canKick?: boolean;
+    }[];
+}
 type StationResult = { ok?: boolean; reason?: string; [key: string]: unknown };
 
 export type ShortcutsHelperAction = 'status' | 'install' | 'uninstall';
@@ -126,6 +141,13 @@ export type PulseSyncDesktopBridge = {
         reportListeningSource?: (source: unknown) => void;
         reportListeningApplied?: (result: { commandId: string; ok: boolean; source?: unknown }) => void;
         openListeningRoom?: () => void;
+        leaveListeningRoom?: (roomId: string) => Promise<{ ok: boolean; error?: string }>;
+        getListeningRoom?: (roomId: string) => Promise<{ ok: boolean; room?: ListeningRoomDetails }>;
+        changeListeningMember?: (
+            roomId: string,
+            userId: string,
+            action: 'transfer' | 'kick',
+        ) => Promise<{ ok: boolean; error?: string }>;
         onApiRequest: Subscription<[request: Snapshot]>;
         onCurrentTrackRequest: Subscription<[]>;
         reportYnisonState: (state: Snapshot) => void;

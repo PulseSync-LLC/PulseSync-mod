@@ -45,6 +45,8 @@ export type PulseSyncApi = PublicPulseSyncApi &
         clearAddonNotifications: (ownerId: string) => void;
         registerNativeModals: (listener: () => void) => Cleanup;
         getNativeModal: () => NativeModal | undefined;
+        getListeningRoomPanel: typeof import('./features/listening/roomPanel').getListeningRoomPanel;
+        subscribeListeningRoomPanel: typeof import('./features/listening/roomPanel').subscribeListeningRoomPanel;
         clearAddonModals: (ownerId: string) => void;
         getModSetting: (key: unknown) => Promise<unknown>;
         getModSettingSnapshot: (key: unknown) => unknown;

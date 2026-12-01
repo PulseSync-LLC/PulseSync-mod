@@ -9,6 +9,7 @@ import {
     getYnison,
 } from './nativeYnison';
 import { parseFrame } from './protocol';
+import { ListeningRoomPanel } from './roomPanel';
 import type { ListeningFrame } from './protocol';
 import type { ListeningSynchronization } from './nativeYnison';
 
@@ -30,6 +31,7 @@ export function installListeningRuntime(): void {
     let synchronization: ListeningSynchronization = null;
     let allowTakeover = false;
     let button: HTMLSpanElement | undefined;
+    let leavingRoomId: string | null = null;
     let buttonAt = -Infinity;
     let intent = '';
     let scheduled = false;
@@ -56,6 +58,7 @@ export function installListeningRuntime(): void {
         lastSource = null;
         warnedLocalTrack = null;
         clearAddonModals('pulsesync-listening');
+        roomPanel.close();
         publishRole(null);
         generation++;
         reason = null;
@@ -65,7 +68,81 @@ export function installListeningRuntime(): void {
         button?.remove();
         button = undefined;
     };
+    const resumePlayback = () => {
+        try {
+            if (reclaimLocalPlayback()) {
+                allowTakeover = true;
+                reason = null;
+                generation++;
+                roomPanel.close();
+            }
+        } catch {
+            reason = 'device_taken_over';
+            roomPanel.error('Не удалось продолжить воспроизведение на этом устройстве.');
+        }
+    };
+    const roomPanel = new ListeningRoomPanel({
+        getRoom: async (roomId) => desktop.getListeningRoom?.(roomId) ?? { ok: false },
+        leave: () => leaveRoom(),
+        openClient: () => {
+            roomPanel.close();
+            desktop.openListeningRoom?.();
+        },
+        resume: resumePlayback,
+        member: async (roomId, userId, action) =>
+            desktop.changeListeningMember?.(roomId, userId, action) ?? { ok: false },
+    });
+    const openRoom = (anchor?: HTMLElement) => {
+        if (anchor) {
+            roomPanel.toggle(anchor, latest?.roomId ?? null);
+        }
+    };
+    const onRoomClick = (event: Event) => {
+        const anchor = (event as CustomEvent<{ anchor?: unknown }>).detail?.anchor;
+
+        openRoom(anchor instanceof HTMLElement ? anchor : button);
+    };
+    const leaveRoom = () => {
+        const frame = latest;
+        const roomId = frame?.roomId;
+
+        if (
+            !roomId ||
+            frame.canLeave !== true ||
+            leavingRoomId ||
+            !desktop.leaveListeningRoom ||
+            performance.now() - receivedAt >= frame.validForMs
+        ) {
+            return;
+        }
+
+        leavingRoomId = roomId;
+        updateButton(true);
+        void desktop
+            .leaveListeningRoom(roomId)
+            .then((result) => {
+                if (!result.ok) {
+                    throw new Error('Leave failed');
+                }
+            })
+            .catch(() => {
+                if (latest?.roomId !== roomId || disposed) {
+                    return;
+                }
+
+                roomPanel.error('Не удалось выйти из комнаты. Проверьте соединение с PulseSync и попробуйте ещё раз.');
+            })
+            .finally(() => {
+                leavingRoomId = null;
+
+                if (!disposed && latest) {
+                    updateButton(true);
+                }
+            });
+    };
     const updateButton = (force = false) => {
+        roomPanel.sync(latest?.roomId ?? null, leavingRoomId !== null, reason === 'device_taken_over');
+
         if (!force && performance.now() - buttonAt < 1000) {
             return;
         }
@@ -82,28 +159,16 @@ export function installListeningRuntime(): void {
             button = document.createElement('span');
             button.dataset.pulsesyncListening = 'true';
             button.addEventListener('pulsesync:native-control-activate', () => {
-                if (reason === 'device_taken_over') {
-                    try {
-                        if (reclaimLocalPlayback()) {
-                            allowTakeover = true;
-                            reason = null;
-                            generation++;
-                        }
-                    } catch {
-                        reason = 'device_taken_over';
-                    }
-                } else {
-                    desktop.openListeningRoom?.();
-                }
+                openRoom(button);
             });
             target.append(button);
         }
 
-        const label =
-            reason === 'device_taken_over' ? 'Вернуться к совместному прослушиванию' : 'Совместное прослушивание';
+        const label = latest?.roomId ? 'Открыть комнату совместного прослушивания' : 'Совместное прослушивание';
         const control = JSON.stringify({
             kind: 'icon-button',
             icon: 'twoUsers',
+            disabled: leavingRoomId !== null,
             label,
             tooltip: label,
             variant: 'text',
@@ -367,6 +432,7 @@ export function installListeningRuntime(): void {
     const unsubscribe = desktop.onListeningFrame(onFrame);
 
     window.addEventListener('pulsesync:local-playback-change', scheduleProcess);
+    window.addEventListener('pulsesync:listening-room', onRoomClick);
 
     window.addEventListener(
         'pagehide',
@@ -374,6 +440,7 @@ export function installListeningRuntime(): void {
             disposed = true;
             window.clearInterval(timer);
             window.removeEventListener('pulsesync:local-playback-change', scheduleProcess);
+            window.removeEventListener('pulsesync:listening-room', onRoomClick);
             unsubscribe();
             disable();
         },
