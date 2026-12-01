@@ -5,6 +5,9 @@ const CHANNELS = {
     source: 'pulsesync:listening:source',
     applied: 'pulsesync:listening:applied',
     open: 'pulsesync:listening:open',
+    leave: 'pulsesync:listening:leave',
+    room: 'pulsesync:listening:room',
+    member: 'pulsesync:listening:member',
     frame: 'pulsesync:listening:frame',
 };
 const disabled = () => ({ protocolVersion: 1, enabled: false, role: null, roomId: null, epoch: 0, revision: 0, validForMs: 0, target: null, command: null, queue: [] });
@@ -29,6 +32,35 @@ function registerListeningIpc(registry, manager, window) {
         manager.listeningReady = true;
         if (manager.socket?.connected) manager.socket.emit('LISTENING_HELLO', { protocolVersion: 1 });
     });
+    for (const [channel, message] of [
+        [CHANNELS.leave, 'LISTENING_LEAVE'],
+        [CHANNELS.room, 'LISTENING_ROOM'],
+        [CHANNELS.member, 'LISTENING_MEMBER'],
+    ])
+        registry.handle(channel, async (event, value) => {
+            if (!trusted(event) || !manager.socket?.connected || !manager.clientAuthorized) return { ok: false, error: 'UNAVAILABLE' };
+            if (typeof value?.roomId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.roomId))
+                return { ok: false, error: 'INVALID_PAYLOAD' };
+            try {
+                const payload = { roomId: value.roomId };
+                if (message === 'LISTENING_MEMBER') {
+                    if (
+                        typeof value.userId !== 'string' ||
+                        !value.userId.trim() ||
+                        value.userId.trim() !== value.userId ||
+                        value.userId.length > 128 ||
+                        !['transfer', 'kick'].includes(value.action)
+                    )
+                        return { ok: false, error: 'INVALID_PAYLOAD' };
+                    payload.userId = value.userId;
+                    payload.action = value.action;
+                }
+                const result = await manager.socket.volatile.timeout(15000).emitWithAck(message, payload);
+                return typeof result?.ok === 'boolean' && JSON.stringify(result).length <= 16384 ? result : { ok: false, error: 'UNAVAILABLE' };
+            } catch {
+                return { ok: false, error: 'UNAVAILABLE' };
+            }
+        });
     for (const [channel, message] of [
         [CHANNELS.source, 'LISTENING_SOURCE'],
         [CHANNELS.applied, 'LISTENING_APPLIED'],
