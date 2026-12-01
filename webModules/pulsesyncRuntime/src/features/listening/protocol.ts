@@ -12,6 +12,8 @@ export type ListeningAction =
 export interface ListeningFrame {
     protocolVersion: 1;
     enabled: boolean;
+    canLeave?: boolean;
+    roomPanel?: boolean;
     role: 'host' | 'listener' | null;
     roomId: string | null;
     epoch: number;
@@ -64,6 +66,8 @@ export function parseFrame(value: unknown): ListeningFrame | null {
         (target.durationMs !== undefined && target.durationMs !== null && !integer(target.durationMs, 1, 86400000)) ||
         (target.uncertaintyMs !== undefined && !integer(target.uncertaintyMs, 0, 4000)) ||
         typeof frame.enabled !== 'boolean' ||
+        (frame.canLeave !== undefined && typeof frame.canLeave !== 'boolean') ||
+        (frame.roomPanel !== undefined && typeof frame.roomPanel !== 'boolean') ||
         !['host', 'listener', null].includes(frame.role) ||
         !(frame.roomId === null || uuid(frame.roomId)) ||
         !integer(frame.epoch) ||

@@ -13684,12 +13684,12 @@
                 // for PulseSync: BEGIN block listener controls at the native public playback boundary
                 callIfUnblocked(e, t, operation) {
                     if ((void 0 === t || t === T.MAIN) && performance.now() < window.__pulseSyncListeningLockUntil && operation !== 'volume') return Promise.resolve();
-                    // for PulseSync: END block listener controls at the native public playback boundary
                     let { status: a, blockingPlaybackId: r } = this.checkPlaybackBlockingStatus(t);
                     return a === L.N.UNBLOCKED
                         ? e()
                         : (this.getPlayback(t).hooks.afterPlaybackCheckBlockingStatus.promise({ status: a, blockingPlaybackId: r }), Promise.resolve());
                 }
+                // for PulseSync: END block listener controls at the native public playback boundary
                 createPlayback(e, t) {
                     if (!this.playbacks.has(e)) {
                         let a = new L.VE({
