@@ -45,6 +45,7 @@ import { callWithPlayer, tryStoreMethod } from '../features/player';
 import { enableNativeSlotTooltips } from '../features/nativeUi';
 import { injectNativeSlotItems } from '../features/nativeSlots';
 import { createNativeControlsRenderer } from '../features/nativeControls';
+import { getListeningRoomPanel, subscribeListeningRoomPanel } from '../features/listening/roomPanel';
 import {
     clearAddonNotifications,
     registerNativeNotifications,
@@ -411,6 +412,8 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         enableNativeSlotTooltips,
         injectNativeSlotItems,
         createNativeControlsRenderer,
+        getListeningRoomPanel,
+        subscribeListeningRoomPanel,
         registerNativeNotifications,
         clearAddonNotifications,
         clearAddonModals,

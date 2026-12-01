@@ -61,7 +61,8 @@
         (a.u = (e) =>
 
 // for PulseSync: BEGIN native addon UI lazy chunk URLs
-(7670 === e ? 'static/chunks/7670-ff7c8bd8b33eb35d.js' :
+(6374 === e ? 'static/chunks/6374-c758b1467fa83bce.js' :
+                7670 === e ? 'static/chunks/7670-ff7c8bd8b33eb35d.js' :
 818 === e ? 'static/chunks/818-1a95102c01b609a7.js' :
 2288 === e ? 'static/chunks/2288-0bf2257a223d4ff2.js' :
 4322 === e ? 'static/chunks/4322-55bf098547ef1f0d.js' :
