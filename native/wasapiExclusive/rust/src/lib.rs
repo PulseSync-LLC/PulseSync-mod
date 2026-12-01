@@ -1,6 +1,7 @@
 #![cfg(target_os = "windows")]
 #![recursion_limit = "512"]
 
+mod device_monitor;
 mod devices;
 mod gain;
 mod options;

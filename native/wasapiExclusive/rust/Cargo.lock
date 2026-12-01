@@ -330,6 +330,7 @@ dependencies = [
  "napi-derive",
  "serde_json",
  "windows",
+ "windows-core",
  "windows-sys",
 ]
 

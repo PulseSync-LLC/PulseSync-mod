@@ -341,6 +341,11 @@ impl YaspTrackStore {
         result
     }
 
+    #[napi(js_name = "clearPcm")]
+    pub fn clear_pcm(&self) {
+        self.pcm.clear();
+    }
+
     #[napi(js_name = "getState")]
     pub fn get_state(&self) -> Value {
         let pcm = self.pcm.state();

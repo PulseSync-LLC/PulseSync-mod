@@ -29,8 +29,11 @@ export const audioState = {
     parkingGeneration: 0,
     lastWasapiOutputState: null as Record<string, any> | null,
     playerHold: { active: false, resumeOnRelease: false },
-    progressSync: { inFlight: false, lastSyncAt: 0 },
-    seekProxyPlayers: new WeakSet<Record<string, any>>(),
+    progressSync: {
+        correction: null as { position: number; trackId: string | null } | null,
+        lastSyncAt: 0,
+        manualSeekUntil: 0,
+    },
     crossfadePolicy: {
         enabled: false,
         restoreEnabled: null as boolean | null,

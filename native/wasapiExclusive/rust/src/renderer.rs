@@ -183,6 +183,12 @@ struct State {
     offset: usize,
     start_offset: usize,
     clock_available: bool,
+    source_queued: bool,
+    source_end: Option<usize>,
+    source_transitions: u64,
+    transition_frame: u64,
+    transition_start_offset: usize,
+    source_end_frame: Option<u64>,
 }
 impl State {
     fn value(&self, shared: &Shared) -> Value {
@@ -191,7 +197,10 @@ impl State {
         let metrics = &self.metrics;
         let queue = shared.queue.lock().unwrap();
         let available = if self.attached {
-            self.source.bytes.saturating_sub(self.offset)
+            self.source
+                .bytes
+                .min(self.source_end.unwrap_or(usize::MAX))
+                .saturating_sub(self.offset)
         } else {
             0
         };
@@ -244,6 +253,10 @@ impl State {
             "incompleteEventBufferWakeups":metrics.incomplete_events,"underruns":metrics.underruns,"underrunFrames":metrics.underrun_frames,"flushes":metrics.flushes,
             "lastHRESULT":devices::hr_text(HRESULT(metrics.last_hr)),"lastHRESULTCode":metrics.last_hr,"lastRenderHr":devices::hr_text(HRESULT(metrics.last_hr)),
             "pcmSourceAttached":self.attached,"pcmSourceBytes":self.source.bytes,"pcmSourceStartByteOffset":self.start_offset,"pcmSourceByteOffset":self.offset,
+            "pcmSourceQueued":self.source_queued,"pcmSourceEndByteOffset":self.source_end,
+            "pcmSourceEndRenderedFrame":self.source_end_frame,
+            "pcmSourceTransitions":self.source_transitions,"pcmSourceTransitionRenderedFrame":self.transition_frame,
+            "pcmSourceTransitionStartByteOffset":self.transition_start_offset,
             "pcmSourceAvailableBytes":available,"pcmSourceAvailableFrames":available/alignment,"pcmSourceReadFrames":metrics.source_read,
             "audioClockAvailable":self.clock_available,"audioClockValid":metrics.clock_valid,"audioClockFrequency":metrics.clock_frequency,"audioClockStartPosition":metrics.clock_start,
             "audioClockPosition":metrics.clock_position,"audioClockQpcPosition":metrics.clock_qpc,"audioClockElapsedFrames":elapsed,
@@ -270,9 +283,18 @@ enum Command {
     Start(SyncSender<AudioResult<bool>>),
     Attach(Arc<PcmStore>, usize, SyncSender<AudioResult<bool>>),
     Seek(usize, SyncSender<AudioResult<bool>>),
+    Queue(Arc<PcmStore>, usize, usize, SyncSender<AudioResult<bool>>),
+    ClearQueued(SyncSender<bool>),
+    SetEnd(usize, SyncSender<AudioResult<bool>>),
     Flush(SyncSender<AudioResult<f64>>),
     State(SyncSender<State>),
     Close(SyncSender<State>),
+}
+
+struct QueuedSource {
+    source: Arc<PcmStore>,
+    offset: usize,
+    current_end: usize,
 }
 
 struct Worker {
@@ -288,6 +310,12 @@ struct Worker {
     source: Option<Arc<PcmStore>>,
     offset: usize,
     start_offset: usize,
+    queued_source: Option<QueuedSource>,
+    source_end: Option<usize>,
+    source_end_frame: Option<u64>,
+    source_transitions: u64,
+    transition_frame: u64,
+    transition_start_offset: usize,
     active: bool,
     previous_wakeup: Option<Instant>,
     last_render_wakeup: Instant,
@@ -444,6 +472,12 @@ impl Worker {
                 source: None,
                 offset: 0,
                 start_offset: 0,
+                queued_source: None,
+                source_end: None,
+                source_end_frame: None,
+                source_transitions: 0,
+                transition_frame: 0,
+                transition_start_offset: 0,
                 active: false,
                 previous_wakeup: None,
                 last_render_wakeup: Instant::now(),
@@ -502,8 +536,53 @@ impl Worker {
             }
         }
     }
+    fn read_source(&mut self, output: &mut [u8]) -> usize {
+        let alignment = self.info.config.format.alignment();
+        let mut total = 0;
+        while total < output.len() {
+            if let Some(queued) = &self.queued_source {
+                if self.offset >= queued.current_end {
+                    // Retain the old source at its boundary until the next complete frame is ready.
+                    if queued.source.state().bytes.saturating_sub(queued.offset) < alignment {
+                        break;
+                    }
+                    let queued = self.queued_source.take().unwrap();
+                    self.source = Some(queued.source);
+                    self.offset = queued.offset;
+                    self.start_offset = queued.offset;
+                    self.source_end = None;
+                    self.source_end_frame = None;
+                    self.source_transitions += 1;
+                    self.transition_frame = self.metrics.rendered + (total / alignment) as u64;
+                    self.transition_start_offset = queued.offset;
+                }
+            }
+            let limit = self
+                .source_end
+                .map(|end| end.saturating_sub(self.offset))
+                .unwrap_or(output.len() - total)
+                .min(output.len() - total);
+            let source = self.source.as_ref().unwrap();
+            let available = align_down(source.state().bytes.saturating_sub(self.offset), alignment);
+            let length = limit.min(available);
+            if length == 0 {
+                break;
+            }
+            let read = source.read(self.offset, &mut output[total..total + length]);
+            self.offset += read;
+            total += read;
+            if read < length {
+                break;
+            }
+        }
+        if self.source_end == Some(self.offset) && self.source_end_frame.is_none() {
+            self.source_end_frame = Some(self.metrics.rendered + (total / alignment) as u64);
+        }
+        self.metrics.source_read += (total / alignment) as u64;
+        total
+    }
     fn fill(&mut self, frames: u32, silence: bool) -> windows::core::Result<usize> {
-        let render = self.render.as_ref().unwrap();
+        let render = self.render.as_ref().unwrap().clone();
         // SAFETY: GetBuffer owns frames of writable endpoint memory until ReleaseBuffer on this thread.
         // Its checked length is frames * the initialized block alignment; no pointer escapes this call.
         unsafe {
@@ -516,12 +595,8 @@ impl Worker {
             let output = std::slice::from_raw_parts_mut(pointer, length);
             let read = if silence {
                 0
-            } else if let Some(source) = &self.source {
-                let read = source.read(self.offset, output);
-                self.offset += read;
-                self.metrics.source_read +=
-                    read as u64 / self.info.config.format.alignment() as u64;
-                read
+            } else if self.source.is_some() {
+                self.read_source(output)
             } else {
                 self.shared
                     .queue
@@ -621,7 +696,8 @@ impl Worker {
         }
         let read = self.fill(frames, false)?;
         let read_frames = read as u64 / self.info.config.format.alignment() as u64;
-        if read < frames as usize * self.info.config.format.alignment() {
+        let expected_tail = self.source_end == Some(self.offset) && self.queued_source.is_none();
+        if read < frames as usize * self.info.config.format.alignment() && !expected_tail {
             self.metrics.underruns += 1;
             self.metrics.underrun_frames += frames as u64 - read_frames;
         }
@@ -699,6 +775,12 @@ impl Worker {
             offset: self.offset,
             start_offset: self.start_offset,
             clock_available: self.clock.is_some() && self.metrics.clock_frequency > 0,
+            source_queued: self.queued_source.is_some(),
+            source_end: self.source_end,
+            source_end_frame: self.source_end_frame,
+            source_transitions: self.source_transitions,
+            transition_frame: self.transition_frame,
+            transition_start_offset: self.transition_start_offset,
         }
     }
     fn attach(&mut self, source: Arc<PcmStore>, offset: usize) -> AudioResult<bool> {
@@ -712,10 +794,54 @@ impl Worker {
                 "PCM source byte offset is beyond decoded audio",
             ));
         }
+        self.queued_source = None;
+        self.source_end = None;
+        self.source_end_frame = None;
         self.source = Some(source);
         self.start_offset = offset;
         self.offset = offset;
         self.reset_playback();
+        Ok(true)
+    }
+    fn queue_source(
+        &mut self,
+        source: Arc<PcmStore>,
+        offset: usize,
+        current_end: usize,
+    ) -> AudioResult<bool> {
+        if self.source.is_none() || current_end < self.offset {
+            return Ok(false);
+        }
+        if self
+            .source_end_frame
+            .is_some_and(|frame| self.metrics.rendered > frame)
+        {
+            return Ok(false);
+        }
+        if source.state().bytes.saturating_sub(offset) < self.info.config.format.alignment() {
+            return Ok(false);
+        }
+        self.queued_source = Some(QueuedSource {
+            source,
+            offset,
+            current_end,
+        });
+        self.set_source_end(current_end)
+    }
+    fn set_source_end(&mut self, end: usize) -> AudioResult<bool> {
+        if self.source.is_none() || end < self.offset {
+            return Ok(false);
+        }
+        if let Some(queued) = &mut self.queued_source {
+            queued.current_end = end;
+        }
+        if self.source_end != Some(end) {
+            self.source_end_frame = None;
+        }
+        self.source_end = Some(end);
+        if end == self.offset && self.source_end_frame.is_none() {
+            self.source_end_frame = Some(self.metrics.rendered);
+        }
         Ok(true)
     }
     fn seek(&mut self, offset: usize) -> AudioResult<bool> {
@@ -743,6 +869,9 @@ impl Worker {
                 devices::hr_text(error.code())
             )));
         }
+        self.queued_source = None;
+        self.source_end = None;
+        self.source_end_frame = None;
         self.offset = offset;
         self.start_offset = offset;
         self.reset_playback();
@@ -765,12 +894,14 @@ impl Worker {
         }
         if started {
             self.clock_baseline();
+            self.last_render_wakeup = Instant::now();
         }
         self.metrics.flushes += 1;
         self.metrics.last_hr = 0;
         Ok(true)
     }
     fn flush(&mut self) -> AudioResult<f64> {
+        self.queued_source = None;
         let cleared = self.shared.queue.lock().unwrap().clear();
         self.metrics.flushes += 1;
         if !self.shared.started.load(Ordering::Acquire) {
@@ -874,6 +1005,17 @@ impl Worker {
                     }
                     Ok(Command::Attach(source, offset, reply)) => {
                         let result = self.attach(source, offset);
+                        let _ = reply.send(result);
+                    }
+                    Ok(Command::Queue(source, offset, end, reply)) => {
+                        let result = self.queue_source(source, offset, end);
+                        let _ = reply.send(result);
+                    }
+                    Ok(Command::ClearQueued(reply)) => {
+                        let _ = reply.send(self.queued_source.take().is_some());
+                    }
+                    Ok(Command::SetEnd(end, reply)) => {
+                        let result = self.set_source_end(end);
                         let _ = reply.send(result);
                     }
                     Ok(Command::Seek(offset, reply)) => {
@@ -1088,6 +1230,64 @@ impl WasapiExclusiveRenderer {
         self.request(|reply| Command::Attach(source, offset, reply))
             .map_err(|message| options::runtime_error(env, &message))?
             .map_err(|error| error.napi(env))
+    }
+    #[napi(js_name = "queuePcmSource")]
+    pub fn queue_pcm_source(
+        &self,
+        env: Env,
+        source: Unknown,
+        offset: Unknown,
+        current_end: Unknown,
+    ) -> Result<bool> {
+        if self.shared.closed.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let source = ClassInstance::<YaspTrackStore>::from_unknown(source)
+            .map_err(|_| options::type_error(env, "Expected a native YaspTrackStore PCM source"))?;
+        let offset = options::number(env, offset, "Expected PCM source start byte offset")?;
+        let current_end = options::number(
+            env,
+            current_end,
+            "Expected current PCM source end byte offset",
+        )?;
+        if !offset.is_finite() || offset < 0.0 || !current_end.is_finite() || current_end < 0.0 {
+            return Err(options::range_error(
+                env,
+                "PCM source byte offsets must be non-negative finite numbers",
+            ));
+        }
+        let alignment = self.info.config.format.alignment();
+        let offset = align_down(offset as usize, alignment);
+        let current_end = align_down(current_end as usize, alignment);
+        let source = source.pcm.clone();
+        self.request(|reply| Command::Queue(source, offset, current_end, reply))
+            .map_err(|message| options::runtime_error(env, &message))?
+            .map_err(|error| error.napi(env))
+    }
+    #[napi(js_name = "setPcmSourceEnd")]
+    pub fn set_pcm_source_end(&self, env: Env, end: Unknown) -> Result<bool> {
+        if self.shared.closed.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let end = options::number(env, end, "Expected current PCM source end byte offset")?;
+        if !end.is_finite() || end < 0.0 {
+            return Err(options::range_error(
+                env,
+                "PCM source byte offset must be a non-negative finite number",
+            ));
+        }
+        let end = align_down(end as usize, self.info.config.format.alignment());
+        self.request(|reply| Command::SetEnd(end, reply))
+            .map_err(|message| options::runtime_error(env, &message))?
+            .map_err(|error| error.napi(env))
+    }
+    #[napi(js_name = "clearQueuedPcmSource")]
+    pub fn clear_queued_pcm_source(&self, env: Env) -> Result<bool> {
+        if self.shared.closed.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        self.request(Command::ClearQueued)
+            .map_err(|message| options::runtime_error(env, &message))
     }
     #[napi(js_name = "seekPcmSource")]
     pub fn seek_pcm_source(&self, env: Env, offset: Unknown) -> Result<bool> {

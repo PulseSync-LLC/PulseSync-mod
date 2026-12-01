@@ -6351,7 +6351,15 @@
                             label &&
                             (0, u.jsx)(tM.W1, {
                                 className: `${eJ().beta} PulseSync_waveWasapiButton PulseSync_waveWasapiDeviceButton`,
-                                placement: 'top-end',
+                                placement: 'top-start',
+                                offsetOptions: ({ elements, placement }) => {
+                                    const labelElement = elements.reference.querySelector('.PulseSync_waveWasapiDeviceLabel');
+                                    if (!labelElement || !/^(top|bottom)-start$/.test(placement)) return 10;
+                                    return {
+                                        mainAxis: 10,
+                                        crossAxis: labelElement.getBoundingClientRect().left - elements.reference.getBoundingClientRect().left,
+                                    };
+                                },
                                 shiftPadding: 8,
                                 radius: 'xl',
                                 size: 'default',
@@ -6425,7 +6433,7 @@
                         [isRemoteDeviceConnected, setIsRemoteDeviceConnected] = (0, p.useState)(window.isRemoteDeviceConnected ?? !1),
                         [remoteDevice, setRemoteDevice] = (0, p.useState)(window.remoteDevice ?? null),
                         [pulseSyncTrackQualityBadge, setPulseSyncTrackQualityBadge] = (0, p.useState)({ label: '', visible: false }),
-                        [pulseSyncWasapiExclusiveOutputState, setPulseSyncWasapiExclusiveOutputState] = (0, p.useState)(null),
+                        [pulseSyncWasapiBadge, setPulseSyncWasapiBadge] = (0, p.useState)({ active: false, deviceName: null, issue: null }),
                         [pulseSyncShowAudioQualityOnNewWave, setPulseSyncShowAudioQualityOnNewWave] = (0, p.useState)(
                             () => window.nativeSettings?.get?.(pulseSyncShowAudioQualityOnNewWaveSettingKey) !== !1,
                         );
@@ -6458,19 +6466,55 @@
                         };
                     }, [pulseSyncQualityPlayer]);
                     (0, p.useEffect)(() => {
+                        let current = true;
+                        let stateEventReceived = false;
+                        let inactiveTimer = null;
+                        let lastActiveBadge = null;
+                        const clearInactiveTimer = () => {
+                            if (inactiveTimer !== null) clearTimeout(inactiveTimer);
+                            inactiveTimer = null;
+                        };
                         const updatePulseSyncWasapiExclusiveOutputState = (state) => {
-                            setPulseSyncWasapiExclusiveOutputState(state ?? null);
+                            if (!current) return;
+                            const enabled = state?.enabled === true;
+                            const session = state?.session;
+                            const issue = enabled ? (state.outputIssue || (state.lastError ? 'playback-error' : null)) : null;
+                            const active = enabled && !issue && (state.active === true || session?.state === 'running');
+                            if (active) {
+                                clearInactiveTimer();
+                                lastActiveBadge = {
+                                    active: true,
+                                    deviceName: session?.rendererState?.deviceName ?? session?.lastRendererServiceState?.deviceName ?? lastActiveBadge?.deviceName,
+                                    issue: null,
+                                };
+                                setPulseSyncWasapiBadge(lastActiveBadge);
+                            } else if (enabled && !issue && lastActiveBadge) {
+                                if (inactiveTimer === null) {
+                                    inactiveTimer = setTimeout(() => {
+                                        inactiveTimer = null;
+                                        lastActiveBadge = null;
+                                        if (current) setPulseSyncWasapiBadge({ active: false, deviceName: null, issue: null });
+                                    }, 3000);
+                                }
+                            } else {
+                                clearInactiveTimer();
+                                lastActiveBadge = null;
+                                setPulseSyncWasapiBadge({ active: false, deviceName: null, issue });
+                            }
                         };
                         window?.nativeAudioOutput
                             ?.getWasapiExclusiveStatus?.()
                             ?.then?.((status) => {
-                                updatePulseSyncWasapiExclusiveOutputState(status?.outputState ?? null);
+                                if (!stateEventReceived) updatePulseSyncWasapiExclusiveOutputState(status?.outputState ?? null);
                             })
                             ?.catch?.(() => {});
                         const unsubscribe = window.musicDesktop?.pulsesync.audio.onWasapiStateChanged?.((state) => {
+                            stateEventReceived = true;
                             updatePulseSyncWasapiExclusiveOutputState(state);
                         });
                         return () => {
+                            current = false;
+                            clearInactiveTimer();
                             if (typeof unsubscribe === 'function') unsubscribe();
                         };
                     }, []);
@@ -6516,9 +6560,17 @@
                             ANDROID_WEAR: 'Android часов',
                             WEB_DESKTOP: 'ПК приложения',
                         },
-                        pulseSyncWasapiSession = pulseSyncWasapiExclusiveOutputState?.session,
-                        pulseSyncWasapiIsActive = pulseSyncWasapiExclusiveOutputState?.active === true || pulseSyncWasapiSession?.state === 'running',
-                        pulseSyncWasapiDeviceName = pulseSyncWasapiSession?.rendererState?.deviceName ?? pulseSyncWasapiSession?.lastRendererServiceState?.deviceName,
+                        pulseSyncWasapiIsActive = pulseSyncWasapiBadge.active,
+                        pulseSyncWasapiDeviceName = pulseSyncWasapiBadge.deviceName,
+                        pulseSyncWasapiLabel =
+                            pulseSyncWasapiBadge.issue === 'unsupported-mp3'
+                                ? 'WASAPI Exclusive: MP3 не поддерживается'
+                                : pulseSyncWasapiBadge.issue
+                                  ? 'WASAPI Exclusive: ошибка воспроизведения'
+                                  : 'WASAPI Exclusive',
+                        pulseSyncWasapiDescription = pulseSyncWasapiBadge.issue
+                            ? `${pulseSyncWasapiLabel}. Настройки звука`
+                            : 'WASAPI Exclusive активен. Настройки звука',
                         pulseSyncYnisonBubble = (0, p.useMemo)(() => {
                             if (!isRemoteDeviceConnected) return null;
                             const remoteControlText = `Управление с ${deviceTypeMap?.[remoteDevice?.info?.type] ?? ''}: ${remoteDevice?.info?.title ?? ''}`;
@@ -6578,13 +6630,13 @@
                             });
                         }, [pulseSyncTrackQualityBadge, pulseSyncShowAudioQualityOnNewWave, pulseSyncWasapiIsActive, pulseSyncQuality.modal.open, b]),
                         pulseSyncWasapiStateBubble = (0, u.jsx)(PulseSyncWaveSlidingBadge, {
-                            visible: pulseSyncWasapiIsActive,
+                            visible: pulseSyncWasapiIsActive || Boolean(pulseSyncWasapiBadge.issue),
                             children: (0, u.jsx)(N.$, {
                                 color: 'secondary',
                                 radius: 'xl',
-                                'aria-label': 'WASAPI Exclusive активен. Настройки звука',
+                                'aria-label': pulseSyncWasapiDescription,
                                 'aria-haspopup': 'dialog',
-                                title: b({ id: 'player-actions.audio-quality' }),
+                                title: pulseSyncWasapiDescription,
                                 onClick: pulseSyncQuality.modal.open,
                                 className: `${eJ().beta} PulseSync_waveWasapiButton`,
                                 withHover: !1,
@@ -6593,7 +6645,7 @@
                                     type: 'text',
                                     size: 's',
                                     weight: 'medium',
-                                    children: 'WASAPI Exclusive',
+                                    children: pulseSyncWasapiLabel,
                                 }),
                             }),
                         }),

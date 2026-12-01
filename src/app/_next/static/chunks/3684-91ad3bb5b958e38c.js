@@ -569,13 +569,29 @@
                     },
                     [s.modal],
                 );
-                // for PulseSync: BEGIN R128 and WASAPI quick-toggle state, actions and native control rendering
+                // for PulseSync: BEGIN quick audio settings state, actions and native controls
                 const [pulseSyncR128Enabled, setPulseSyncR128Enabled] = (0, r.useState)(() => window.nativeSettings?.get?.('modSettings.r128Normalization') ?? true);
-                const [pulseSyncWasapiEnabled, setPulseSyncWasapiEnabled] = (0, r.useState)(false);
+                const [pulseSyncWasapiEnabled, setPulseSyncWasapiEnabled] = (0, r.useState)(() =>
+                    Boolean(window.nativeSettings?.get?.('modSettings.nativeAudioOutput.enableWasapiExclusiveOutput')),
+                );
                 const [pulseSyncYaspTapEnabled, setPulseSyncYaspTapEnabled] = (0, r.useState)(false);
                 const [pulseSyncWasapiSupported, setPulseSyncWasapiSupported] = (0, r.useState)(false);
                 const [pulseSyncAudioPending, setPulseSyncAudioPending] = (0, r.useState)(false);
                 const pulseSyncIsWindows = window.musicDesktop?.runtime.platform === 'win32';
+                (0, r.useLayoutEffect)(() => {
+                    if (!s.modal.isOpened) return;
+                    const saved = Q.get(F.c.CrossFadeMode);
+                    if (typeof saved === 'boolean' && saved !== t.isCrossFadeEnabled) t.setCrossFadeMode(saved);
+                }, [s.modal.isOpened, Q, t]);
+                (0, r.useEffect)(() => {
+                    if (!s.modal.isOpened) return;
+                    const unsubscribe = window.musicDesktop?.pulsesync?.settings.onChange((key, value) => {
+                        if (key === 'modSettings.r128Normalization') setPulseSyncR128Enabled(value !== false);
+                        if (key === 'modSettings.nativeAudioOutput.enableWasapiExclusiveOutput') setPulseSyncWasapiEnabled(Boolean(value));
+                        if (key === 'modSettings.nativeAudioOutput.enableYaspChunkTap') setPulseSyncYaspTapEnabled(Boolean(value));
+                    });
+                    return () => unsubscribe?.();
+                }, [s.modal.isOpened]);
                 (0, r.useEffect)(() => {
                     if (!s.modal.isOpened) return;
                     setPulseSyncR128Enabled(window.nativeSettings?.get?.('modSettings.r128Normalization') ?? true);
@@ -626,6 +642,11 @@
                         setPulseSyncAudioPending(false);
                     }
                 };
+                const onPulseSyncCrossfadeToggle = (enabled) => {
+                    if (pulseSyncWasapiEnabled || pulseSyncAudioPending) return;
+                    t.setCrossFadeMode(enabled);
+                    if (V) V.isCrossfadeEnabled.value = enabled;
+                };
                 const pulseSyncAudioToggle = (label, checked, onChange, disabled = false, title) =>
                     (0, a.jsxs)('div', {
                         className: R().equalizer,
@@ -636,7 +657,7 @@
                             (0, a.jsx)(PulseSyncToggle.l, { isChecked: checked, onChange, 'aria-label': label, disabled: disabled || pulseSyncAudioPending }),
                         ],
                     });
-                // for PulseSync: END R128 and WASAPI quick-toggle state, actions and native control rendering
+                // for PulseSync: END quick audio settings state, actions and native controls
                 let W = !i.hasPlus,
                     Z = (0, r.useMemo)(
                         () =>
@@ -702,8 +723,16 @@
                                 ],
                             }),
                         Z,
-                        // for PulseSync: BEGIN render R128 normalization and WASAPI Exclusive quick toggles
+                        // for PulseSync: BEGIN render quick audio settings toggles
                         !e && L.isAvailable && pulseSyncAudioToggle('Нормализация громкости', pulseSyncR128Enabled, onPulseSyncR128Toggle),
+                        !e &&
+                            pulseSyncAudioToggle(
+                                'Плавные переходы',
+                                t.isCrossFadeEnabled,
+                                onPulseSyncCrossfadeToggle,
+                                pulseSyncWasapiEnabled,
+                                pulseSyncWasapiEnabled ? 'Недоступно при включённом WASAPI Exclusive' : undefined,
+                            ),
                         !e &&
                             pulseSyncIsWindows &&
                             pulseSyncAudioToggle(
@@ -717,7 +746,7 @@
                                       ? undefined
                                       : 'Сначала включите YASP Tap в настройках аудио',
                             ),
-                        // for PulseSync: END render R128 normalization and WASAPI Exclusive quick toggles
+                        // for PulseSync: END render quick audio settings toggles
                         X,
                     ],
                 });

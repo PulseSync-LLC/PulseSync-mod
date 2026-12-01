@@ -72,6 +72,7 @@ let wasapiExclusiveLoadPath = null;
 let storeModule;
 let storeLoaded = false;
 let wasapiExclusiveOutputSession = null;
+let preparedWasapiTrack = null;
 let lastWasapiExclusiveOutputError = null;
 let lastFailedWasapiExclusiveOutputSignature = null;
 let lastFailedWasapiExclusiveOutputAt = 0;
@@ -80,6 +81,7 @@ let lastWasapiExclusiveOutputSkipReason = null;
 let lastWasapiExclusivePlayerState = null;
 let wasapiExclusiveDeviceAvailabilityCache = null;
 let wasapiExclusiveDefaultDeviceMonitorTimer = null;
+let wasapiExclusiveDeviceMonitor = null;
 let wasapiExclusiveDefaultDeviceMonitorInitialized = false;
 let lastWasapiExclusiveDefaultDeviceId = null;
 let lastWasapiExclusiveDefaultDeviceChangedAt = null;
@@ -113,12 +115,12 @@ const exponentVolumeToLinearGain = (value) => {
 };
 
 const getTrackId = (track = {}) => {
-    const rawId = track.idWithContext ?? track.id ?? track.realId ?? track.trackId ?? track.entityId;
+    const rawId = track?.idWithContext ?? track?.id ?? track?.realId ?? track?.trackId ?? track?.entityId;
     const [trackId] = String(rawId ?? '').split(':');
     return trackId || null;
 };
 
-const getTrackDurationMs = (track = {}) => toFiniteNumber(track.durationMs ?? track.duration);
+const getTrackDurationMs = (track = {}) => toFiniteNumber(track?.durationMs ?? track?.duration);
 
 const getPlayerTrackId = (playerState = {}) => {
     const track = playerState.track && typeof playerState.track === 'object' ? playerState.track : {};
@@ -135,6 +137,7 @@ const normalizeWasapiExclusivePlayerState = (playerState = {}, updatedAt = Date.
         isPlaying: playerState.isPlaying === true || status === 'playing',
         position: getPlayerStateProgressPosition(playerState),
         trackId: getPlayerTrackId(playerState),
+        playbackCodec: typeof playerState.playbackCodec === 'string' ? playerState.playbackCodec.trim() || null : null,
         seekEventSequence: toFiniteNumber(playerState.seekEventSequence),
         exponentVolume: Number.isFinite(exponentVolume) ? clampUnitInterval(exponentVolume) : null,
         volumeGain: exponentVolumeToLinearGain(exponentVolume),
@@ -182,33 +185,56 @@ const createWasapiExclusiveOutputSession = (sessionOptions) => {
         return wasapiExclusive.createYaspStreamSession({
             ...sessionOptions,
             getFfmpegPath: getFfmpegPathForNativeAudio,
-            onStateChange: (sessionState) => {
+            onStateChange: (sessionState, session) => {
+                if (session !== wasapiExclusiveOutputSession) return;
+                if (sessionState?.state === 'closed') {
+                    wasapiExclusiveOutputSession = null;
+                    cancelPreparedWasapiTrack('active session closed');
+                }
                 if (sessionState?.state === 'running') {
+                    if (lastWasapiExclusivePlayerState?.startAtTrackBeginning) lastWasapiExclusivePlayerState.startAtTrackBeginning = false;
                     if (sessionOptions.preloadIdentity) {
                         consumeYaspPreloadedStream(sessionOptions.preloadIdentity);
                     }
                     lastWasapiExclusiveOutputError = null;
                     lastWasapiExclusiveOutputSkipReason = null;
-                    if (lastFailedWasapiExclusiveOutputSignature === sessionOptions.signature) {
+                    if (lastFailedWasapiExclusiveOutputSignature === session.signature) {
                         lastFailedWasapiExclusiveOutputSignature = null;
                         lastFailedWasapiExclusiveOutputAt = 0;
                         lastFailedWasapiExclusiveOutputPermanent = false;
+                    }
+                    if (!preparedWasapiTrack) {
+                        const current = lastWasapiExclusivePlayerState;
+                        const trackId = getTrackId(current?.raw?.nextTrack);
+                        if (trackId) prepareNextWasapiTrack(selectYaspPreloadedStreamForPlayerTrack(current, { trackId }));
                     }
                 }
                 emitWasapiExclusiveOutputStateChanged();
             },
             onError: (error, session) => {
+                if (session !== wasapiExclusiveOutputSession) {
+                    if (preparedWasapiTrack?.session === session) {
+                        const entry = getYaspPreloadedStream(preparedWasapiTrack.identity);
+                        if (entry) entry.lastPreparationFailureAt = Date.now();
+                        cancelPreparedWasapiTrack('preload decoder error');
+                    }
+                    logger.warn('YASP WASAPI preload failed', String(error?.message ?? error));
+                    return;
+                }
                 lastWasapiExclusiveOutputError = String(error?.message ?? error);
                 lastFailedWasapiExclusiveOutputSignature = session?.signature ?? sessionOptions.signature;
                 lastFailedWasapiExclusiveOutputAt = Date.now();
                 lastFailedWasapiExclusiveOutputPermanent = isPermanentWasapiExclusiveFailure(error);
                 logger.error('YASP WASAPI exclusive native-module session failed:', lastWasapiExclusiveOutputError);
                 if (wasapiExclusiveOutputSession === session) {
-                    session.close(`native session error: ${lastWasapiExclusiveOutputError}`);
                     wasapiExclusiveOutputSession = null;
+                    cancelPreparedWasapiTrack('active session failed', session);
+                    session.close(`native session error: ${lastWasapiExclusiveOutputError}`);
                     emitWasapiExclusiveOutputStateChanged();
                 }
             },
+            onPcmAvailable: () => tryQueuePreparedWasapiTrack(),
+            onRendererProgress: advancePreparedWasapiTrack,
             onLog: (level, message, payload) => {
                 const logFn = typeof logger?.[level] === 'function' ? logger[level].bind(logger) : logger.info.bind(logger);
                 logFn(message, payload);
@@ -338,13 +364,15 @@ const getWasapiExclusiveDeviceAvailability = (forceRefresh = false) => {
 };
 
 const stopWasapiExclusiveDefaultDeviceMonitor = () => {
+    wasapiExclusiveDeviceMonitor?.close();
+    wasapiExclusiveDeviceMonitor = null;
     if (wasapiExclusiveDefaultDeviceMonitorTimer) {
         clearInterval(wasapiExclusiveDefaultDeviceMonitorTimer);
         wasapiExclusiveDefaultDeviceMonitorTimer = null;
     }
 };
 
-const shouldMonitorWasapiExclusiveDefaultDevice = () => process.platform === 'win32' && isWasapiExclusiveOutputEnabled() && !getSelectedWasapiExclusiveDeviceId();
+const shouldMonitorWasapiExclusiveDefaultDevice = () => process.platform === 'win32' && isWasapiExclusiveOutputEnabled();
 
 const pollWasapiExclusiveDefaultDevice = () => {
     if (!shouldMonitorWasapiExclusiveDefaultDevice()) {
@@ -353,6 +381,7 @@ const pollWasapiExclusiveDefaultDevice = () => {
     }
 
     const availability = getWasapiExclusiveDeviceAvailability(true);
+    if (availability.available === null) return;
     const nextDeviceId = availability.available === true ? availability.resolvedDeviceId : null;
     if (!wasapiExclusiveDefaultDeviceMonitorInitialized) {
         wasapiExclusiveDefaultDeviceMonitorInitialized = true;
@@ -367,7 +396,7 @@ const pollWasapiExclusiveDefaultDevice = () => {
     lastWasapiExclusiveDefaultDeviceId = nextDeviceId;
     lastWasapiExclusiveDefaultDeviceChangedAt = Date.now();
     getWasapiExclusiveModule()?.clearDeviceCache?.();
-    logger.info('System default WASAPI output device changed', {
+    logger.info('Windows WASAPI output device changed', {
         previousDeviceId,
         deviceId: nextDeviceId,
         deviceName: availability.device?.name ?? null,
@@ -375,7 +404,8 @@ const pollWasapiExclusiveDefaultDevice = () => {
 
     if (!nextDeviceId) {
         if (wasapiExclusiveOutputSession) {
-            stopWasapiExclusiveOutput(availability.reason ?? 'default output device unavailable');
+            lastWasapiExclusiveOutputSkipReason = availability.reason ?? 'output device unavailable';
+            stopWasapiExclusiveOutput(lastWasapiExclusiveOutputSkipReason);
         } else {
             emitWasapiExclusiveOutputStateChanged();
         }
@@ -384,13 +414,13 @@ const pollWasapiExclusiveDefaultDevice = () => {
 
     const session = wasapiExclusiveOutputSession;
     if (!session) {
+        lastFailedWasapiExclusiveOutputSignature = null;
+        lastFailedWasapiExclusiveOutputPermanent = false;
         emitWasapiExclusiveOutputStateChanged();
+        applyWasapiExclusiveOutputSetting();
         return;
     }
-    const switched = session?.switchOutputDevice?.(nextDeviceId, 'system default output device changed') === true;
-    if (!switched && wasapiExclusiveOutputSession === session) {
-        stopWasapiExclusiveOutput('failed to switch to new system default output device');
-    }
+    switchWasapiExclusiveOutputDevice(nextDeviceId, 'Windows output device changed');
 };
 
 const ensureWasapiExclusiveDefaultDeviceMonitor = () => {
@@ -398,7 +428,7 @@ const ensureWasapiExclusiveDefaultDeviceMonitor = () => {
         stopWasapiExclusiveDefaultDeviceMonitor();
         return;
     }
-    if (wasapiExclusiveDefaultDeviceMonitorTimer) {
+    if (wasapiExclusiveDeviceMonitor || wasapiExclusiveDefaultDeviceMonitorTimer) {
         return;
     }
 
@@ -406,20 +436,52 @@ const ensureWasapiExclusiveDefaultDeviceMonitor = () => {
     if (!shouldMonitorWasapiExclusiveDefaultDevice()) {
         return;
     }
+    try {
+        wasapiExclusiveDeviceMonitor = getWasapiExclusiveModule()?.createDeviceMonitor?.(() => {
+            getWasapiExclusiveModule()?.clearDeviceCache?.();
+            pollWasapiExclusiveDefaultDevice();
+        });
+    } catch (error) {
+        logger.warn('Failed to subscribe to WASAPI device notifications', error);
+    }
+    if (wasapiExclusiveDeviceMonitor) {
+        pollWasapiExclusiveDefaultDevice();
+        return;
+    }
     wasapiExclusiveDefaultDeviceMonitorTimer = setInterval(pollWasapiExclusiveDefaultDevice, WASAPI_EXCLUSIVE_DEFAULT_DEVICE_POLL_MS);
     wasapiExclusiveDefaultDeviceMonitorTimer.unref?.();
 };
 
 const refreshWasapiExclusiveDefaultDeviceMonitor = () => {
+    if (!isWasapiExclusiveOutputEnabled()) lastWasapiExclusiveOutputError = null;
     getWasapiExclusiveModule()?.clearDeviceCache?.();
     wasapiExclusiveDeviceAvailabilityCache = null;
     wasapiExclusiveDefaultDeviceMonitorInitialized = false;
     lastWasapiExclusiveDefaultDeviceId = null;
     stopWasapiExclusiveDefaultDeviceMonitor();
     ensureWasapiExclusiveDefaultDeviceMonitor();
+    emitWasapiExclusiveOutputStateChanged();
     return getWasapiExclusiveOutputState();
 };
 exports.refreshWasapiExclusiveDefaultDeviceMonitor = refreshWasapiExclusiveDefaultDeviceMonitor;
+
+const switchWasapiExclusiveOutputDevice = (deviceId, reason = 'selected output device changed') => {
+    cancelPreparedWasapiTrack(reason);
+    const session = wasapiExclusiveOutputSession;
+    try {
+        if (session?.switchOutputDevice(deviceId, reason)) {
+            session.signature = getWasapiOutputSignature(session.format, getWasapiOutputRendererOptions(session.format));
+            emitWasapiExclusiveOutputStateChanged();
+            return;
+        }
+    } catch (error) {
+        session?.fail(error);
+        return;
+    }
+    if (session && wasapiExclusiveOutputSession === session) stopWasapiExclusiveOutput(reason);
+    if (!session) applyWasapiExclusiveOutputSetting();
+};
+exports.switchWasapiExclusiveOutputDevice = switchWasapiExclusiveOutputDevice;
 
 const skipUnavailableWasapiExclusiveDevice = (availability) => {
     if (availability?.available !== false) {
@@ -427,9 +489,8 @@ const skipUnavailableWasapiExclusiveDevice = (availability) => {
     }
 
     const reason = availability.reason ?? 'Selected WASAPI device is unavailable';
-    const didChange = lastWasapiExclusiveOutputSkipReason !== reason || lastWasapiExclusiveOutputError !== null;
+    const didChange = lastWasapiExclusiveOutputSkipReason !== reason;
     lastWasapiExclusiveOutputSkipReason = reason;
-    lastWasapiExclusiveOutputError = null;
     lastFailedWasapiExclusiveOutputSignature = null;
     lastFailedWasapiExclusiveOutputAt = 0;
     lastFailedWasapiExclusiveOutputPermanent = false;
@@ -454,6 +515,8 @@ const normalizeWasapiOutputInteger = (value, allowedValues = null) => {
     return !allowedValues || allowedValues.includes(integer) ? integer : null;
 };
 
+const isMp3OutputFormat = (format = {}) => /^(mp3|mpga)$/i.test(format.codec ?? '') || /^audio\/(mpeg|mp3|x-mp3)(?:\s*;|$)/i.test(format.mimeType ?? '');
+
 const getWasapiOutputBitsPerSample = (format = {}) => {
     const parsedBitsPerSample = normalizeWasapiOutputInteger(format.bitsPerSample, [16, 24, 32]);
     if (parsedBitsPerSample) {
@@ -469,6 +532,7 @@ const getWasapiOutputBitsPerSample = (format = {}) => {
 };
 
 const getWasapiOutputRendererOptions = (format = {}) => {
+    if (isMp3OutputFormat(format)) return null;
     const sampleRate = normalizeWasapiOutputInteger(format.sampleRate);
     const channels = normalizeWasapiOutputInteger(format.channels, [1, 2]);
     const bitsPerSample = getWasapiOutputBitsPerSample(format);
@@ -507,6 +571,14 @@ const getYaspStreamIdentity = (format = {}) =>
 const getYaspTrackDurationMs = (format = {}) => {
     const match = String(format.currentTrack ?? '').match(/_([0-9]+(?:\.[0-9]+)?)$/);
     return match ? toFiniteNumber(match[1]) : null;
+};
+
+const isFinalYaspMediaSegment = (format, chunkMeta, mp4ChunkInfo) => {
+    if (!mp4ChunkInfo.hasMediaSegment || chunkMeta?.segmentNumber == null) return false;
+    const durationMs = getYaspTrackDurationMs(format);
+    const startMs = toFiniteNumber(chunkMeta.timelineStartMs);
+    const endMs = toFiniteNumber(chunkMeta.timelineEndMs);
+    return durationMs > 0 && Number.isFinite(startMs) && endMs > startMs && Math.abs(endMs - durationMs) <= 0.5;
 };
 
 const getYaspPreloadTarget = (format, playerState = lastWasapiExclusivePlayerState) => {
@@ -632,7 +704,9 @@ const cacheYaspPreloadedChunk = (format, chunkBuffer, options = {}) => {
     const timelineEndMs = toFiniteNumber(chunkMeta.timelineEndMs);
     if (Number.isFinite(timelineEndMs)) entry.endPosition = Math.max(entry.endPosition ?? 0, timelineEndMs / 1000);
     entry.hasInitSegment ||= mp4ChunkInfo.hasInitSegment === true;
+    if (entry.hasInitSegment) entry.initAvailableAt ??= options.initAvailableAt ?? now;
     entry.hasMediaSegment ||= mp4ChunkInfo.hasMediaSegment === true;
+    entry.encodedInputFinished ||= isFinalYaspMediaSegment(format, chunkMeta, mp4ChunkInfo);
     if (mp4ChunkInfo.hasMediaSegment === true && Number.isFinite(timelineStartSeconds)) {
         entry.basePosition = Number.isFinite(entry.basePosition) ? Math.min(entry.basePosition, timelineStartSeconds) : timelineStartSeconds;
     }
@@ -915,6 +989,7 @@ const mergeAudioFormats = (...formats) =>
             channels: normalizePositiveNumber(format.channels) ?? result.channels,
             sampleRate: normalizePositiveNumber(format.sampleRate) ?? result.sampleRate,
             bitsPerSample: normalizePositiveNumber(format.bitsPerSample) ?? result.bitsPerSample,
+            totalSamples: normalizePositiveNumber(format.totalSamples) ?? result.totalSamples,
             container: format.container ?? result.container,
             source: format.source ?? result.source,
             lossless: typeof format.lossless === 'boolean' ? format.lossless : result.lossless,
@@ -926,6 +1001,7 @@ const mergeAudioFormats = (...formats) =>
             channels: null,
             sampleRate: null,
             bitsPerSample: null,
+            totalSamples: null,
             container: null,
             source: null,
             lossless: null,
@@ -1076,6 +1152,7 @@ const parseFlacStreamInfo = (buffer, offset, end) => {
     const sampleRate = Number((packed >> 44n) & 0xfffffn);
     const channels = Number((packed >> 41n) & 0x7n) + 1;
     const bitsPerSample = Number((packed >> 36n) & 0x1fn) + 1;
+    const totalSamples = Number(packed & 0xfffffffffn);
 
     if (!sampleRate || !channels || !bitsPerSample) {
         return null;
@@ -1086,6 +1163,7 @@ const parseFlacStreamInfo = (buffer, offset, end) => {
         sampleRate,
         channels,
         bitsPerSample,
+        totalSamples: totalSamples || null,
         container: 'mp4',
         source: 'mp4-dfLa-streaminfo',
         lossless: true,
@@ -1386,6 +1464,7 @@ const stopWasapiExclusiveOutput = (reason = 'stopped') => {
         lastFailedWasapiExclusiveOutputPermanent = false;
     }
 
+    cancelPreparedWasapiTrack(reason);
     if (!wasapiExclusiveOutputSession) {
         if (!shouldMonitorWasapiExclusiveDefaultDevice()) {
             stopWasapiExclusiveDefaultDeviceMonitor();
@@ -1393,8 +1472,9 @@ const stopWasapiExclusiveOutput = (reason = 'stopped') => {
         return;
     }
 
-    wasapiExclusiveOutputSession.close(reason);
+    const session = wasapiExclusiveOutputSession;
     wasapiExclusiveOutputSession = null;
+    session.close(reason);
     if (!shouldMonitorWasapiExclusiveDefaultDevice()) {
         stopWasapiExclusiveDefaultDeviceMonitor();
     }
@@ -1404,8 +1484,10 @@ exports.stopWasapiExclusiveOutput = stopWasapiExclusiveOutput;
 
 const getWasapiExclusiveOutputState = () => {
     const sessionState = wasapiExclusiveOutputSession?.getState?.() ?? null;
+    const enabled = isWasapiExclusiveOutputEnabled();
+    const unsupportedMp3 = isMp3OutputFormat({ codec: lastWasapiExclusivePlayerState?.playbackCodec }) || lastWasapiExclusiveOutputSkipReason === 'mp3 unsupported';
     return {
-        enabled: isWasapiExclusiveOutputEnabled(),
+        enabled,
         configured: isWasapiExclusiveOutputConfigured(),
         yaspTapEnabled: isYaspChunkTapEnabled(),
         forceFullVolume: isWasapiExclusiveFullVolumeForced(),
@@ -1414,6 +1496,7 @@ const getWasapiExclusiveOutputState = () => {
             wasapiExclusiveOutputSession?.state === 'running' ||
             (wasapiExclusiveOutputSession?.state === 'starting' && sessionState?.exclusiveEndpointRequested === true),
         lastError: lastWasapiExclusiveOutputError,
+        outputIssue: enabled ? (unsupportedMp3 ? 'unsupported-mp3' : lastWasapiExclusiveOutputError ? 'playback-error' : null) : null,
         lastFailedSignature: lastFailedWasapiExclusiveOutputSignature,
         lastFailedAt: lastFailedWasapiExclusiveOutputAt || null,
         lastFailedPermanent: lastFailedWasapiExclusiveOutputPermanent,
@@ -1421,6 +1504,7 @@ const getWasapiExclusiveOutputState = () => {
         selectedDeviceId: getSelectedWasapiExclusiveDeviceId(),
         resolvedDeviceId: wasapiExclusiveDeviceAvailabilityCache?.resolvedDeviceId ?? null,
         defaultDeviceChangedAt: lastWasapiExclusiveDefaultDeviceChangedAt,
+        transitionPending: Boolean(preparedWasapiTrack?.playerState),
         preloadedStreams: getYaspPreloadedStreamStates(),
         playerState: lastWasapiExclusivePlayerState
             ? {
@@ -1445,7 +1529,7 @@ const updateWasapiExclusiveAudioParkingState = (payload = {}) => {
     }
 
     const signature = typeof payload.signature === 'string' ? payload.signature : null;
-    if (signature && signature !== wasapiExclusiveOutputSession.signature) {
+    if (signature && signature !== wasapiExclusiveOutputSession.parkingSignature) {
         return getWasapiExclusiveOutputState();
     }
 
@@ -1466,6 +1550,7 @@ const getWasapiSessionFormat = (format = {}) => ({
     channels: format.channels ?? null,
     sampleRate: format.sampleRate ?? null,
     bitsPerSample: format.bitsPerSample ?? null,
+    totalSamples: format.totalSamples ?? null,
     container: format.container ?? null,
     source: format.source ?? null,
     lossless: format.lossless ?? null,
@@ -1516,8 +1601,11 @@ const activateYaspPreloadedStream = (previousPlayerState, nextPlayerState, cache
             pcmBasePosition,
             startPosition: pcmBasePosition,
             playerState: nextPlayerState,
+            startAtTrackBeginning: nextPlayerState.startAtTrackBeginning,
             requireAudioParking: true,
             preloadIdentity: entry.identity,
+            initAvailableAt: entry.initAvailableAt,
+            encodedInputFinished: entry.encodedInputFinished && !entry.truncated,
         });
     } catch (error) {
         lastWasapiExclusiveOutputError = String(error?.message ?? error);
@@ -1530,7 +1618,6 @@ const activateYaspPreloadedStream = (previousPlayerState, nextPlayerState, cache
         return false;
     }
 
-    lastWasapiExclusiveOutputError = null;
     setLastYaspAudioFormat({
         ...entry.format,
         updatedAt: Date.now(),
@@ -1552,11 +1639,112 @@ const activateYaspPreloadedStream = (previousPlayerState, nextPlayerState, cache
     return true;
 };
 
+const cancelPreparedWasapiTrack = (reason, active = wasapiExclusiveOutputSession) => {
+    const prepared = preparedWasapiTrack;
+    if (!prepared) return;
+    preparedWasapiTrack = null;
+    if (prepared.queued && active?.renderer) {
+        let cancelled = false;
+        try {
+            cancelled = active.renderer.clearQueuedPcmSource?.() === true;
+        } catch (error) {
+            logger.warn('Failed to clear the queued WASAPI source', error);
+        }
+        // The renderer may already be reading the standby store.
+        if (!cancelled) active.closeRenderer(reason);
+    }
+    prepared.session.close(reason);
+};
+
+const tryQueuePreparedWasapiTrack = () => {
+    const prepared = preparedWasapiTrack;
+    const active = wasapiExclusiveOutputSession;
+    if (!prepared || prepared.queued || !active?.rendererStarted) return;
+    const rendererState = active.renderer.getState();
+    if (active.queuePreparedTrack(prepared.session)) {
+        prepared.queued = true;
+        prepared.transitionCount = Number(rendererState.pcmSourceTransitions) || 0;
+        logger.info('YASP WASAPI next PCM source queued', { trackId: prepared.trackId, pcmBytes: prepared.session.pcmCacheBytes });
+    }
+};
+
+const prepareNextWasapiTrack = (entry) => {
+    const current = lastWasapiExclusivePlayerState;
+    const nextTrackId = getTrackId(current?.raw?.nextTrack);
+    if (!wasapiExclusiveOutputSession || !entry?.hasMediaSegment || !nextTrackId || entry.targetPlayerTrackId !== nextTrackId) return;
+    if (Date.now() - entry.lastPreparationFailureAt < WASAPI_EXCLUSIVE_FAILED_SIGNATURE_RETRY_MS) return;
+    if (isMp4OutputFormat(entry.format) && !entry.hasInitSegment) return;
+    if (preparedWasapiTrack?.identity === entry.identity) return;
+    if (preparedWasapiTrack) cancelPreparedWasapiTrack('preload identity changed');
+
+    const rendererOptions = getWasapiOutputRendererOptions(entry.format);
+    if (!rendererOptions) return;
+    try {
+        const session = createWasapiExclusiveOutputSession({
+            signature: getWasapiOutputSignature(entry.format, rendererOptions),
+            format: getWasapiSessionFormat(entry.format),
+            rendererOptions,
+            initialChunks: getYaspPreloadedDecoderChunks(entry),
+            pcmBasePosition: entry.basePosition ?? 0,
+            startAtTrackBeginning: true,
+            requireAudioParking: true,
+            preloadIdentity: entry.identity,
+            initAvailableAt: entry.initAvailableAt,
+            encodedInputFinished: entry.encodedInputFinished && !entry.truncated,
+            prepareOnly: true,
+        });
+        preparedWasapiTrack = { session, trackId: nextTrackId, identity: entry.identity };
+        void session.start();
+    } catch (error) {
+        entry.lastPreparationFailureAt = Date.now();
+        logger.warn('YASP WASAPI next track preparation failed', error);
+    }
+};
+
+const startPreparedWasapiTrack = (playerState) => {
+    const prepared = preparedWasapiTrack;
+    if (!prepared || prepared.trackId !== playerState.trackId) return false;
+    preparedWasapiTrack = null;
+    stopWasapiExclusiveOutput('prepared player track changed');
+    wasapiExclusiveOutputSession = prepared.session;
+    setLastYaspAudioFormat({ ...prepared.session.format, updatedAt: Date.now() });
+    prepared.session.parkingSignature = prepared.session.signature;
+    lastWasapiExclusiveOutputSkipReason = null;
+    prepared.session.activatePreparedTrack(playerState);
+    emitWasapiExclusiveOutputStateChanged();
+    return true;
+};
+
+const advancePreparedWasapiTrack = (active, rendererState, consumedFrames) => {
+    const prepared = preparedWasapiTrack;
+    if (!prepared?.queued || active !== wasapiExclusiveOutputSession) return;
+    const transitionFrame = rendererState?.pcmSourceTransitionRenderedFrame;
+    if (!(rendererState?.pcmSourceTransitions > prepared.transitionCount && Number.isFinite(transitionFrame) && consumedFrames >= transitionFrame)) {
+        if (prepared.playerState && Date.now() - prepared.confirmedAt > 1500) startPreparedWasapiTrack(prepared.playerState);
+        return;
+    }
+    if (!prepared.playerState) return;
+
+    preparedWasapiTrack = null;
+    wasapiExclusiveOutputSession = prepared.session;
+    setLastYaspAudioFormat({ ...prepared.session.format, updatedAt: Date.now() });
+    try {
+        prepared.session.adoptRenderer(active, rendererState, prepared.playerState);
+    } catch (error) {
+        prepared.session.fail(error);
+    }
+    active.close('gapless PCM handoff');
+    consumeYaspPreloadedStream(prepared.identity);
+    logger.info('YASP WASAPI gapless PCM handoff', { trackId: prepared.trackId, frame: rendererState.pcmSourceTransitionRenderedFrame });
+    emitWasapiExclusiveOutputStateChanged();
+};
+
 const applyWasapiExclusiveOutputSetting = () => {
     if (!isWasapiExclusiveOutputEnabled()) {
         stopWasapiExclusiveOutput('output disabled');
         return;
     }
+    if (isMp3OutputFormat({ codec: lastWasapiExclusivePlayerState?.playbackCodec })) return;
     if (wasapiExclusiveOutputSession || !lastWasapiExclusivePlayerState?.isPlaying || !lastYaspAudioFormat) return;
     const entry = getYaspPreloadedStream(getYaspStreamIdentity(lastYaspAudioFormat));
     const position = getEstimatedPlayerPosition(lastWasapiExclusivePlayerState);
@@ -1589,6 +1777,9 @@ const updateWasapiExclusivePlayerState = (playerState = {}) => {
     }
     nextState.volumeGain = getWasapiExclusiveVolumeGain(nextState.exponentVolume);
     const playerTrackChanged = Boolean(previousState?.trackId && nextState.trackId && previousState.trackId !== nextState.trackId);
+    const newTrack = playerTrackChanged || (!previousState?.trackId && nextState.trackId);
+    if (!newTrack && !nextState.playbackCodec) nextState.playbackCodec = previousState?.playbackCodec ?? null;
+    if (newTrack) lastWasapiExclusiveOutputError = null;
     const explicitPlayerSeek = Boolean(
         !playerTrackChanged &&
         !WASAPI_EXCLUSIVE_TRANSIENT_PLAYER_STATUSES.has(nextState.status) &&
@@ -1596,7 +1787,34 @@ const updateWasapiExclusivePlayerState = (playerState = {}) => {
         Number.isFinite(nextState.seekEventSequence) &&
         nextState.seekEventSequence > previousState.seekEventSequence,
     );
+    nextState.trackStartedAt = newTrack ? now : previousState?.trackStartedAt;
+    nextState.startAtTrackBeginning =
+        !explicitPlayerSeek &&
+        now - nextState.trackStartedAt <= 3000 &&
+        (newTrack ? !Number.isFinite(nextState.position) || nextState.position <= 0.1 : previousState?.startAtTrackBeginning === true);
     let stopReason = playerTrackChanged ? 'player track changed' : null;
+
+    if (isWasapiExclusiveOutputEnabled() && isMp3OutputFormat({ codec: nextState.playbackCodec })) {
+        const issueChanged = newTrack || lastWasapiExclusiveOutputSkipReason !== 'mp3 unsupported';
+        const hadSession = Boolean(wasapiExclusiveOutputSession);
+        lastWasapiExclusivePlayerState = nextState;
+        lastWasapiExclusiveOutputError = null;
+        lastWasapiExclusiveOutputSkipReason = 'mp3 unsupported';
+        stopWasapiExclusiveOutput('mp3 unsupported');
+        if (!hadSession && issueChanged) emitWasapiExclusiveOutputStateChanged();
+        return getWasapiExclusiveOutputState();
+    }
+    const mp3IssueCleared = lastWasapiExclusiveOutputSkipReason === 'mp3 unsupported' && (newTrack || Boolean(nextState.playbackCodec));
+    if (mp3IssueCleared) {
+        lastWasapiExclusiveOutputSkipReason = null;
+    }
+
+    if (explicitPlayerSeek && preparedWasapiTrack?.playerState && preparedWasapiTrack.trackId === nextState.trackId) {
+        lastWasapiExclusivePlayerState = nextState;
+        startPreparedWasapiTrack(nextState);
+        seekWasapiExclusiveOutput(nextState.position);
+        return getWasapiExclusiveOutputState();
+    }
 
     if (!playerTrackChanged && previousState && Number.isFinite(previousState.position) && Number.isFinite(nextState.position)) {
         const expectedPosition = getEstimatedPlayerPosition(previousState, now);
@@ -1622,13 +1840,33 @@ const updateWasapiExclusivePlayerState = (playerState = {}) => {
         }
     }
     lastWasapiExclusivePlayerState = nextState;
+    if (preparedWasapiTrack?.playerState && preparedWasapiTrack.trackId === nextState.trackId && !explicitPlayerSeek && !getWasapiExclusivePlayerStopReason(nextState)) {
+        preparedWasapiTrack.playerState = nextState;
+        return getWasapiExclusiveOutputState();
+    }
+    if (playerTrackChanged && preparedWasapiTrack?.trackId === nextState.trackId && !getWasapiExclusivePlayerStopReason(nextState)) {
+        const active = wasapiExclusiveOutputSession;
+        const duration = getTrackDurationMs(previousState.raw?.track) / 1000;
+        const nativePosition = active?.getEstimatedOutputPosition(now);
+        if (preparedWasapiTrack.queued && Number.isFinite(nativePosition) && duration > 0 && nativePosition >= duration - 0.75) {
+            preparedWasapiTrack.playerState = nextState;
+            preparedWasapiTrack.confirmedAt = now;
+            emitWasapiExclusiveOutputStateChanged();
+            return getWasapiExclusiveOutputState();
+        }
+        if (startPreparedWasapiTrack(nextState)) return getWasapiExclusiveOutputState();
+    }
+    if (
+        preparedWasapiTrack &&
+        (explicitPlayerSeek ||
+            getWasapiExclusivePlayerStopReason(nextState) ||
+            (nextState.raw?.nextTrack && preparedWasapiTrack.trackId !== getTrackId(nextState.raw.nextTrack)))
+    ) {
+        cancelPreparedWasapiTrack('player queue or position changed');
+    }
     if (!stopReason && wasapiExclusiveOutputSession) {
         wasapiExclusiveOutputSession.updatePlayerState?.(nextState);
     }
-    if (wasapiExclusiveOutputSession?.playerHoldActive && nextState.isPlaying) {
-        wasapiExclusiveOutputSession.releasePlayerHold('player resumed', now);
-    }
-
     if (!stopReason && wasapiExclusiveOutputSession) {
         stopReason = wasapiExclusiveOutputSession.getPlayerSyncStopReason(nextState, now);
     }
@@ -1644,6 +1882,7 @@ const updateWasapiExclusivePlayerState = (playerState = {}) => {
     }
 
     if (!wasapiExclusiveOutputSession && nextState.isPlaying && !previousState?.isPlaying) applyWasapiExclusiveOutputSetting();
+    if ((newTrack && !wasapiExclusiveOutputSession) || mp3IssueCleared) emitWasapiExclusiveOutputStateChanged();
 
     return getWasapiExclusiveOutputState();
 };
@@ -1651,7 +1890,8 @@ exports.updateWasapiExclusivePlayerState = updateWasapiExclusivePlayerState;
 
 const seekWasapiExclusiveOutput = (payload = {}) => {
     const position = toFiniteNumber(typeof payload === 'object' ? payload?.position : payload);
-    if (!Number.isFinite(position) || position < 0) {
+    const trackId = typeof payload === 'object' ? getTrackId({ id: payload?.trackId }) : null;
+    if (!Number.isFinite(position) || position < 0 || (trackId && lastWasapiExclusivePlayerState?.trackId && trackId !== lastWasapiExclusivePlayerState.trackId)) {
         return getWasapiExclusiveOutputState();
     }
 
@@ -1660,10 +1900,14 @@ const seekWasapiExclusiveOutput = (payload = {}) => {
         lastWasapiExclusivePlayerState = {
             ...lastWasapiExclusivePlayerState,
             position,
+            startAtTrackBeginning: false,
             updatedAt: now,
         };
         wasapiExclusiveOutputSession?.updatePlayerState?.(lastWasapiExclusivePlayerState);
     }
+
+    if (preparedWasapiTrack?.playerState) startPreparedWasapiTrack(lastWasapiExclusivePlayerState);
+    else cancelPreparedWasapiTrack('manual player seek');
 
     const session = wasapiExclusiveOutputSession;
     if (!session) {
@@ -1695,6 +1939,24 @@ const refreshWasapiExclusiveVolumePolicy = () => {
 };
 exports.refreshWasapiExclusiveVolumePolicy = refreshWasapiExclusiveVolumePolicy;
 
+const writeWasapiStreamChunk = (session, format, chunk, chunkMeta, mp4ChunkInfo, streamPosition, existingStream) => {
+    session.updateFormat(format);
+    if (existingStream && mp4ChunkInfo.hasInitSegment) {
+        if (!mp4ChunkInfo.hasMediaSegment) {
+            session.skipEncodedChunk(chunk, 'mp4 init-only');
+            return;
+        }
+        if (Buffer.isBuffer(mp4ChunkInfo.mediaSegment)) chunk = session.stripInitSegment(chunk, mp4ChunkInfo.mediaSegment);
+    }
+    const timelineEndMs = normalizeNumber(chunkMeta?.timelineEndMs ?? chunkMeta?.nextTimeToSet);
+    session.writeEncodedChunk(chunk, {
+        ...(chunkMeta ?? {}),
+        timelineStartSeconds: streamPosition,
+        timelineEndSeconds: Number.isFinite(timelineEndMs) ? timelineEndMs / 1000 : null,
+        finalMediaSegment: isFinalYaspMediaSegment(format, chunkMeta, mp4ChunkInfo),
+    });
+};
+
 const feedWasapiExclusiveOutput = (format, chunkBuffer, options = {}) => {
     if (!isWasapiExclusiveOutputEnabled()) {
         if (isYaspChunkTapEnabled()) cacheYaspPreloadedChunk(format, chunkBuffer, options);
@@ -1716,16 +1978,22 @@ const feedWasapiExclusiveOutput = (format, chunkBuffer, options = {}) => {
     const activeStreamIdentity = getYaspStreamIdentity(wasapiExclusiveOutputSession?.format);
     const preloadTarget = getYaspPreloadTarget(format);
     const isFutureTrackPreload = Boolean(preloadTarget?.trackId && preloadTarget.trackId !== lastWasapiExclusivePlayerState?.trackId);
+    if (incomingStreamIdentity && preparedWasapiTrack?.identity === incomingStreamIdentity) {
+        cacheYaspPreloadedChunk(format, chunkBuffer, { ...options, streamPosition });
+        writeWasapiStreamChunk(preparedWasapiTrack.session, format, chunkBuffer, options.chunkMeta, mp4ChunkInfo, streamPosition, true);
+        return;
+    }
     if (
         incomingStreamIdentity &&
         ((wasapiExclusiveOutputSession?.state !== 'closed' && activeStreamIdentity && incomingStreamIdentity !== activeStreamIdentity) ||
             (isFutureTrackPreload && incomingStreamIdentity !== activeStreamIdentity))
     ) {
-        cacheYaspPreloadedChunk(format, chunkBuffer, { ...options, streamPosition });
+        const entry = cacheYaspPreloadedChunk(format, chunkBuffer, { ...options, streamPosition });
+        if (isFutureTrackPreload) prepareNextWasapiTrack(entry);
         return;
     }
 
-    if (lastWasapiExclusivePlayerState) {
+    if (lastWasapiExclusivePlayerState && !preparedWasapiTrack?.playerState) {
         const stopReason = wasapiExclusiveOutputSession?.getPlayerSyncStopReason(lastWasapiExclusivePlayerState);
         if (stopReason) {
             lastWasapiExclusiveOutputSkipReason = stopReason;
@@ -1738,6 +2006,15 @@ const feedWasapiExclusiveOutput = (format, chunkBuffer, options = {}) => {
             lastWasapiExclusiveOutputSkipReason = playerStopReason;
             return;
         }
+    }
+
+    if (isMp3OutputFormat({ codec: lastWasapiExclusivePlayerState?.playbackCodec })) return;
+    if (isMp3OutputFormat(format)) {
+        if (!lastWasapiExclusivePlayerState?.playbackCodec && lastWasapiExclusiveOutputSkipReason !== 'mp3 unsupported') {
+            lastWasapiExclusiveOutputSkipReason = 'mp3 unsupported';
+            emitWasapiExclusiveOutputStateChanged();
+        }
+        return;
     }
 
     const rendererOptions = getWasapiOutputRendererOptions(format);
@@ -1767,7 +2044,7 @@ const feedWasapiExclusiveOutput = (format, chunkBuffer, options = {}) => {
 
     const preloadedEntry = !hasReusableSession ? getYaspPreloadedStream(incomingStreamIdentity) : null;
 
-    if (!hasReusableSession && isMp4Format && mp4ChunkInfo.hasInitSegment && !mp4ChunkInfo.hasMediaSegment) {
+    if (!hasReusableSession && isMp4Format && !mp4ChunkInfo.hasInitSegment && !mp4ChunkInfo.hasMediaSegment) {
         cacheYaspPreloadedChunk(format, chunkBuffer, { ...options, streamPosition });
         lastWasapiExclusiveOutputSkipReason = 'waiting for mp4 media chunk';
         return;
@@ -1776,19 +2053,6 @@ const feedWasapiExclusiveOutput = (format, chunkBuffer, options = {}) => {
     if (!hasReusableSession && isMp4Format && mp4ChunkInfo.hasMediaSegment && !mp4ChunkInfo.hasInitSegment && !initChunk && !preloadedEntry?.hasInitSegment) {
         lastWasapiExclusiveOutputSkipReason = 'missing mp4 init chunk';
         return;
-    }
-
-    let decoderChunkBuffer = chunkBuffer;
-    if (hasReusableSession && isMp4Format && mp4ChunkInfo.hasInitSegment) {
-        if (!mp4ChunkInfo.hasMediaSegment) {
-            wasapiExclusiveOutputSession.updateFormat(format);
-            wasapiExclusiveOutputSession.skipEncodedChunk(chunkBuffer, 'mp4 init-only');
-            return;
-        }
-
-        if (Buffer.isBuffer(mp4ChunkInfo.mediaSegment)) {
-            decoderChunkBuffer = wasapiExclusiveOutputSession.stripInitSegment(chunkBuffer, mp4ChunkInfo.mediaSegment);
-        }
     }
 
     if (!hasReusableSession) {
@@ -1807,8 +2071,11 @@ const feedWasapiExclusiveOutput = (format, chunkBuffer, options = {}) => {
                 pcmBasePosition,
                 startPosition: pcmBasePosition,
                 playerState: lastWasapiExclusivePlayerState,
+                startAtTrackBeginning: lastWasapiExclusivePlayerState?.startAtTrackBeginning,
                 requireAudioParking: true,
                 preloadIdentity: preloadedEntry?.identity ?? null,
+                initAvailableAt: preloadedEntry?.initAvailableAt ?? options.initAvailableAt,
+                encodedInputFinished: preloadedEntry?.encodedInputFinished && !preloadedEntry.truncated,
             });
         } catch (error) {
             lastWasapiExclusiveOutputError = String(error?.message ?? error);
@@ -1828,20 +2095,14 @@ const feedWasapiExclusiveOutput = (format, chunkBuffer, options = {}) => {
                 pcmBasePosition,
             });
         }
-        lastWasapiExclusiveOutputError = null;
         emitWasapiExclusiveOutputStateChanged();
         ensureWasapiExclusiveDefaultDeviceMonitor();
-        void wasapiExclusiveOutputSession.start();
     }
 
     lastWasapiExclusiveOutputSkipReason = null;
-    wasapiExclusiveOutputSession.updateFormat(format);
-    const timelineEndMs = normalizeNumber(options.chunkMeta?.timelineEndMs ?? options.chunkMeta?.nextTimeToSet);
-    wasapiExclusiveOutputSession.writeEncodedChunk(decoderChunkBuffer, {
-        ...(options.chunkMeta ?? {}),
-        timelineStartSeconds: streamPosition,
-        timelineEndSeconds: Number.isFinite(timelineEndMs) ? timelineEndMs / 1000 : null,
-    });
+    const session = wasapiExclusiveOutputSession;
+    writeWasapiStreamChunk(session, format, chunkBuffer, options.chunkMeta, mp4ChunkInfo, streamPosition, hasReusableSession && isMp4Format);
+    if (!hasReusableSession) void session.start();
     ensureWasapiExclusiveDefaultDeviceMonitor();
 };
 
@@ -1954,11 +2215,13 @@ const receiveYaspChunk = (payload = {}, chunk) => {
         if (!nextYaspAudioFormat.channels || !nextYaspAudioFormat.sampleRate || !nextYaspAudioFormat.bitsPerSample) {
             nextYaspAudioFormat.parseDebug = stat.lastParseDebug;
         }
-        if (!getYaspPreloadTarget(nextYaspAudioFormat)) {
+        const activeIdentity = getYaspStreamIdentity(wasapiExclusiveOutputSession?.format);
+        if (!getYaspPreloadTarget(nextYaspAudioFormat) && (!activeIdentity || activeIdentity === getYaspStreamIdentity(nextYaspAudioFormat))) {
             setLastYaspAudioFormat(nextYaspAudioFormat);
         }
         feedWasapiExclusiveOutput(nextYaspAudioFormat, chunkBuffer, {
             initChunk: stat.initChunk,
+            initAvailableAt: stat.initChunkAt,
             chunkMeta: payload.meta ?? null,
             mp4ChunkInfo,
             streamPosition,
@@ -2003,7 +2266,7 @@ const resetYaspSource = (payload = {}) => {
         return;
     }
 
-    if (lastYaspAudioFormat?.sourceHash === hashValue(sourceKey)) {
+    if (lastYaspAudioFormat?.sourceHash === hashValue(sourceKey) && !preparedWasapiTrack?.queued) {
         setLastYaspAudioFormat(null);
         stopWasapiExclusiveOutput('source reset');
     }

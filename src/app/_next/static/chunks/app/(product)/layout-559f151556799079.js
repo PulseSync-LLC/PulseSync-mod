@@ -3609,6 +3609,15 @@
             'use strict';
             a.d(t, { SonataProvider: () => sg });
             // for PulseSync: BEGIN report player state, actions, queue neighbors and volume to the desktop bridge
+            function getPulseSyncPlaybackCodec(entity) {
+                const source = entity?.mediaSourceData;
+                const trackId = entity?.data?.meta?.id;
+                const sourceTrackId = source?.data?.trackId;
+                if (source?.type !== 'downloadInfoSource' || trackId == null) return null;
+                if (sourceTrackId != null && String(sourceTrackId) !== String(trackId)) return null;
+                const codec = source.data.codec;
+                return typeof codec === 'string' ? codec.trim().toUpperCase() || null : null;
+            }
             function reportPulseSyncPlayerState(player) {
                 if (!player) return;
                 const state = player.state;
@@ -3627,6 +3636,7 @@
                     canMoveBackward: actions?.moveBackward?.value,
                     canMoveForward: actions?.moveForward?.value,
                     track,
+                    playbackCodec: getPulseSyncPlaybackCodec(entity),
                     progress: state.playerState.progress.value,
                     availableActions: {
                         moveBackward: actions?.moveBackward?.value,
@@ -14548,6 +14558,32 @@
                                 window.pulsesyncApi?.setPlayerInstance?.(t);
                                 bindActions();
                                 // for PulseSync WebHost: END handle desktop current-track requests and expose the player instance to addons
+                                // for PulseSync: BEGIN report source metadata that arrives after the current track notification
+                                let sourceEntity = t.state.queueState.currentEntity.value?.entity;
+                                let sourceCodec = getPulseSyncPlaybackCodec(sourceEntity);
+                                let sourceMetadataTimer;
+                                const checkSourceMetadata = () => {
+                                    const entity = t.state.queueState.currentEntity.value?.entity;
+                                    const codec = getPulseSyncPlaybackCodec(entity);
+                                    if (entity === sourceEntity && codec === sourceCodec) return;
+                                    sourceEntity = entity;
+                                    sourceCodec = codec;
+                                    report();
+                                };
+                                const refreshSourceMetadata = () => {
+                                    clearInterval(sourceMetadataTimer);
+                                    checkSourceMetadata();
+                                    let attempts = 50;
+                                    sourceMetadataTimer = setInterval(() => {
+                                        checkSourceMetadata();
+                                        if (--attempts === 0 || sourceCodec) clearInterval(sourceMetadataTimer);
+                                    }, 200);
+                                };
+                                subscribe(t.state.queueState.currentEntity, refreshSourceMetadata);
+                                subscribe(t.state.playerState.status, refreshSourceMetadata);
+                                refreshSourceMetadata();
+                                cleanups.push(() => clearInterval(sourceMetadataTimer));
+                                // for PulseSync: END report source metadata that arrives after the current track notification
                                 return () => {
                                     // for PulseSync WebHost: BEGIN clean up desktop state subscriptions and the exposed addon player instance
                                     cleanups.forEach((cleanup) => cleanup());

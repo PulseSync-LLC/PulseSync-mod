@@ -90,7 +90,6 @@ export type PulseSyncApi = PublicPulseSyncApi &
 export type RuntimeServices = {
     getLastWasapiOutputState: () => unknown;
     installStationPlayerProxy: (player: PulseSyncPlayer) => void;
-    installWasapiPlayerSeekProxy: (player: PulseSyncPlayer) => void;
     bindWasapiCrossfadePlayer: (player: PulseSyncPlayer) => void;
     syncWasapiCrossfadePolicy: () => void;
     syncWasapiPlayerHold: (state: unknown) => void;
@@ -176,7 +175,7 @@ declare global {
             cleanup?: Cleanup;
         }>;
         __pulseSyncNativeAudioOutputGainMuteMonitorInstalled?: boolean;
-        __pulseSyncWasapiProgressSyncInFlight?: boolean;
+        __pulseSyncReportWasapiSeek?: (position: number, trackId: unknown) => void;
         nativeSettings?: { get?: (key: string) => unknown };
         __PULSESYNC_NATIVE_AUDIO_CHUNK_TAP?: boolean;
         __PULSESYNC_YASP_AUDIO_FORMAT_TAP?: boolean;

@@ -1332,7 +1332,7 @@ const handleApplicationEvents = (window) => {
             nativeAudioOutput.stopWasapiExclusiveOutput('YASP tap disabled');
         }
         if (key === WASAPI_EXCLUSIVE_DEVICE_ID_SETTING_KEY) {
-            nativeAudioOutput.stopWasapiExclusiveOutput('device changed');
+            nativeAudioOutput.switchWasapiExclusiveOutputDevice(value);
         }
         if (key === WASAPI_EXCLUSIVE_OUTPUT_ENABLED_SETTING_KEY || key === YASP_CHUNK_TAP_ENABLED_SETTING_KEY || key === WASAPI_EXCLUSIVE_DEVICE_ID_SETTING_KEY) {
             nativeAudioOutput.refreshWasapiExclusiveDefaultDeviceMonitor();
@@ -1419,7 +1419,7 @@ const handleApplicationEvents = (window) => {
         }
 
         store_js_1.set(WASAPI_EXCLUSIVE_DEVICE_ID_SETTING_KEY, normalizedDeviceId);
-        nativeAudioOutput.stopWasapiExclusiveOutput('device changed');
+        nativeAudioOutput.switchWasapiExclusiveOutputDevice(normalizedDeviceId);
         nativeAudioOutput.refreshWasapiExclusiveDefaultDeviceMonitor();
         return normalizedDeviceId;
     });

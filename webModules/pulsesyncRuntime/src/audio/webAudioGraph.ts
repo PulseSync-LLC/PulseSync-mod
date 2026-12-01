@@ -189,8 +189,9 @@ async function syncWebAudioSink() {
 
 export function syncWasapiAudioParking(state: Record<string, any> | null) {
     const session = state?.session;
+    const parkingSignature = session?.parkingSignature ?? session?.signature;
     const shouldPark = Boolean(
-        state?.captureActive === true && session?.audioParkingRequired === true && session?.signature,
+        state?.captureActive === true && session?.audioParkingRequired === true && parkingSignature,
     );
 
     if (!shouldPark) {
@@ -210,7 +211,7 @@ export function syncWasapiAudioParking(state: Record<string, any> | null) {
         return;
     }
 
-    const signature = session.signature as string;
+    const signature = parkingSignature as string;
 
     if (audioState.parkingSignature !== signature) {
         audioState.parkingRequested = true;

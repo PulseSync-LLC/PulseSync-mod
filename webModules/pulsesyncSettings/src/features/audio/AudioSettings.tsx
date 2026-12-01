@@ -31,6 +31,26 @@ type WasapiDevice = {
 type WasapiStatus = {
     available?: boolean;
     supported?: boolean;
+    outputState?: WasapiOutputState | null;
+};
+
+type WasapiOutputState = {
+    active?: boolean;
+    defaultDeviceChangedAt?: number;
+    lastError?: string | null;
+    lastSkipReason?: string | null;
+    outputIssue?: 'unsupported-mp3' | 'playback-error' | null;
+    playerState?: { isPlaying?: boolean } | null;
+    session?: {
+        state?: string;
+        error?: string | null;
+        format?: (WasapiFormat & { codec?: string | null }) | null;
+        rendererOptions?: WasapiFormat | null;
+        rendererState?: (WasapiFormat & { deviceName?: string; deviceId?: string }) | null;
+        waitingForAudioParking?: boolean;
+        waitingForFirstRenderedFrame?: boolean;
+        waitingForPlayerHold?: boolean;
+    } | null;
 };
 
 type AudioSettingsProps = {
@@ -67,18 +87,6 @@ function getMaximumWasapiFormat(device: WasapiDevice | null) {
     );
 }
 
-function supports24Bit48000(device: WasapiDevice) {
-    return Boolean(
-        device.supportedFormats?.some(
-            (format) =>
-                format.sampleRate === 48000 &&
-                format.bitsPerSample === 24 &&
-                format.channels === 2 &&
-                format.float !== true,
-        ),
-    );
-}
-
 function getWasapiDeviceDescription(device: WasapiDevice | null, isDefault = false) {
     if (!device) {
         return 'Системное устройство вывода будет определено автоматически.';
@@ -92,11 +100,141 @@ function getWasapiDeviceDescription(device: WasapiDevice | null, isDefault = fal
                   : ''
           } / ${String(Number(format.sampleRate) / 1000).replace('.', ',')} кГц`
         : 'Поддерживаемые PCM-форматы не определены.';
-    const unsupportedDescription = supports24Bit48000(device)
-        ? ''
-        : '\nУстройство не поддерживает 24 бит / 48 кГц.\nНекоторые треки будут воспроизводиться обычным способом.';
 
-    return `${isDefault ? `Сейчас: ${device.name}.\n` : ''}${formatDescription}${unsupportedDescription}`;
+    return `${isDefault ? `Сейчас: ${device.name}.\n` : ''}${formatDescription}`;
+}
+
+function describeWasapiPcm(format: WasapiFormat | null | undefined) {
+    const parts: string[] = [];
+
+    if (Number(format?.bitsPerSample) > 0) {
+        const container = format?.containerBitsPerSample;
+        const containerDescription =
+            Number(container) > 0 && container !== format?.bitsPerSample ? ` (контейнер ${container} бит)` : '';
+
+        parts.push(`${format?.bitsPerSample} бит${format?.float ? ' float' : ''}${containerDescription}`);
+    }
+
+    if (Number(format?.sampleRate) > 0) {
+        parts.push(`${String(Number(format?.sampleRate) / 1000).replace('.', ',')} кГц`);
+    }
+
+    if (Number(format?.channels) > 0) {
+        parts.push(`${format?.channels} кан.`);
+    }
+
+    return parts.length ? parts.join(' / ') : 'формат ещё не определён';
+}
+
+function describeWasapiFallback(state: WasapiOutputState | null | undefined) {
+    const error = state?.lastError ?? state?.session?.error;
+    const reason = state?.lastSkipReason ?? '';
+
+    if (state?.outputIssue === 'unsupported-mp3') {
+        return 'WASAPI Exclusive не поддерживает воспроизведение MP3.';
+    }
+
+    if (error) {
+        if (/8889000a|device.*in.use|device.*busy/i.test(error)) {
+            return 'Устройство занято другим приложением. Освободите его и повторите воспроизведение.';
+        }
+
+        if (/88890008|unsupported.*format|format.*unsupported/i.test(error)) {
+            return 'Устройство не поддерживает выбранный PCM-формат.';
+        }
+
+        if (/88890004|device.*invalidated|device.*not.*available/i.test(error)) {
+            return 'Устройство отключено или недоступно. Проверьте подключение и выбор устройства.';
+        }
+
+        return `Сбой эксклюзивного вывода. ${error}`;
+    }
+
+    if (/device.*unavailable|device.*not.*found|device.*no longer present|no.*device|not.*active/i.test(reason)) {
+        return 'Выбранное устройство недоступно. Проверьте подключение и выбор устройства.';
+    }
+
+    if (/signature.*unsupported|missing renderer options/i.test(reason)) {
+        return 'Для текущего источника не найден поддерживаемый PCM-формат.';
+    }
+
+    if (/signature failed|session unavailable/i.test(reason)) {
+        return 'Не удалось подготовить эксклюзивный вывод для текущего источника.';
+    }
+
+    if (/seek|outside.*pcm|track changed/i.test(reason)) {
+        return 'Ожидаем аудиоданные после смены трека или перемотки.';
+    }
+
+    if (state?.playerState?.isPlaying === false) {
+        return 'Ожидаем начала воспроизведения.';
+    }
+
+    if (/mp4|missing format|invalid chunk/i.test(reason)) {
+        return 'Ожидаем аудиоданные текущего трека.';
+    }
+
+    return 'Ожидаем подходящий аудиопоток для эксклюзивного вывода.';
+}
+
+function getWasapiLiveDescription(
+    state: WasapiOutputState | null | undefined,
+    enabled: boolean,
+    yaspTapEnabled: boolean,
+    supported: boolean,
+) {
+    if (!enabled) {
+        return 'WASAPI Exclusive выключен. Используется обычный вывод плеера.';
+    }
+
+    if (!yaspTapEnabled) {
+        return 'Для WASAPI Exclusive нужен YASP Tap. Используется обычный вывод плеера.';
+    }
+
+    if (!supported) {
+        return 'WASAPI Exclusive недоступен. Используется обычный вывод плеера.';
+    }
+
+    const session = state?.session;
+    const renderer = session?.rendererState;
+    const starting = session?.state === 'starting';
+    const active = state?.active === true && !starting;
+    const lines: string[] = [];
+
+    if (active) {
+        lines.push(`Эксклюзивный вывод активен: ${renderer?.deviceName || 'название устройства не получено'}.`);
+
+        if (state?.playerState?.isPlaying === false) {
+            lines.push('Воспроизведение на паузе.');
+        }
+    } else if (starting) {
+        lines.push(
+            session.waitingForAudioParking
+                ? 'Запускаем эксклюзивный вывод: освобождаем устройство.'
+                : session.waitingForPlayerHold
+                  ? 'Запускаем эксклюзивный вывод: синхронизируем плеер.'
+                  : session.waitingForFirstRenderedFrame
+                    ? 'Запускаем эксклюзивный вывод: ожидаем первые воспроизведённые аудиоданные.'
+                    : 'Запускаем эксклюзивный вывод: подготавливаем аудиоданные и устройство.',
+        );
+        lines.push('Эксклюзивный вывод пока не активен.');
+    } else {
+        lines.push(describeWasapiFallback(state), 'Эксклюзивный вывод не активен. Используется обычный вывод плеера.');
+    }
+
+    if (session?.format) {
+        const codec = session.format.codec?.toUpperCase() || 'кодек не определён';
+
+        lines.push(`Источник: ${codec}, ${describeWasapiPcm(session.format)}.`);
+    }
+
+    if (renderer || session?.rendererOptions) {
+        lines.push(
+            `${active ? 'Вывод PCM' : 'Выбранный PCM'}: ${describeWasapiPcm(renderer ?? session?.rendererOptions)}.`,
+        );
+    }
+
+    return lines.join('\n');
 }
 
 export function AudioSettings({ api, onRestartRequired }: AudioSettingsProps) {
@@ -139,7 +277,11 @@ export function AudioSettings({ api, onRestartRequired }: AudioSettingsProps) {
                     return;
                 }
 
-                setWasapiStatus((status ?? {}) as WasapiStatus);
+                setWasapiStatus((previous) => {
+                    const snapshot = (status ?? {}) as WasapiStatus;
+
+                    return { ...snapshot, outputState: previous?.outputState ?? snapshot.outputState };
+                });
                 setWasapiDevices(Array.isArray(devices) ? devices : []);
                 setSelectedWasapiDeviceId(typeof selectedDeviceId === 'string' ? selectedDeviceId : '');
             })
@@ -167,7 +309,11 @@ export function AudioSettings({ api, onRestartRequired }: AudioSettingsProps) {
 
         let defaultDeviceChangedAt: number | undefined;
         const refreshDefaultDevice = (event: Event) => {
-            const changedAt = Number((event as CustomEvent<Record<string, unknown>>).detail?.defaultDeviceChangedAt);
+            const state = (event as CustomEvent<WasapiOutputState | null>).detail;
+
+            setWasapiStatus((previous) => ({ ...previous, outputState: state }));
+
+            const changedAt = Number(state?.defaultDeviceChangedAt);
 
             if (!Number.isFinite(changedAt) || changedAt === defaultDeviceChangedAt) {
                 return;
@@ -272,7 +418,19 @@ export function AudioSettings({ api, onRestartRequired }: AudioSettingsProps) {
                   {
                       id: 'wasapi-note',
                       type: 'note',
-                      text: 'WASAPI Exclusive обеспечивает bit-perfect вывод без системного микшера.\nВ этом режиме только Яндекс Музыка сможет выводить звук на выбранное устройство\nКроме того не работают кроссфейд и нормализация громкости.',
+                      text: 'WASAPI Exclusive открывает устройство без системного микшера Windows.\nПока эксклюзивный вывод активен, другие приложения не смогут выводить звук на это устройство.\nПлавные переходы недоступны при включённом WASAPI Exclusive. Нормализация громкости не применяется к эксклюзивному выводу.',
+                  },
+                  {
+                      id: 'wasapi-live-status',
+                      type: 'note',
+                      text: !wasapiStatus
+                          ? 'Проверяем фактический статус WASAPI Exclusive...'
+                          : getWasapiLiveDescription(
+                                wasapiStatus.outputState,
+                                wasapiEnabled.value,
+                                yaspTap.value,
+                                wasapiSupported,
+                            ),
                   },
                   {
                       id: WASAPI_ENABLED_KEY,

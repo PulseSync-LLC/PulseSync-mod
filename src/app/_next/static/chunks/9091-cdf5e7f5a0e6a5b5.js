@@ -2770,6 +2770,9 @@
                     return e;
                 }
                 setProgress(e) {
+                    // for PulseSync: BEGIN report seeks through the common playback controller
+                    window.__pulseSyncReportWasapiSeek?.(e, this.queueState.currentEntity.value?.entity?.data?.meta?.id);
+                    // for PulseSync: END report seeks through the common playback controller
                     // for PulseSync: BEGIN invalidate entity playback before seeking
                     this.cancelPendingPlayback();
                     // for PulseSync: END invalidate entity playback before seeking

@@ -5,7 +5,6 @@ import {
     getLastWasapiOutputState,
     bindWasapiCrossfadePlayer,
     installNativeAudioOutputMonitor,
-    installWasapiPlayerSeekProxy,
     syncWasapiCrossfadePolicy,
     syncWasapiPlayerHold,
 } from './audio/wasapi';
@@ -20,7 +19,6 @@ import { installYandexStationPlayerProxy } from './features/yandexStation';
 const runtimeServices: RuntimeServices = {
     getLastWasapiOutputState,
     installStationPlayerProxy: installYandexStationPlayerProxy,
-    installWasapiPlayerSeekProxy,
     bindWasapiCrossfadePlayer,
     syncWasapiCrossfadePolicy,
     syncWasapiPlayerHold,

@@ -209,80 +209,68 @@ export function syncWasapiPlayerHold(state: unknown) {
     }
 }
 
+const getSeekTrackId = (id: unknown) => (id == null ? null : String(id).split(':')[0]);
+
+function reportWasapiPlayerSeek(position: number, id: unknown) {
+    if (!isWasapiExclusiveOutputEnabled() || !Number.isFinite(position) || position < 0) {
+        return;
+    }
+
+    const trackId = getSeekTrackId(id);
+    const sync = audioState.progressSync;
+    const correction = sync.correction;
+
+    // The playback controller maps a seek to exactly 60 s to 60.1 s for AAC.
+    if (correction && correction.trackId === trackId && Math.abs(correction.position - position) < 0.15) {
+        return;
+    }
+
+    sync.manualSeekUntil = Date.now() + 2_000;
+    window.nativeAudioOutput?.reportWasapiExclusivePlayerSeek?.({ position, trackId });
+}
+
 function syncPlayerProgress(state: Record<string, any> | null) {
     const player = getPlayerInstance();
-    const nativePosition = Number(state?.session?.estimatedOutputPosition);
+    const nativePosition = state?.session?.estimatedOutputPosition;
     const progress = player?.state?.playerState?.progress?.value;
     const playerPosition = Number(progress?.position ?? progress?.currentTime ?? progress);
     const now = Date.now();
+    const sync = audioState.progressSync;
+    const trackId = getSeekTrackId(player?.state?.queueState?.currentEntity?.value?.entity?.data?.meta?.id);
 
     if (
         state?.active !== true ||
+        state?.playerState?.isPlaying !== true ||
+        (trackId !== null && trackId !== state?.playerState?.trackId) ||
+        player?.state?.playerState?.status?.value !== 'playing' ||
+        state?.transitionPending === true ||
         state?.session?.waitingForFirstRenderedFrame === true ||
         state?.session?.playerHoldActive === true ||
         !player?.setProgress ||
         !Number.isFinite(nativePosition) ||
         !Number.isFinite(playerPosition) ||
         Math.abs(nativePosition - playerPosition) < 1 ||
-        audioState.progressSync.inFlight ||
-        now - audioState.progressSync.lastSyncAt < 5_000
+        sync.correction ||
+        now < sync.manualSeekUntil ||
+        now - sync.lastSyncAt < 5_000
     ) {
         return;
     }
 
-    audioState.progressSync.inFlight = true;
-    audioState.progressSync.lastSyncAt = now;
-    window.__pulseSyncWasapiProgressSyncInFlight = true;
-    void Promise.resolve(player.setProgress(nativePosition))
+    sync.correction = { position: nativePosition, trackId };
+    sync.lastSyncAt = now;
+    void Promise.resolve()
+        .then(() => {
+            if (Date.now() >= sync.manualSeekUntil && audioState.lastWasapiOutputState === state) {
+                return player.setProgress(nativePosition);
+            }
+        })
         .catch((error) =>
             console.warn('[PulseSync] Failed to align muted YASP progress with WASAPI hardware clock:', error),
         )
-        .finally(() =>
-            window.setTimeout(
-                () => (
-                    (window.__pulseSyncWasapiProgressSyncInFlight = false),
-                    (audioState.progressSync.inFlight = false)
-                ),
-                1_000,
-            ),
-        );
-}
-
-export function installWasapiPlayerSeekProxy(player: PulseSyncPlayer) {
-    if (!player || audioState.seekProxyPlayers.has(player) || typeof player.setProgress !== 'function') {
-        return;
-    }
-
-    const originalSetProgress = player.setProgress;
-    const wrapped = function (this: PulseSyncPlayer, ...args: any[]) {
-        const result = originalSetProgress.apply(this, args);
-        const position = Number(args[0]?.position ?? args[0]?.value ?? args[0]);
-
-        if (
-            !window.__pulseSyncWasapiProgressSyncInFlight &&
-            window.nativeAudioOutput?.isWasapiExclusiveOutputEnabled?.() &&
-            Number.isFinite(position) &&
-            position >= 0
-        ) {
-            window.nativeAudioOutput.reportWasapiExclusivePlayerSeek?.({
-                position,
-                source: 'player.setProgress',
-                updatedAt: Date.now(),
-            });
-        }
-
-        return result;
-    };
-
-    try {
-        player.setProgress = wrapped;
-
-        if (player.setProgress === wrapped) {
-            audioState.seekProxyPlayers.add(player);
-        }
-    } catch (error) {
-        console.warn('[PulseSync] Failed to install WASAPI player seek proxy:', error);
-    }
+        .finally(() => {
+            sync.correction = null;
+        });
 }
 
 export function applyWasapiOutputState(state: unknown) {
@@ -306,6 +294,7 @@ export function installNativeAudioOutputMonitor() {
     }
 
     window.__pulseSyncNativeAudioOutputGainMuteMonitorInstalled = true;
+    window.__pulseSyncReportWasapiSeek = reportWasapiPlayerSeek;
     syncLocalAudioGainMute();
 
     try {

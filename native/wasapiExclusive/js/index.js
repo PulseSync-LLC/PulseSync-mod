@@ -245,6 +245,30 @@ class WasapiExclusiveRenderer {
         return this.renderer.attachPcmSource(trackStore, byteOffset);
     }
 
+    queuePcmSource(trackStore, startOffsetBytes, currentEndOffsetBytes) {
+        if (this.closed || typeof this.renderer.queuePcmSource !== 'function') {
+            return false;
+        }
+
+        return this.renderer.queuePcmSource(trackStore, startOffsetBytes, currentEndOffsetBytes);
+    }
+
+    setPcmSourceEnd(currentEndOffsetBytes) {
+        if (this.closed || typeof this.renderer.setPcmSourceEnd !== 'function') {
+            return false;
+        }
+
+        return this.renderer.setPcmSourceEnd(currentEndOffsetBytes);
+    }
+
+    clearQueuedPcmSource() {
+        if (this.closed || typeof this.renderer.clearQueuedPcmSource !== 'function') {
+            return false;
+        }
+
+        return this.renderer.clearQueuedPcmSource();
+    }
+
     seekPcmSource(byteOffset) {
         if (this.closed || typeof this.renderer.seekPcmSource !== 'function') {
             return false;
@@ -304,6 +328,29 @@ class WasapiExclusiveRenderer {
 }
 
 const createRenderer = (options = {}) => new WasapiExclusiveRenderer(options);
+const createDeviceMonitor = (callback) => {
+    if (typeof callback !== 'function') {
+        throw new TypeError('Expected a device change callback');
+    }
+    if (!isSupported() || typeof native.createDeviceMonitor !== 'function') {
+        return null;
+    }
+
+    let closed = false;
+    const monitor = native.createDeviceMonitor(() => {
+        if (!closed) {
+            callback();
+        }
+    });
+    return {
+        close() {
+            if (!closed) {
+                closed = true;
+                monitor.close();
+            }
+        },
+    };
+};
 const createTrackStore = native?.YaspTrackStore ? (options = {}) => new native.YaspTrackStore(options) : null;
 const createYaspStreamSession = (options = {}) => {
     if (!createTrackStore) {
@@ -320,6 +367,7 @@ const createYaspStreamSession = (options = {}) => {
 
 module.exports = {
     clearDeviceCache,
+    createDeviceMonitor,
     createRenderer,
     createTrackStore,
     createYaspStreamSession,
