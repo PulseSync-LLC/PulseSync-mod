@@ -1492,8 +1492,7 @@
                         };
                         (await u(),
                             o === s
-                                ? (this.events.emit(a.MEDIA_FILE_RECEIVED, this.id, new Blob(c)),
-                                  this.events.emit(a.TRACK_DOWNLOAD_FINISHED, this.id, this.downloadSource))
+                                ? (this.events.emit(a.MEDIA_FILE_RECEIVED, this.id, new Blob(c)), this.events.emit(a.TRACK_DOWNLOAD_FINISHED, this.id, this.downloadSource))
                                 : this.events.emit(a.TRACK_DOWNLOAD_STOPPED, this.id));
                     } catch (t) {
                         this.handleDownloadError(String(t));
@@ -1791,9 +1790,7 @@
                 onChunkMediaFileReceived(t, e) {
                     var r;
                     let [a] = (0, ti.d)(t);
-                    a &&
-                        (null == (r = this.store.tracks.state[a]) ? void 0 : r.loadingState) !== o.IDLE &&
-                        this.changeState(a, { loadingState: o.DOWNLOADING, progress: e });
+                    a && (null == (r = this.store.tracks.state[a]) ? void 0 : r.loadingState) !== o.IDLE && this.changeState(a, { loadingState: o.DOWNLOADING, progress: e });
                 }
                 onMediaFileReceived(t, e) {
                     var r, a;

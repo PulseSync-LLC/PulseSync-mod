@@ -40,7 +40,7 @@
                         throw error;
                     }
                 };
-                // for PulseSync: END create the animation worker from mod runtime source and track its Blob URL
+            // for PulseSync: END create the animation worker from mod runtime source and track its Blob URL
             !(function (d) {
                 // for PulseSync: BEGIN animation worker message IDs with dynamic energy updates
                 ((d.INIT = 'vibe-animation-worker-init'),

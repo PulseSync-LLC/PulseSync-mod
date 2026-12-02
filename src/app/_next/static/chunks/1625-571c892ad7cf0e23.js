@@ -298,8 +298,7 @@
                         } = this.state;
                     U(i, r, o) &&
                         s !== n &&
-                        (this.initPlayerState(!0, !1),
-                        this.diff.player_state && this.diff.player_state.player_queue && (this.diff.player_state.player_queue.entity_id = n));
+                        (this.initPlayerState(!0, !1), this.diff.player_state && this.diff.player_state.player_queue && (this.diff.player_state.player_queue.entity_id = n));
                 }
                 calculateEntityTypeDiff(e) {
                     let {
@@ -423,8 +422,7 @@
                         { repeat_mode: a } = s;
                     U(n, r, i) &&
                         a !== o &&
-                        (this.initPlayerState(!0, !1),
-                        this.diff.player_state && this.diff.player_state.player_queue && (this.diff.player_state.player_queue.options = t));
+                        (this.initPlayerState(!0, !1), this.diff.player_state && this.diff.player_state.player_queue && (this.diff.player_state.player_queue.options = t));
                 }
                 calculateProgressMsDiff(e) {
                     var t, i;
@@ -493,8 +491,7 @@
                             return (null == (t = e.info) ? void 0 : t.device_id) === n;
                         }),
                         s = [this.state.player_state.player_queue.version, this.state.player_state.status.version];
-                    (null == (e = null == o ? void 0 : o.volume_info) ? void 0 : e.version) &&
-                        s.push(null == (t = null == o ? void 0 : o.volume_info) ? void 0 : t.version);
+                    (null == (e = null == o ? void 0 : o.volume_info) ? void 0 : e.version) && s.push(null == (t = null == o ? void 0 : o.volume_info) ? void 0 : t.version);
                     let r = s
                         .sort((e, t) => t.timestamp_ms - e.timestamp_ms)
                         .find((e) => {
@@ -502,9 +499,7 @@
                             if (e.device_id === i || 0 === e.timestamp_ms) return !1;
                             let n = this.state.devices.find((t) => {
                                 var i, n;
-                                return (
-                                    (null == (i = t.info) ? void 0 : i.device_id) === e.device_id && (null == (n = t.capabilities) ? void 0 : n.can_be_remote_controller)
-                                );
+                                return (null == (i = t.info) ? void 0 : i.device_id) === e.device_id && (null == (n = t.capabilities) ? void 0 : n.can_be_remote_controller);
                             });
                             return !!(n && (null == (t = null == n ? void 0 : n.capabilities) ? void 0 : t.can_be_remote_controller));
                         });
@@ -600,9 +595,7 @@
                         (e.MESSAGE_LOST = 'MESSAGE_LOST'));
                 })(b || (b = {})),
                 (function (e) {
-                    ((e.ynisonBackoffMillis = 'ynison-backoff-millis'),
-                        (e.ynisonErrorCode = 'ynison-error-code'),
-                        (e.ynisonGoAwayForSeconds = 'ynison-go-away-for-seconds'));
+                    ((e.ynisonBackoffMillis = 'ynison-backoff-millis'), (e.ynisonErrorCode = 'ynison-error-code'), (e.ynisonGoAwayForSeconds = 'ynison-go-away-for-seconds'));
                 })(O || (O = {})),
                 (function (e) {
                     ((e.CLIENT = 'CLIENT'), (e.SERVER = 'SERVER'));
@@ -944,8 +937,7 @@
                                 this.reconnect({ timeout: e });
                             } else ((this.state.connectionState.value = g.DISCONNECTED), (this.reconnectAttempts = 0));
                         } else
-                            ((this.reconnectAttempts = 0),
-                                this.historyController.shouldIgnoreIncomingMessage(t.rid) || this.emitter.emit(b.RECEIVE_MESSAGE, { rawData: t }));
+                            ((this.reconnectAttempts = 0), this.historyController.shouldIgnoreIncomingMessage(t.rid) || this.emitter.emit(b.RECEIVE_MESSAGE, { rawData: t }));
                     } catch (i) {
                         let t = new G('Error while processing message from hub', {
                             data: { redirectorResponse: this.state.redirectorResponse.value || {}, hubResponse: {}, hubResponseRaw: e.data },
@@ -1009,9 +1001,7 @@
                     let { oauth: e, multiAuthUserId: t } = this.connectParams,
                         { sessionId: i } = this.config,
                         n = W(this.config.device);
-                    (void 0 !== e && (n.authorization = 'OAuth '.concat(e)),
-                        void 0 !== t && (n[m.multiAuthUserId] = String(t)),
-                        void 0 !== i && (n[m.ynisonSessionId] = i));
+                    (void 0 !== e && (n.authorization = 'OAuth '.concat(e)), void 0 !== t && (n[m.multiAuthUserId] = String(t)), void 0 !== i && (n[m.ynisonSessionId] = i));
                     let o = Object.values(this.config.redirectorConnectionConfig).join(''),
                         s = ['Bearer', 'v2', encodeURIComponent(JSON.stringify(n))];
                     (this.closeRedirectorSocket(),
@@ -1106,10 +1096,7 @@
                 onHubError(e) {
                     if (null === this.socket || e.currentTarget !== this.socket) return;
                     let t = this.connectionState;
-                    (this.closeHubSocket(),
-                        this.handleHubConnectionFailure(t),
-                        this.setConnectionState(g.DISCONNECTED),
-                        this.callbacks.onDisconnected(et(1006, '', !1), !1));
+                    (this.closeHubSocket(), this.handleHubConnectionFailure(t), this.setConnectionState(g.DISCONNECTED), this.callbacks.onDisconnected(et(1006, '', !1), !1));
                 }
                 onHubOpen(e) {
                     null !== this.socket &&
@@ -1149,8 +1136,7 @@
                     else if (s && void 0 !== o) {
                         let e,
                             t = o.split(':').map(Number);
-                        (null !== this.temporaryReconnectTimeoutsMS &&
-                            ((e = this.temporaryReconnectTimeoutsMS), e.length === t.length && e.every((e, i) => e === t[i]))) ||
+                        (null !== this.temporaryReconnectTimeoutsMS && ((e = this.temporaryReconnectTimeoutsMS), e.length === t.length && e.every((e, i) => e === t[i]))) ||
                             ((this.temporaryReconnectTimeoutsMS = t), (this.reconnectAttempts = 0));
                     }
                     let r = s && this.canReconnect();
@@ -1317,6 +1303,7 @@
                 let i = arguments.length > 2 && void 0 !== arguments[2] ? arguments[2] : {};
                 return { player_state: t, device: e, is_currently_active: !!i.isActive, sync_state_from_eov_optional: null };
             };
+            // for PulseSync: BEGIN persist and restore account-scoped local Ynison state
             function createLocalYnisonState(client, initialUserId) {
                 let accountId = null;
                 let serverStateReceived = false;
@@ -1441,6 +1428,8 @@
                     },
                 };
             }
+            // for PulseSync: END persist and restore account-scoped local Ynison state
+
             class ea {
                 get isActive() {
                     let e = this.stateController.currentState.active_device_id_optional;
@@ -1466,6 +1455,7 @@
                         this.connector.on(b.MESSAGE_LOST, this.metricsController.onMessageLost.bind(this.metricsController)),
                         this.stateController.on(a.PARSING_ERROR, this.metricsController.onYnisonStateParsingError.bind(this.metricsController)));
                 }
+                // for PulseSync: BEGIN coordinate server state with local Ynison restoration
                 onMessageReceived(e) {
                     // for PulseSync: BEGIN forward state changes from other Ynison devices to the desktop bridge
                     const sourceDeviceId = e.rawData?.player_state?.status?.version?.device_id;
@@ -1481,6 +1471,8 @@
                     }
                     if (this.isUpdateFullStateCompleted) this.localState?.onServerState(e.rawData);
                 }
+                // for PulseSync: END coordinate server state with local Ynison restoration
+
                 getMessageContext(e) {
                     return { isCurrentUpdateFullStateMessage: e.rawData.rid === this.updateFullStateMessageRid, deviceTransition: this.getDeviceStateTransition(e) };
                 }
@@ -1603,18 +1595,19 @@
                                 this.connector.updateVolumeInfo({ device_id: this.deviceConfig.info.device_id, volume_info: e.diff.deviceVolume }));
                     }
                 }
+                // for PulseSync: BEGIN keep remote state isolated while local restoration is pending
                 onConnected() {
                     this.updateFullStateMessageRid = this.connector.updateFullState(
                         er(
                             this.createOutgoingDeviceData(),
                             this.processOutgoingPlayerState(
-                                this.localState?.awaitingServerState
-                                    ? M(this.deviceConfig.info.device_id).player_state
-                                    : this.stateController.currentState.player_state,
+                                this.localState?.awaitingServerState ? M(this.deviceConfig.info.device_id).player_state : this.stateController.currentState.player_state,
                             ),
                         ),
                     );
                 }
+                // for PulseSync: END keep remote state isolated while local restoration is pending
+
                 onDisconnected() {
                     ((this.isUpdateFullStateCompleted = !1), (this.updateFullStateMessageRid = null));
                 }
@@ -1713,7 +1706,10 @@
                         this.connector.on(b.HUB_ERROR, (e) => {
                             this.logger.error('[Ynison] Hub error: '.concat(e.error.message), Object.assign({}, e));
                         }));
+                    // for PulseSync: BEGIN initialize the local Ynison state lifecycle
                     this.localState = createLocalYnisonState(this, e.multiAuthUserId);
+                    // for PulseSync: END initialize the local Ynison state lifecycle
+
                 }
             }
             class ec {

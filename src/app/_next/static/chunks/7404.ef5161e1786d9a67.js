@@ -144,7 +144,7 @@
                 C = { enter: _().enter, enterActive: _().enter_active, enterDone: _().enter_done, exit: _().exit, exitActive: _().exit_active, exitDone: _().exit_done },
                 // for PulseSync: BEGIN disable the upstream wave animation component
                 N = () => null;
-                // for PulseSync: END disable the upstream wave animation component
+            // for PulseSync: END disable the upstream wave animation component
         },
         55758: (e) => {
             e.exports = {

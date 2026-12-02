@@ -1,0 +1,35 @@
+.PopoverWithActions_root__g2_xV {
+    border-radius: var(--ym-radius-size-xl);
+    max-width: 20.875rem;
+}
+.PopoverWithActions_arrow__LOVdU,
+.PopoverWithActions_root__g2_xV {
+    background: var(--ym-background-color-primary-enabled-popover);
+}
+.PopoverWithActions_popoverContent__uPXzG {
+    border-radius: var(--ym-radius-size-xl);
+    box-shadow:
+        0 0.0625rem 0.75rem 0 var(--ym-shadow-xl),
+        0 -0.0625rem 0.75rem var(--ym-shadow-s);
+}
+.PopoverWithActions_content__FwBlK {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    padding-block-end: var(--ym-spacer-size-m);
+    padding-block-start: var(--ym-spacer-size-m);
+    padding-inline-end: var(--ym-spacer-size-m);
+    padding-inline-start: var(--ym-spacer-size-m);
+}
+.PopoverWithActions_closeButton__c5mHz {
+    flex-shrink: 0;
+    float: inline-end;
+}
+.PopoverWithActions_buttons__kiIc3 {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ym-spacer-size-s);
+    margin-block-start: var(--ym-spacer-size-m);
+}
+.PopoverWithActions_button__XDFYY {
+    padding-inline-end: var(--ym-spacer-size-xxxl);
+    padding-inline-start: var(--ym-spacer-size-xxxl);
+}

@@ -256,6 +256,7 @@
                 offWaiting(e) {
                     this.audioElement.removeEventListener('waiting', e);
                 }
+                // for PulseSync: BEGIN wait for replacement audio readiness
                 waitForCanplay(e, t = !1) {
                     return (this.ensureNativeCanplayListenerInstalled(),
                     this.resolvePendingCanplay(!1),
@@ -265,6 +266,8 @@
                               this.pendingCanplay = { resolve: t, expectedSrc: e };
                           });
                 }
+                // for PulseSync: END wait for replacement audio readiness
+
                 cancelPendingCanplay() {
                     this.resolvePendingCanplay(!1);
                 }
@@ -382,6 +385,7 @@
                     }
                 }
                 // for PulseSync: END standby YASP source preparation and exclusive output release policy
+                // for PulseSync: BEGIN release stale replacement audio sources
                 resetReplacementSource(e) {
                     const replacement = Boolean(e.data?.pulseSyncReplacement);
                     const reset = Boolean(this.pulseSyncReplacementSource || replacement) && this.audioElement.src !== e.src;
@@ -408,6 +412,8 @@
                     this.audioElement.load();
                     return true;
                 }
+                // for PulseSync: END release stale replacement audio sources
+
                 abortPendingStartup() {
                     let e = this.pendingStartupAbortController;
                     e && ((this.pendingStartupAbortController = null), e.abort());
@@ -538,6 +544,7 @@
                         this.audioElement.yaspReleaseSrc(t.src).then(() => Promise.resolve())
                     );
                 }
+                // for PulseSync: BEGIN reset replacement state before assigning an audio source
                 setSrc(e) {
                     let { source: t, positionSec: r } = e;
                     // for PulseSync: BEGIN cancel standby preparation before replacing the source
@@ -549,6 +556,8 @@
                         window.Ya.YaspAudioElement.configureSource(t.src, { audioDecodingKey: t.key, mirrorUrls: t.mirrorUrls }),
                         (this.audioElement.src = t.src));
                 }
+                // for PulseSync: END reset replacement state before assigning an audio source
+
                 setProgress(e) {
                     var t;
                     return (null == (t = this.yaspTelemetry) || t.onSeek(this.audioElement.currentTime, e), super.setProgress(e));
@@ -772,9 +781,7 @@
                                     ...(C(d.details)
                                         ? ((e, t, r, i) => {
                                               let n =
-                                                  e.details === y.vj.BUFFER_APPEND_ERROR
-                                                      ? { breakerCount: i.count, breakerLimit: i.limit, breakerWindowMs: i.windowMs }
-                                                      : {};
+                                                  e.details === y.vj.BUFFER_APPEND_ERROR ? { breakerCount: i.count, breakerLimit: i.limit, breakerWindowMs: i.windowMs } : {};
                                               try {
                                                   var a, s, l, o, d, u, h, m, p, E, c, v, f, g, b, L, C;
                                                   let i = null != (b = S(e.level)) ? b : S(null == (a = e.frag) ? void 0 : a.level),
@@ -940,8 +947,7 @@
                     (null == (r = t.frag) ? void 0 : r.programDateTime) && this.onProgramDateTimeUpdate && this.onProgramDateTimeUpdate(t.frag.programDateTime);
                 }
                 setProgramDateTimeListener(e) {
-                    (this.removeProgramDateTimeListener(),
-                        this.hls && ((this.programDateTimeListener = e), this.hls.on(y.sV.FRAG_CHANGED, this.programDateTimeListener)));
+                    (this.removeProgramDateTimeListener(), this.hls && ((this.programDateTimeListener = e), this.hls.on(y.sV.FRAG_CHANGED, this.programDateTimeListener)));
                 }
                 removeProgramDateTimeListener() {
                     (this.hls && this.programDateTimeListener && this.hls.off(y.sV.FRAG_CHANGED, this.programDateTimeListener), (this.programDateTimeListener = null));

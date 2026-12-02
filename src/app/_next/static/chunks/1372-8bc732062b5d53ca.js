@@ -895,8 +895,7 @@
                                                     var n, c, f, u;
                                                     let d = 'touches' in t;
                                                     if (d && t.touches.length > 1) return e;
-                                                    if (t.timeStamp - e.start > r.swipeDuration)
-                                                        return e.swiping ? Object.assign(Object.assign({}, e), { swiping: !1 }) : e;
+                                                    if (t.timeStamp - e.start > r.swipeDuration) return e.swiping ? Object.assign(Object.assign({}, e), { swiping: !1 }) : e;
                                                     let { clientX: _, clientY: p } = d ? t.touches[0] : t,
                                                         [g, v] = x([_, p], r.rotationAngle),
                                                         m = g - e.xy[0],
@@ -1008,8 +1007,7 @@
                         var r = Symbol.for('react.transitional.element');
                         function n(e, t, n) {
                             var s = null;
-                            if ((void 0 !== n && (s = '' + n), void 0 !== t.key && (s = '' + t.key), 'key' in t))
-                                for (var a in ((n = {}), t)) 'key' !== a && (n[a] = t[a]);
+                            if ((void 0 !== n && (s = '' + n), void 0 !== t.key && (s = '' + t.key), 'key' in t)) for (var a in ((n = {}), t)) 'key' !== a && (n[a] = t[a]);
                             else n = t;
                             return { $$typeof: r, type: e, key: s, ref: void 0 !== (t = n.ref) ? t : null, props: n };
                         }
@@ -1029,9 +1027,7 @@
                     6150: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'add_l', xlinkHref: '/icons/sprite.svg#add_l' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'add_l', xlinkHref: '/icons/sprite.svg#add_l' })]);
                         });
                     },
                     3735: (e, t, r) => {
@@ -1909,9 +1905,7 @@
                     6407: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'macos', xlinkHref: '/icons/sprite.svg#macos' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'macos', xlinkHref: '/icons/sprite.svg#macos' })]);
                         });
                     },
                     5200: (e, t, r) => {
@@ -2248,9 +2242,7 @@
                     7488: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'pause', xlinkHref: '/icons/sprite.svg#pause' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'pause', xlinkHref: '/icons/sprite.svg#pause' })]);
                         });
                     },
                     5879: (e, t, r) => {
@@ -2392,9 +2384,7 @@
                     7288: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'play', xlinkHref: '/icons/sprite.svg#play' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'play', xlinkHref: '/icons/sprite.svg#play' })]);
                         });
                     },
                     85: (e, t, r) => {
@@ -2544,9 +2534,7 @@
                     6623: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'plus', xlinkHref: '/icons/sprite.svg#plus' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'plus', xlinkHref: '/icons/sprite.svg#plus' })]);
                         });
                     },
                     839: (e, t, r) => {

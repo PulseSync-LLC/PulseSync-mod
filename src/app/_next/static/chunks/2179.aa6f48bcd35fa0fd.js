@@ -206,7 +206,17 @@
                     // for PulseSync: BEGIN apply wave animation preferences and runtime-ready updates
                     (0, l.useEffect)(() => {
                         f?.applySettings(getPulseSyncAnimationSettings());
-                    }, [n, o, O.isPlaying, O.isVibeContext, pulseSyncMigration_I_3.isShuffleVibe, f, pulseSyncUser.collectionHue, O.entityMeta?.trackParameters, pulseSyncCoverHue]),
+                    }, [
+                        n,
+                        o,
+                        O.isPlaying,
+                        O.isVibeContext,
+                        pulseSyncMigration_I_3.isShuffleVibe,
+                        f,
+                        pulseSyncUser.collectionHue,
+                        O.entityMeta?.trackParameters,
+                        pulseSyncCoverHue,
+                    ]),
                     (0, l.useEffect)(() => {
                         if (f && f.animationVariant !== pulseSyncAnimationVariant) f.updateRuntimeSettings({ animationVariant: pulseSyncAnimationVariant });
                     }, [f, pulseSyncAnimationVariant]),

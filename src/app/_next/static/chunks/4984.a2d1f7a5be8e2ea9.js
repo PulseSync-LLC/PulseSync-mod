@@ -734,16 +734,18 @@
                     u = !1;
                 if ('string' == typeof t && /^data:image\/svg\+xml/i.test(t)) {
                     let e =
-                            ((function (t) {
-                                let e = t.indexOf(',');
-                                if (e < 0) return '';
-                                let r = t.slice(e + 1, e + 1201).replace(/%[0-9A-Fa-f]?$/, '');
-                                try {
-                                    return decodeURIComponent(r);
-                                } catch {
-                                    return '';
-                                }
-                            })(t).match(/<svg\b[^>]*>/i) || [])[0] || '',
+                            (
+                                (function (t) {
+                                    let e = t.indexOf(',');
+                                    if (e < 0) return '';
+                                    let r = t.slice(e + 1, e + 1201).replace(/%[0-9A-Fa-f]?$/, '');
+                                    try {
+                                        return decodeURIComponent(r);
+                                    } catch {
+                                        return '';
+                                    }
+                                })(t).match(/<svg\b[^>]*>/i) || []
+                            )[0] || '',
                         r = parseFloat((e.match(/\bwidth="([\d.]+)/i) || [])[1]),
                         n = parseFloat((e.match(/\bheight="([\d.]+)/i) || [])[1]),
                         i = Number.isFinite(r) && Number.isFinite(n) && r > 0 && n > 0 && 1 > Math.min(1, tr / r, tr / n, Math.sqrt(tn / (r * n)));
