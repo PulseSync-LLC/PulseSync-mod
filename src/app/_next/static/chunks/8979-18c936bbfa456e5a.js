@@ -794,7 +794,10 @@
                 m = i(17332),
                 _ = i.n(m);
             let x = (0, a.PA)((t) => {
-                let { className: e, getDescriptionTexts: i, trackId: a, containerClassName: m, variant: x, size: h = 'xxxs', ...A } = t,
+                let { className: e, getDescriptionTexts: i, trackId: a, containerClassName: m, variant: x, // for PulseSync: BEGIN accept custom native disclaimer icons
+                iconVariant: iconOverride
+                // for PulseSync: END accept custom native disclaimer icons
+                , size: h = 'xxxs', ...A } = t,
                     { formatMessage: v } = (0, l.A)(),
                     {
                         settings: { isMobile: T },
@@ -835,14 +838,41 @@
                     enabled: N,
                     children: (0, s.jsx)('span', {
                         className: m,
-                        children: (0, s.jsx)(c.I, {
-                            className: (0, r.$)(_().explicitMark, e),
-                            'aria-label': E,
-                            variant: C,
-                            size: h,
-                            ...A,
-                            'data-test-id': o.S7.EXPLICIT_MARK_ICON,
-                        }),
+                        children:
+                            // for PulseSync: BEGIN render substituted-track badges and custom native disclaimer icons
+                            x === d.JU.SUBSTITUTED
+                                ? (0, s.jsxs)('svg', {
+                                      className: (0, r.$)(_().explicitMark, e),
+                                      viewBox: '0 0 16 16',
+                                      role: 'img',
+                                      'aria-label': E,
+                                      style: { width: 'var(--ym-icon-size-'.concat(h, ')'), height: 'var(--ym-icon-size-'.concat(h, ')') },
+                                      ...A,
+                                      'data-test-id': o.S7.EXPLICIT_MARK_ICON,
+                                      children: [
+                                          (0, s.jsx)('circle', { cx: '8', cy: '8', r: '5.5', fill: 'none', stroke: 'currentColor', strokeWidth: '1.5' }),
+                                          (0, s.jsx)('text', {
+                                              x: '8',
+                                              y: '9',
+                                              fill: 'currentColor',
+                                              fontSize: '7',
+                                              fontWeight: '700',
+                                              textAnchor: 'middle',
+                                              dominantBaseline: 'middle',
+                                              children: 'S',
+                                          }),
+                                      ],
+                                  })
+                                : (0, s.jsx)(c.I, {
+                                      className: (0, r.$)(_().explicitMark, e),
+                                      'aria-label': E,
+                                      variant: iconOverride ? (c.resolveIcon(iconOverride)?.variant ?? 'exclamation') : C,
+                                      size: iconOverride ? (c.resolveIcon(iconOverride)?.size ?? h) : h,
+                                      style: iconOverride ? { width: `var(--ym-icon-size-${h})`, height: `var(--ym-icon-size-${h})` } : undefined,
+                                      ...A,
+                                      'data-test-id': o.S7.EXPLICIT_MARK_ICON,
+                                  }),
+                        // for PulseSync: END render substituted-track badges and custom native disclaimer icons
                     }),
                 });
             });
@@ -972,5 +1002,12 @@
                 );
             })({});
         },
-    },
+
+// for PulseSync: BEGIN native addon lazy disclaimer export
+9958926: (e, t, i) => {
+            'use strict';
+            i.d(t, { N: () => i(90224).N });
+        },
+// for PulseSync: END native addon lazy disclaimer export
+},
 ]);

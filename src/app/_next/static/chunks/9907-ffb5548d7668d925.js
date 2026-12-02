@@ -221,13 +221,18 @@
                     for (let t in e) if (this.has(t)) throw new s(t);
                     return ((this.bindings = { ...this.bindings, ...e }), this);
                 }
+                // for PulseSync: BEGIN register native resource hooks in the shared container
                 get(e) {
+                    if (this.has('TracksResource') && this.has('AlbumResource') && this.has('ArtistsResource'))
+                        window.pulsesyncApi?.registerNativeResourceResolver?.((name) => this.get(name));
                     if (this.shared.has(e)) return this.shared.get(e);
                     let t = this.bindings[e];
                     if (void 0 === t) throw new a(e);
                     let r = this.create(t);
                     return (t.isShared && this.shared.set(e, r), r);
                 }
+                // for PulseSync: END register native resource hooks in the shared container
+
                 has(e) {
                     return e in this.bindings;
                 }

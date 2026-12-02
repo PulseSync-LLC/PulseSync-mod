@@ -1466,7 +1466,10 @@
                 _ = i(17332),
                 m = i.n(_);
             let f = (0, s.PA)((e) => {
-                let { className: t, getDescriptionTexts: i, trackId: s, containerClassName: _, variant: f, size: v = 'xxxs', ...h } = e,
+                let { className: t, getDescriptionTexts: i, trackId: s, containerClassName: _, variant: f, // for PulseSync: BEGIN accept custom native disclaimer icons
+                iconVariant: iconOverride
+                // for PulseSync: END accept custom native disclaimer icons
+                , size: v = 'xxxs', ...h } = e,
                     { formatMessage: x } = (0, o.A)(),
                     {
                         settings: { isMobile: C },
@@ -1507,14 +1510,41 @@
                     enabled: S,
                     children: (0, r.jsx)('span', {
                         className: _,
-                        children: (0, r.jsx)(d.I, {
-                            className: (0, a.$)(m().explicitMark, t),
-                            'aria-label': y,
-                            variant: A,
-                            size: v,
-                            ...h,
-                            'data-test-id': n.S7.EXPLICIT_MARK_ICON,
-                        }),
+                        children:
+                            // for PulseSync: BEGIN render substituted-track badges and custom native disclaimer icons
+                            f === c.JU.SUBSTITUTED
+                                ? (0, r.jsxs)('svg', {
+                                      className: (0, a.$)(m().explicitMark, t),
+                                      viewBox: '0 0 16 16',
+                                      role: 'img',
+                                      'aria-label': y,
+                                      style: { width: 'var(--ym-icon-size-'.concat(v, ')'), height: 'var(--ym-icon-size-'.concat(v, ')') },
+                                      ...h,
+                                      'data-test-id': n.S7.EXPLICIT_MARK_ICON,
+                                      children: [
+                                          (0, r.jsx)('circle', { cx: '8', cy: '8', r: '5.5', fill: 'none', stroke: 'currentColor', strokeWidth: '1.5' }),
+                                          (0, r.jsx)('text', {
+                                              x: '8',
+                                              y: '9',
+                                              fill: 'currentColor',
+                                              fontSize: '7',
+                                              fontWeight: '700',
+                                              textAnchor: 'middle',
+                                              dominantBaseline: 'middle',
+                                              children: 'S',
+                                          }),
+                                      ],
+                                  })
+                                : (0, r.jsx)(d.I, {
+                                      className: (0, a.$)(m().explicitMark, t),
+                                      'aria-label': y,
+                                      variant: iconOverride ? (d.resolveIcon(iconOverride)?.variant ?? 'exclamation') : A,
+                                      size: iconOverride ? (d.resolveIcon(iconOverride)?.size ?? v) : v,
+                                      style: iconOverride ? { width: `var(--ym-icon-size-${v})`, height: `var(--ym-icon-size-${v})` } : undefined,
+                                      ...h,
+                                      'data-test-id': n.S7.EXPLICIT_MARK_ICON,
+                                  }),
+                        // for PulseSync: END render substituted-track badges and custom native disclaimer icons
                     }),
                 });
             });

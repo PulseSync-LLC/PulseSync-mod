@@ -6,7 +6,7 @@ export function getFullscreenPlayerSnapshot(): FullscreenPlayerSnapshot {
 
     return {
         available: Boolean(player),
-        isOpen: player?.modal?.isOpened === true,
+        isOpen: player?.isOpened === true,
         mode: player?.mode === 'syncLyrics' ? 'lyrics' : player?.isPlayQueueMode ? 'queue' : 'cover',
     };
 }
@@ -69,7 +69,7 @@ export function closeFullscreenPlayer(): boolean {
         return false;
     }
 
-    player.modal.close();
+    player.close();
 
     return true;
 }

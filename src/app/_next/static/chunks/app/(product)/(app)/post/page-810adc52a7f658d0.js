@@ -250,6 +250,9 @@
                             e.listeningFinished = t;
                         },
                     }))
+                    // for PulseSync: BEGIN attach addon album metadata actions
+                    .actions(i(999994).metadataModelActions('album'))
+                    // for PulseSync: END attach addon album metadata actions
                     .named('AlbumModel');
         },
         8203: (e, t, i) => {
@@ -262,10 +265,15 @@
                 var t, i, a;
                 let { mapArtists: l = !0 } = arguments.length > 1 && void 0 !== arguments[1] ? arguments[1] : {};
                 return {
-                    id: e.id,
+                    // for PulseSync: BEGIN album id metadata fallback
+                    id: Number(e.id),
+                    // for PulseSync: END album id metadata fallback
                     title: e.title,
                     artists: l ? (null == (t = e.artists) ? void 0 : t.map(r.G)) : void 0,
-                    coverUri: e.coverUri,
+
+                    // for PulseSync: BEGIN album coverUri metadata fallback
+                    coverUri: e.coverUri ?? e.ogImage ?? e.cover?.uri ?? e.cover?.prefix,
+                    // for PulseSync: END album coverUri metadata fallback
                     type: e.type,
                     year: e.year,
                     version: e.version,
@@ -1478,8 +1486,17 @@
                         let { usersResource: i, modelActionsLogger: s } = (0, r._$)(e);
                         try {
                             var a, l;
-                            let r = yield i.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (a = e.revision) ? a : 0, playlistKind: e.kind });
-                            return ((e.revision = r.revision), (e.isAvailable = null == (l = r.available) || l), g.Y.OK);
+                            let // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            n = yield i.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (a = e.revision) ? a : 0, playlistKind: e.kind })
+                            // for PulseSync: END preserve playlist revision and availability after edits
+                            ;
+                            // for PulseSync: BEGIN keep playlist track counts for append-to-end insertion
+                            Number.isSafeInteger(n.trackCount) && n.trackCount >= 0 && (e.tracksCount = n.trackCount);
+                            // for PulseSync: END keep playlist track counts for append-to-end insertion
+                            // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            return ((e.revision = n.revision), (e.isAvailable = null == (l = n.available) || l), g.Y.OK);
+                            // for PulseSync: END preserve playlist revision and availability after edits
+
                         } catch (e) {
                             if ((s.error(e), e && 'object' == typeof e && 'statusCode' in e && e.statusCode === n.X1.PRECONDITION_FAILED)) return g.Y.RELOAD;
                             return g.Y.ERROR;
@@ -1535,11 +1552,40 @@
                         return ((e.visibility = c), o.F.ERROR);
                     }),
                     getKey: (t) => ''.concat(t, '_').concat(e.id),
+
+                    // for PulseSync: BEGIN playlist model download-to-file action
+                    downloadToFile: (0, r.L3)(function* () {
+                        if (!(0, r._n)(e)) return;
+                        let { usersResource: resource, modelActionsLogger: logger } = (0, r._$)(e);
+                        try {
+                            let { tracks = [] } = yield resource.getPlaylistWithTracksIds({
+                                    userId: String(e.uid),
+                                    playlistKind: e.kind,
+                                    resumeStream: !1,
+                                }),
+                                trackIds = tracks
+                                    .map((track) => (null == track?.id ? null : track.albumId ? ''.concat(track.id, ':').concat(track.albumId) : String(track.id)))
+                                    .filter(Boolean);
+                            trackIds.length && window.musicDesktop?.pulsesync.downloads.tracks?.(trackIds, 'playlist', e.title || '');
+                        } catch (error) {
+                            logger.error(error);
+                        }
+                    }),
+                    // for PulseSync: END playlist model download-to-file action
                 }));
         },
         41911: (e, t, i) => {
             'use strict';
+            // for PulseSync: BEGIN import the download icon for playlist menu actions
+
+            var pulseSyncPlaylistDownloadIcons = i(52300);
+            // for PulseSync: END import the download icon for playlist menu actions
             i.d(t, { B: () => Q });
+            // for PulseSync WebHost: BEGIN imports for native addon context menu items
+            var pulseSyncMenuJsx = i(88800),
+                pulseSyncMenuItems = i(19934),
+                pulseSyncMenuIcons = i(52300);
+            // for PulseSync WebHost: END imports for native addon context menu items
             var r = i(88800),
                 n = i(65724),
                 s = i(84961),
@@ -1609,6 +1655,41 @@
                     if (c) return void u();
                     x() || (_.openPlaylistTrailer(i.id), b(o.DomainObjectType.Playlist, i.id));
                 });
+                // for PulseSync WebHost: BEGIN playlist context and native addon menu item rendering
+                let pulseSyncInjectPlaylistMenuItems = (items) =>
+                    window.pulsesyncApi?.injectNativeSlotItems?.('playlistContextMenu', items, {
+                        eventDetail: {
+                            id: String(i.kind ?? i.id),
+                            uuid: String(i.uuid ?? ''),
+                            url: String(i.url ?? ''),
+                            ...(i.title
+                                ? {
+                                      title: String(i.title),
+                                  }
+                                : {}),
+                        },
+                        renderItem: ({ key, payload, activate }) => {
+                            const label = String(payload?.label ?? '').trim(),
+                                icon = String(payload?.icon ?? '').trim();
+                            if (!label || !icon) return null;
+                            return (0, pulseSyncMenuJsx.jsx)(
+                                pulseSyncMenuItems.Dr,
+                                {
+                                    icon: (0, pulseSyncMenuJsx.jsx)(pulseSyncMenuIcons.I, {
+                                        variant: icon,
+                                        size: 'xxs',
+                                    }),
+                                    onClick: () => {
+                                        (activate(), n?.(!1));
+                                    },
+                                    children: label,
+                                    'data-pulsesync-addon-menu-item': '',
+                                },
+                                key,
+                            );
+                        },
+                    }) ?? items;
+                // for PulseSync WebHost: END playlist context and native addon menu item rendering
                 return (0, r.jsxs)(B.W1, {
                     title: i.title,
                     onOpenChange: n,
@@ -1618,12 +1699,22 @@
                     ariaLabel: A({ id: 'interface-actions.context-menu' }),
                     containerDataTestId: g.Kq.playlist.PLAYLIST_CONTEXT_MENU,
                     ...a,
-                    children: [
+                    // for PulseSync WebHost: BEGIN inject native addon items into the playlist context menu
+                    children: pulseSyncInjectPlaylistMenuItems([
                         I && (0, r.jsx)(z.d, { entityVariant: H.D.PLAYLIST, adminUrl: i.isFavouritePlaylist ? void 0 : E }),
                         !m && (0, r.jsx)($.L, { onClick: y, isPinned: i.isPinned }),
                         !i.isFavouritePlaylist && (0, r.jsx)(Y.T, { onClick: h, isLiked: i.isLiked, disabled: !v.isAuthorized }),
+                        // for PulseSync: BEGIN download-to-file action in the playlist context menu
+                        (i.tracksCount ?? 1) > 0 &&
+                            (0, r.jsx)(B.Dr, {
+                                onClick: i.downloadToFile,
+                                icon: (0, r.jsx)(pulseSyncPlaylistDownloadIcons.I, { variant: 'download', size: 'xxs' }),
+                                children: 'Скачать в файл',
+                            }),
+                        // for PulseSync: END download-to-file action in the playlist context menu
                         (null == (t = i.trailer) ? void 0 : t.isAvailable) && (0, r.jsx)(q.N, { onClick: L, disabled: !i.isAvailable }),
-                    ],
+                    ]),
+                    // for PulseSync WebHost: END inject native addon items into the playlist context menu
                 });
             });
             var Z = i(17657),
@@ -1724,12 +1815,7 @@
                             );
                     }, [e_, i]),
                     eP = (0, a.useMemo)(
-                        () =>
-                            (0, r.jsx)(
-                                K.O,
-                                { onClick: ec, isPinned: i.isPinned, className: (0, n.$)(J().pinButton, J().control), withRipple: !1 },
-                                i.getKey('PinButton'),
-                            ),
+                        () => (0, r.jsx)(K.O, { onClick: ec, isPinned: i.isPinned, className: (0, n.$)(J().pinButton, J().control), withRipple: !1 }, i.getKey('PinButton')),
                         [ec, i],
                     ),
                     eN = (0, a.useMemo)(
@@ -3434,7 +3520,10 @@
                     isComposer: e.composer,
                     isAvailable: null == (i = e.available) || i,
                     disclaimers: e.disclaimers,
-                    coverUri: null == (t = e.cover) ? void 0 : t.uri,
+                    // for PulseSync: BEGIN retain artist cover fallbacks for addon metadata
+                    coverUri: (null == (t = e.cover) ? void 0 : t.uri) ?? e.coverUri ?? e.ogImage
+                    // for PulseSync: END retain artist cover fallbacks for addon metadata
+                    ,
                 };
             };
         },
@@ -3632,12 +3721,16 @@
                             let { pinsCollection: t } = (0, a.M)(e);
                             return t.isPinned(this.pinId);
                         },
+                        // for PulseSync: BEGIN guard artist legal views after node destruction
                         get isLegalRejected() {
+                            if (!(0, r._n)(e)) return !1;
                             return e.getIsLegalRejected(e.isAvailable);
                         },
                         get isUnsafeLegal() {
+                            if (!(0, r._n)(e)) return !1;
                             return e.getIsUnsafeLegal(e.isAvailable);
                         },
+                        // for PulseSync: END guard artist legal views after node destruction
                         get isCoverFromAlbum() {
                             if (!(0, r._n)(e)) return !1;
                             return e.coverType === n.Q.FROM_ALBUM_COVER;
@@ -3664,7 +3757,11 @@
                             if (i.isAuthorized) return yield t.toggleArtistPin({ id: e.id }, e.pinId);
                         }),
                         getKey: (t) => ''.concat(t, '_').concat(e.id),
-                    })),
+                    }))
+                    // for PulseSync: BEGIN attach addon artist metadata actions
+                    .actions(i(999994).metadataModelActions('artist'))
+                    // for PulseSync: END attach addon artist metadata actions
+                    ,
                 _ = r.gK.model('Counts', { albums: r.gK.number, compilations: r.gK.number, tracks: r.gK.number }),
                 v = p.props({ separator: r.gK.maybe(r.gK.string) }),
                 h = p.props({ decomposed: r.gK.maybe(r.gK.array(v)), averageColor: r.gK.maybe(r.gK.string), counts: r.gK.maybe(_) }).views((e) => ({
@@ -3760,7 +3857,13 @@
         },
         95756: (e, t, i) => {
             'use strict';
+
             i.d(t, { x: () => V });
+            // for PulseSync WebHost: BEGIN imports for native addon context menu items
+            var pulseSyncMenuJsx = i(88800),
+                pulseSyncMenuItems = i(19934),
+                pulseSyncMenuIcons = i(52300);
+            // for PulseSync WebHost: END imports for native addon context menu items
             var r = i(88800),
                 n = i(84961),
                 s = i(53548),
@@ -3819,7 +3922,59 @@
                 W = i(81066),
                 G = i(18278),
                 H = i(41918);
+            // for PulseSync: BEGIN download-to-file action in the album context menu
+            var pulseSyncMst = i(40753);
+            let pulseSyncDownloadAlbumToFile = (0, n.PA)((e) => {
+                let { album: t } = e,
+                    i = (0, s.useCallback)(async () => {
+                        try {
+                            let { albumResource: e, modelActionsLogger: i } = (0, pulseSyncMst._$)(t),
+                                r = await e.getAlbumWithTracksIds({
+                                    albumId: t.id,
+                                    resumeStream: !1,
+                                }),
+                                s = (r?.volumes || [])
+                                    .flat()
+                                    .map((e) => (e?.id ? ''.concat(e.id, ':').concat(t.id) : null))
+                                    .filter(Boolean),
+                                a = Array.isArray(t.artists)
+                                    ? t.artists
+                                          .map((e) => e.name)
+                                          .filter(Boolean)
+                                          .join(', ')
+                                    : t.artistName,
+                                n = [t.title];
+                            (['album', 'single'].includes(t.type ?? 'album') && a && n.unshift(a),
+                                s.length && window.musicDesktop?.pulsesync.downloads.tracks?.(s, t.type ?? 'album', n.join(' — ')));
+                        } catch (e) {
+                            try {
+                                (0, pulseSyncMst._$)(t).modelActionsLogger.error(e);
+                            } catch {}
+                        }
+                    }, [t]);
+                return (0, r.jsx)(d.Dr, {
+                    onClick: i,
+                    disabled: !t?.id,
+                    icon: (0, r.jsx)(w.I, {
+                        variant: 'download',
+                        size: 'xxs',
+                    }),
+                    children: 'Скачать в файл',
+                });
+            });
+            // for PulseSync: END download-to-file action in the album context menu
             let V = (0, n.PA)((e) => {
+                // for PulseSync WebHost: BEGIN refresh the album menu when native addon slots change
+                let [, pulseSyncSetAlbumMenuRevision] = (0, s.useState)(0);
+                (0, s.useEffect)(() => {
+                    const onNativeSlotChange = (event) => {
+                        if (event.detail === 'albumContextMenu') pulseSyncSetAlbumMenuRevision((revision) => revision + 1);
+                    };
+                    document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                    pulseSyncSetAlbumMenuRevision((revision) => revision + 1);
+                    return () => document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                }, []);
+                // for PulseSync WebHost: END refresh the album menu when native addon slots change
                 var t, i;
                 let { album: n, children: K, onOpenChange: w, open: V, wrapperClassName: Y, variant: $, ...q } = e,
                     { shouldShowBuySubscriptionModal: X, showBuySubscriptionModal: Z } = (0, I.q)(),
@@ -3892,6 +4047,40 @@
                         if (eu) return (0, r.jsx)(W.C, { onClick: eC, disabled: !n.isAvailable || (e_ && J), variant: j.I.ALBUM, onOpenMenuChange: w });
                     }, [n.isAvailable, eC, eu, w, e_, J]),
                     eO = { variant: S.Y.ALBUM, id: n.id, title: n.title, path: ey, albumArtistName: n.artistName, albumArtistId: n.artistId };
+                // for PulseSync WebHost: BEGIN album context and native addon menu item rendering
+                let pulseSyncInjectAlbumMenuItems = (items) =>
+                    window.pulsesyncApi?.injectNativeSlotItems?.('albumContextMenu', items, {
+                        eventDetail: {
+                            id: String(n.id),
+                            url: ey,
+                            ...(n.title
+                                ? {
+                                      title: String(n.title),
+                                  }
+                                : {}),
+                        },
+                        renderItem: ({ key, payload, activate }) => {
+                            const label = String(payload?.label ?? '').trim(),
+                                icon = String(payload?.icon ?? '').trim();
+                            if (!label || !icon) return null;
+                            return (0, pulseSyncMenuJsx.jsx)(
+                                pulseSyncMenuItems.Dr,
+                                {
+                                    icon: (0, pulseSyncMenuJsx.jsx)(pulseSyncMenuIcons.I, {
+                                        variant: icon,
+                                        size: 'xxs',
+                                    }),
+                                    onClick: () => {
+                                        (activate(), w(!1));
+                                    },
+                                    children: label,
+                                    'data-pulsesync-addon-menu-item': '',
+                                },
+                                key,
+                            );
+                        },
+                    }) ?? items;
+                // for PulseSync WebHost: END album context and native addon menu item rendering
                 return (0, r.jsxs)(d.W1, {
                     isMobile: J,
                     offsetOptions: 10,
@@ -3901,17 +4090,22 @@
                     wrapperClassName: Y,
                     containerDataTestId: o.Kq.album.ALBUM_CONTEXT_MENU,
                     ...q,
-                    children: [
+                    // for PulseSync WebHost: BEGIN inject native addon items into the album context menu
+                    children: pulseSyncInjectAlbumMenuItems([
                         J && (0, r.jsx)(G.C, { getDescriptionTexts: n.getDescriptionTexts, entityId: n.id }),
                         ec && (0, r.jsx)(A.d, { entityVariant: P.D.ARTIST, adminUrl: eb }),
                         ex,
                         eI,
                         eE,
                         eL,
+                        // for PulseSync: BEGIN insert the album download-to-file menu action
+                        (0, r.jsx)(pulseSyncDownloadAlbumToFile, { album: n }),
+                        // for PulseSync: END insert the album download-to-file menu action
                         K,
                         eo && (0, r.jsx)(D, { onClick: ev, isFinished: n.listeningFinished }),
                         (0, r.jsx)(B.H, { shareLink: eh, entityMeta: eO }),
-                    ],
+                    ]),
+                    // for PulseSync WebHost: END inject native addon items into the album context menu
                 });
             });
         },

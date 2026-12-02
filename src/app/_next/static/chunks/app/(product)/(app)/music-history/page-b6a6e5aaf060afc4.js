@@ -1034,7 +1034,9 @@
                 return (0, a.wg)({
                     id: String(s.id),
                     name: s.name,
-                    coverUri: null == (t = s.cover) ? void 0 : t.uri,
+                    // for PulseSync WebHost: BEGIN accept alternate addon album cover fields
+                    coverUri: (null == (t = s.cover) ? void 0 : t.uri) ?? s.coverUri ?? s.ogImage,
+                    // for PulseSync WebHost: END accept alternate addon album cover fields
                     various: s.various,
                     decomposed: u,
                     isAvailable: m,
@@ -3193,8 +3195,17 @@
                         let { usersResource: i, modelActionsLogger: n } = (0, a._$)(e);
                         try {
                             var o, s;
-                            let a = yield i.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (o = e.revision) ? o : 0, playlistKind: e.kind });
-                            return ((e.revision = a.revision), (e.isAvailable = null == (s = a.available) || s), m.Y.OK);
+                            let // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            r = yield i.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (o = e.revision) ? o : 0, playlistKind: e.kind })
+                            // for PulseSync: END preserve playlist revision and availability after edits
+                            ;
+                            // for PulseSync: BEGIN keep playlist track counts for append-to-end insertion
+                            Number.isSafeInteger(r.trackCount) && r.trackCount >= 0 && (e.tracksCount = r.trackCount);
+                            // for PulseSync: END keep playlist track counts for append-to-end insertion
+                            // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            return ((e.revision = r.revision), (e.isAvailable = null == (s = r.available) || s), m.Y.OK);
+                            // for PulseSync: END preserve playlist revision and availability after edits
+
                         } catch (e) {
                             if ((n.error(e), e && 'object' == typeof e && 'statusCode' in e && e.statusCode === r.X1.PRECONDITION_FAILED)) return m.Y.RELOAD;
                             return m.Y.ERROR;
@@ -3249,6 +3260,23 @@
                         }
                         return ((e.visibility = c), l.F.ERROR);
                     }),
+                    // for PulseSync: BEGIN playlist model download-to-file action
+                    downloadToFile: (0, a.L3)(function* () {
+                        if (!(0, a._n)(e)) return;
+                        let { usersResource: i, modelActionsLogger: t } = (0, a._$)(e);
+                        try {
+                            let { tracks: r = [] } = yield i.getPlaylistWithTracksIds({
+                                    userId: String(e.uid),
+                                    playlistKind: e.kind,
+                                    resumeStream: !1,
+                                }),
+                                n = r.map((e) => (null == e?.id ? null : e.albumId ? ''.concat(e.id, ':').concat(e.albumId) : String(e.id))).filter(Boolean);
+                            n.length && window.musicDesktop?.pulsesync.downloads.tracks?.(n, 'playlist', e.title || '');
+                        } catch (e) {
+                            t.error(e);
+                        }
+                    }),
+                    // for PulseSync: END playlist model download-to-file action
                     getKey: (t) => ''.concat(t, '_').concat(e.id),
                 }));
         },
@@ -4779,10 +4807,14 @@
                 let { album: s, artists: l, bookmateOptionRequired: c, chart: d, likesCount: u, trailer: m, releaseYear: _, releaseDate: v } = e,
                     { available: p, disclaimers: g } = (0, n.f)(s);
                 return (0, a.wg)({
-                    id: s.id,
+                    // for PulseSync WebHost: BEGIN normalize addon album IDs to numbers
+                    id: Number(s.id),
+                    // for PulseSync WebHost: END normalize addon album IDs to numbers
                     title: s.title,
-                    coverUri: null == (t = s.cover) ? void 0 : t.uri,
-                    type: s.albumType,
+                    // for PulseSync WebHost: BEGIN accept addon album cover and album-type metadata
+                    coverUri: (null == (t = s.cover) ? void 0 : t.uri) ?? s.coverUri ?? s.ogImage,
+                    type: s.albumType ?? s.type,
+                    // for PulseSync WebHost: END accept addon album cover and album-type metadata
                     disclaimers: g,
                     artists: null == l ? void 0 : l.map((e) => (0, r.a)({ artist: e })),
                     averageColor: null == (i = s.cover) ? void 0 : i.color,
@@ -4791,8 +4823,10 @@
                     bookmateOptionRequired: c,
                     chart: d,
                     trailer: (0, o.m)(m),
-                    year: _ ? Number(_) : void 0,
-                    releaseDate: v,
+                    // for PulseSync WebHost: BEGIN accept addon album year and release-date metadata
+                    year: _ ? Number(_) : s.year,
+                    releaseDate: v ?? s.releaseDate,
+                    // for PulseSync WebHost: END accept addon album year and release-date metadata
                 });
             };
         },
@@ -5153,6 +5187,9 @@
                 return (0, a.jsxs)(x.C, {
                     ref: z,
                     'aria-label': F,
+                    // for PulseSync WebHost: BEGIN publish the track ID on the native track DOM element for addons
+                    'data-pulsesync-track-id': n.id,
+                    // for PulseSync WebHost: END publish the track ID on the native track DOM element for addons
                     onClick: eo,
                     className: (0, r.$)(C().root, { [C().root_disabled]: !n.isAvailable, [C().root_current]: N && K }, i),
                     ...R,

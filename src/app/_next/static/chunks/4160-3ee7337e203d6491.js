@@ -531,6 +531,14 @@
         64160: (e, t, a) => {
             'use strict';
             a.d(t, { l: () => aU });
+            // for PulseSync WebHost: BEGIN imports for native addon header metadata items
+            var pulseSyncHeaderReact = a(53548),
+                pulseSyncHeaderJsx = a(88800),
+                pulseSyncHeaderText = a(29504),
+                pulseSyncHeaderIcon = a(52300),
+                pulseSyncHeaderClassNames = a(65724);
+
+            // for PulseSync WebHost: END imports for native addon header metadata items
             var i = a(88800),
                 l = a(84961),
                 s = a(53548),
@@ -559,8 +567,7 @@
                         window.location.href = _.Z.main.href;
                     }),
                     o = (0, s.useMemo)(
-                        () =>
-                            e.isOfflineModeEnabled ? (0, i.jsx)(b.A, { id: 'offline.offline-mode-enabled' }) : (0, i.jsx)(b.A, { id: 'offline.no-internet-connection' }),
+                        () => (e.isOfflineModeEnabled ? (0, i.jsx)(b.A, { id: 'offline.offline-mode-enabled' }) : (0, i.jsx)(b.A, { id: 'offline.no-internet-connection' })),
                         [e.isOfflineModeEnabled],
                     ),
                     n = (0, s.useMemo)(
@@ -697,10 +704,7 @@
                                       i = (0, q.j)(t.artists);
                                   return Z({ type: t.type, genre: t.genre })
                                       ? i
-                                          ? a(
-                                                { id: 'metadata.audiobook-title-with-artists' },
-                                                { albumTitle: t.title, artistsNames: i, artistsNamesCount: t.artists.length },
-                                            )
+                                          ? a({ id: 'metadata.audiobook-title-with-artists' }, { albumTitle: t.title, artistsNames: i, artistsNamesCount: t.artists.length })
                                           : a({ id: 'metadata.audiobook-title-without-artists' }, { albumTitle: t.title })
                                       : t.type === W._.PODCAST
                                         ? a({ id: 'metadata.podcast-title' }, { albumTitle: t.title })
@@ -1021,6 +1025,17 @@
             var e5 = a(86854),
                 e4 = a.n(e5);
             let e9 = (0, l.PA)((e) => {
+                // for PulseSync WebHost: BEGIN refresh header metadata when native addon slots change
+                let [, pulseSyncSetHeaderSlotRevision] = (0, pulseSyncHeaderReact.useState)(0);
+                (0, pulseSyncHeaderReact.useEffect)(() => {
+                    const onNativeSlotChange = (e) => {
+                        if (e.detail === 'headerInfoItems') pulseSyncSetHeaderSlotRevision((e) => e + 1);
+                    };
+                    document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                    return () => document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                }, []);
+
+                // for PulseSync WebHost: END refresh header metadata when native addon slots change
                 var t, a, l;
                 let { album: o, withArtistLink: n = !0 } = e,
                     {
@@ -1028,6 +1043,46 @@
                     } = (0, j.g)(),
                     d = (0, s.useMemo)(() => e8(o.artists), [o.artists]),
                     u = (null == d ? void 0 : d.length) === 1 && !(null == (t = d[0]) ? void 0 : t.decomposed) && !(null == (a = d[0]) ? void 0 : a.various);
+                // for PulseSync WebHost: BEGIN render native addon items in album header metadata
+                const pulseSyncInjectHeaderAlbumItems = (items) =>
+                    window.pulsesyncApi?.injectNativeSlotItems?.('headerInfoItems', items, {
+                        eventDetail: null,
+                        renderItem: ({ key, payload, position }) => {
+                            const text = String(payload?.text ?? '').trim(),
+                                icon = String(payload?.icon ?? '').trim(),
+                                label = String(payload?.label ?? text).trim(),
+                                variant = 'block' === payload?.display ? 'div' : 'span';
+                            if (!text && !icon) return null;
+                            return (0, pulseSyncHeaderJsx.jsxs)(
+                                pulseSyncHeaderText.HL,
+                                {
+                                    variant,
+                                    type: 'text',
+                                    size: 'm',
+                                    weight: 'medium',
+                                    className: (0, pulseSyncHeaderClassNames.$)(e4().year, {
+                                        [e4().year_dot]: position > 0,
+                                    }),
+                                    ...(label
+                                        ? {
+                                              'aria-label': label,
+                                          }
+                                        : {}),
+                                    'data-pulsesync-addon-header-item': 'meta',
+                                    children: [
+                                        icon &&
+                                            (0, pulseSyncHeaderJsx.jsx)(pulseSyncHeaderIcon.I, {
+                                                variant: icon,
+                                                size: 'xxxs',
+                                            }),
+                                        text,
+                                    ],
+                                },
+                                key,
+                            );
+                        },
+                    }) ?? items;
+                // for PulseSync WebHost: END render native addon items in album header metadata
                 return (0, i.jsx)(ev.B, {
                     objectType: o.mainObjectType,
                     objectId: String(o.id),
@@ -1035,35 +1090,45 @@
                     objectPosY: 1,
                     children: (0, i.jsxs)('div', {
                         className: e4().meta,
-                        children: [
-                            u &&
-                                (0, i.jsx)(eJ.t, {
-                                    radius: 'round',
-                                    className: e4().artistCover,
-                                    children: (0, i.jsx)(e1.B, { src: null == (l = d[0]) ? void 0 : l.coverUri, size: 30, withAvatarReplace: !0 }),
+                        // for PulseSync WebHost: BEGIN inject native addon items into album header metadata
+                        children: pulseSyncInjectHeaderAlbumItems(
+                            // for PulseSync WebHost: BEGIN drop empty header metadata items before addon injection
+                            [
+                                (0, pulseSyncHeaderJsx.jsxs)(pulseSyncHeaderJsx.Fragment, {
+                                    children: [
+                                        u &&
+                                            (0, i.jsx)(eJ.t, {
+                                                radius: 'round',
+                                                className: e4().artistCover,
+                                                children: (0, i.jsx)(e1.B, { src: null == (l = d[0]) ? void 0 : l.coverUri, size: 30, withAvatarReplace: !0 }),
+                                            }),
+                                        (0, i.jsx)(e0.i, {
+                                            artists: d,
+                                            lineClamp: r ? 1 : void 0,
+                                            className: e4().artists,
+                                            spoilerClassName: e4().artistsSpoiler,
+                                            visibleArtistsCount: r ? void 0 : 2,
+                                            linkClassName: e4().artistLink,
+                                            captionClassName: e4().artistLabel,
+                                            variant: r ? 'breakAll' : 'breakWord',
+                                            withLink: n,
+                                        }),
+                                    ],
                                 }),
-                            (0, i.jsx)(e0.i, {
-                                artists: d,
-                                lineClamp: r ? 1 : void 0,
-                                className: e4().artists,
-                                spoilerClassName: e4().artistsSpoiler,
-                                visibleArtistsCount: r ? void 0 : 2,
-                                linkClassName: e4().artistLink,
-                                captionClassName: e4().artistLabel,
-                                variant: r ? 'breakAll' : 'breakWord',
-                                withLink: n,
-                            }),
-                            o.year &&
-                                (0, i.jsx)(x.HL, {
-                                    variant: 'div',
-                                    type: 'text',
-                                    size: 'm',
-                                    weight: 'medium',
-                                    className: (0, eb.$)(e4().year, { [e4().year_dot]: d.length > 0 }),
-                                    'data-test-id': c.e8.pageHeader.ALBUM_RELEASE_DATE,
-                                    children: o.year,
-                                }),
-                        ],
+                                o.year &&
+                                    (0, i.jsx)(x.HL, {
+                                        variant: 'div',
+                                        type: 'text',
+                                        size: 'm',
+                                        weight: 'medium',
+                                        className: (0, eb.$)(e4().year, { [e4().year_dot]: d.length > 0 }),
+                                        'data-test-id': c.e8.pageHeader.ALBUM_RELEASE_DATE,
+                                        children: o.year,
+                                    }),
+                            ].filter(Boolean),
+                            // for PulseSync WebHost: END drop empty header metadata items before addon injection
+                        ),
+                        // for PulseSync WebHost: END inject native addon items into album header metadata
                     }),
                 });
             });
@@ -1547,13 +1612,7 @@
                     m = (0, t1.S)(null == u ? void 0 : u.state.currentContext.value),
                     v = ((e) =>
                         (0, p.c)((t) =>
-                            t.data
-                                ? !t.data.isRemoved && t.data.isAvailable
-                                    ? t.data.entityId
-                                    : void 0
-                                : 'number' == typeof e
-                                  ? ''.concat(t.id, ':').concat(e)
-                                  : void 0,
+                            t.data ? (!t.data.isRemoved && t.data.isAvailable ? t.data.entityId : void 0) : 'number' == typeof e ? ''.concat(t.id, ':').concat(e) : void 0,
                         ))(null == (t = r.meta) ? void 0 : t.id),
                     x = (0, s.useMemo)(() => (0, t9.t)({ contextType: ex.K.Album, contextId: String(a) }), [a]),
                     _ = (0, t8.m)(r.tracks, t5.N.NEXT, x, { entityVariant: t2.c.ALBUM, entityTitle: l, coverUri: o }, v),
@@ -2512,10 +2571,7 @@
                         }, [ed, A, K, K.trackId]),
                         (0, s.useEffect)(() => {
                             var e, t;
-                            ed &&
-                                (null == (e = K.meta) ? void 0 : e.id) === A &&
-                                (null == (t = K.meta) ? void 0 : t.resolveAllDisclaimers) &&
-                                K.meta.resolveAllDisclaimers();
+                            ed && (null == (e = K.meta) ? void 0 : e.id) === A && (null == (t = K.meta) ? void 0 : t.resolveAllDisclaimers) && K.meta.resolveAllDisclaimers();
                         }, [ed, A, K.meta]),
                         (0, s.useEffect)(() => {
                             $(G.cpa, Number(_)) || q();

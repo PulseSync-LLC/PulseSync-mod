@@ -71,6 +71,10 @@
         },
         6493: (e, t, a) => {
             'use strict';
+            // for PulseSync: BEGIN import wheel model lifecycle guard
+            var pulseSyncMst = a(40753);
+            // for PulseSync: END import wheel model lifecycle guard
+
             (a.r(t), a.d(t, { Wheel: () => tn }));
             var i = a(88800),
                 l = a(71625),
@@ -374,9 +378,7 @@
                                 children: (0, i.jsx)(ej, { item: t }),
                             }),
                         ),
-                        p = (0, c.L)(() =>
-                            n ? u : (0, i.jsx)(ed.hg, { className: eh().controls, bottomContainerClassName: eh().bottom, menuControl: u, isVisible: !0 }),
-                        );
+                        p = (0, c.L)(() => (n ? u : (0, i.jsx)(ed.hg, { className: eh().controls, bottomContainerClassName: eh().bottom, menuControl: u, isVisible: !0 })));
                     return er(t)
                         ? (0, i.jsx)('div', {
                               className: (0, k.$)(eh().root, o, { [eh().root_open]: a, [eh().root_touch]: n }),
@@ -400,9 +402,15 @@
                         { from: d } = (0, J.f)({ pageId: null == l ? void 0 : l.pageIdForFrom }),
                         m = (0, G.P)(),
                         u = (0, $.g)(),
-                        _ = (0, h.c)((e) => {
-                            e && t.handleFeedbackView();
-                        }),
+                        _ = (0, h.c)((e) => // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                        {
+                            e && // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                                (0, pulseSyncMst._n)(t) &&
+                                t.handleFeedbackView();
+                            // for PulseSync: END ignore feedback on disposed wheel models
+                        }
+                        // for PulseSync: END ignore feedback on disposed wheel models
+                        ),
                         b = ec({ item: t, ref: (0, K.D)({ onVisibilityChange: _ }) }),
                         v = (0, c.L)(() =>
                             b.isEnabled
@@ -512,7 +520,10 @@
                         I = x(),
                         j = ''.concat(b, ' ').concat(l.title),
                         y = (0, h.c)((e) => {
-                            e && t.handleFeedbackView();
+                            e && // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                                (0, pulseSyncMst._n)(t) &&
+                                t.handleFeedbackView();
+                            // for PulseSync: END ignore feedback on disposed wheel models
                         }),
                         E = ec({ item: t, ref: (0, K.D)({ onVisibilityChange: y }) }),
                         N = (0, c.L)(() =>
@@ -618,7 +629,10 @@
                     o = (0, eg.S)(),
                     { multivibe: r } = (0, m.g)(),
                     d = (0, h.c)((e) => {
-                        e && l.handleFeedbackView();
+                        e && // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                            (0, pulseSyncMst._n)(l) &&
+                            l.handleFeedbackView();
+                        // for PulseSync: END ignore feedback on disposed wheel models
                     }),
                     u = l.data.url === ek.Z.multivibe.href,
                     _ = (0, K.D)({ onVisibilityChange: d }),
@@ -700,7 +714,10 @@
                         b = (0, d.e)(),
                         v = x(),
                         C = (0, h.c)((e) => {
-                            e && t.handleFeedbackView();
+                            e && // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                                (0, pulseSyncMst._n)(t) &&
+                                t.handleFeedbackView();
+                            // for PulseSync: END ignore feedback on disposed wheel models
                         }),
                         I = (0, K.D)({ onVisibilityChange: C }),
                         { resetContext: j } = (0, eD.B)({ seeds: t.data.seeds, pageIdForFrom: n, blockIdForFrom: ''.concat(ex.U.RADIO, '-').concat(ex.U.WHEEL) }),
@@ -780,7 +797,10 @@
                         [r, c] = (0, o.useState)(!1),
                         d = (0, eg.S)(),
                         u = (0, h.c)((e) => {
-                            e && t.handleFeedbackView();
+                            e && // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                                (0, pulseSyncMst._n)(t) &&
+                                t.handleFeedbackView();
+                            // for PulseSync: END ignore feedback on disposed wheel models
                         }),
                         _ = (0, K.D)({ onVisibilityChange: u }),
                         p = (0, h.c)(() => {
@@ -847,14 +867,18 @@
                     { freeAccess: u } = (0, m.g)(),
                     [_, p] = (0, o.useState)(!1),
                     b = (0, $.g)(),
-                    v = (0, h.c)((e) => {
-                        e && a.handleFeedbackView();
-                    }),
+                    v = (0, h.c)((e) => // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                    {
+                        e && // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                            (0, pulseSyncMst._n)(a) &&
+                            a.handleFeedbackView();
+                        // for PulseSync: END ignore feedback on disposed wheel models
+                    }
+                    // for PulseSync: END ignore feedback on disposed wheel models
+                    ),
                     C = ec({ item: a, ref: (0, K.D)({ onVisibilityChange: v }) }),
                     x = (0, c.L)(() =>
-                        C.isEnabled
-                            ? (0, i.jsx)(ey, { item: a, isOpened: C.isOpened, onOpenChange: C.onOpenChange, isTouch: C.isTouch, className: eN().menuControl })
-                            : null,
+                        C.isEnabled ? (0, i.jsx)(ey, { item: a, isOpened: C.isOpened, onOpenChange: C.onOpenChange, isTouch: C.isTouch, className: eN().menuControl }) : null,
                     ),
                     {
                         isPlaying: I,

@@ -498,6 +498,27 @@
         12456: (e, t, a) => {
             'use strict';
             a.d(t, { S: () => ro });
+            // for PulseSync: BEGIN native pulseSyncHeaderReact helper
+            var pulseSyncHeaderReact = a(53548);
+            // for PulseSync: END native pulseSyncHeaderReact helper
+            // for PulseSync: BEGIN native pulseSyncHeaderJsx helper
+            var pulseSyncHeaderJsx = a(88800);
+            // for PulseSync: END native pulseSyncHeaderJsx helper
+            // for PulseSync: BEGIN native pulseSyncHeaderText helper
+            var pulseSyncHeaderText = a(29504);
+            // for PulseSync: END native pulseSyncHeaderText helper
+            // for PulseSync: BEGIN native pulseSyncHeaderIcon helper
+            var pulseSyncHeaderIcon = a(52300);
+            // for PulseSync: END native pulseSyncHeaderIcon helper
+            // for PulseSync: BEGIN native pulseSyncMenuJsx helper
+            var pulseSyncMenuJsx = a(88800);
+            // for PulseSync: END native pulseSyncMenuJsx helper
+            // for PulseSync: BEGIN native pulseSyncMenuItems helper
+            var pulseSyncMenuItems = a(19934);
+            // for PulseSync: END native pulseSyncMenuItems helper
+            // for PulseSync: BEGIN native pulseSyncMenuIcons helper
+            var pulseSyncMenuIcons = a(52300);
+            // for PulseSync: END native pulseSyncMenuIcons helper
             var r = a(88800),
                 i = a(65724),
                 l = a(84961),
@@ -1139,10 +1160,7 @@
                 (0, s.useEffect)(() => {
                     v !== u && f(u);
                 }, [u, v]);
-                let N = (0, s.useCallback)(
-                        () => m((0, r.jsx)(eo.h, { error: _({ id: 'playlist-errors.failed-to-change-poster' }) }), { containerId: es.u.ERROR }),
-                        [m, _],
-                    ),
+                let N = (0, s.useCallback)(() => m((0, r.jsx)(eo.h, { error: _({ id: 'playlist-errors.failed-to-change-poster' }) }), { containerId: es.u.ERROR }), [m, _]),
                     D = (0, eV.c)(() => {
                         d && !k && c.openImages({ images: [d] });
                     }),
@@ -1250,7 +1268,19 @@
                 tO = a.n(tw),
                 tF = a(79993),
                 tU = a(32947);
-            let tM = (0, l.PA)((e) => {
+            let // for PulseSync: BEGIN ported tM behavior
+                tM = (0, l.PA)((e) => {
+                    // for PulseSync WebHost: BEGIN refresh header metadata when native addon slots change
+                    let [, pulseSyncSetHeaderSlotRevision] = (0, pulseSyncHeaderReact.useState)(0);
+                    (0, pulseSyncHeaderReact.useEffect)(() => {
+                        const onNativeSlotChange = (e) => {
+                            if (e.detail === 'headerInfoItems') pulseSyncSetHeaderSlotRevision((e) => e + 1);
+                        };
+                        document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                        return () => document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                    }, []);
+
+                    // for PulseSync WebHost: END refresh header metadata when native addon slots change
                     let { playlist: t, className: a } = e,
                         { formatMessage: i } = (0, n.A)(),
                         l = (0, s.useCallback)(
@@ -1322,6 +1352,43 @@
                                         gender: (null == (a = t.owner) ? void 0 : a.sex) === tF.U.FEMALE ? 'female' : 'male',
                                     });
                         }, [t, l, o]);
+                    // for PulseSync WebHost: BEGIN render native addon items in playlist header metadata
+                    const pulseSyncInjectHeaderPlaylistItems = (items) =>
+                        window.pulsesyncApi?.injectNativeSlotItems?.('headerInfoItems', items, {
+                            eventDetail: null,
+                            renderItem: ({ key, payload, position, positionIndex }) => {
+                                const text = String(payload?.text ?? '').trim(),
+                                    icon = String(payload?.icon ?? '').trim(),
+                                    label = String(payload?.label ?? text).trim();
+                                if (!text && !icon) return null;
+                                return (0, pulseSyncHeaderJsx.jsxs)(
+                                    pulseSyncHeaderText.HL,
+                                    {
+                                        variant: 'span',
+                                        type: 'text',
+                                        size: 'm',
+                                        weight: 'medium',
+                                        ...(label
+                                            ? {
+                                                  'aria-label': label,
+                                              }
+                                            : {}),
+                                        'data-pulsesync-addon-header-item': 'meta',
+                                        children: [
+                                            (position > 0 || positionIndex > 0) && '\u00a0•\u00a0',
+                                            icon &&
+                                                (0, pulseSyncHeaderJsx.jsx)(pulseSyncHeaderIcon.I, {
+                                                    variant: icon,
+                                                    size: 'xxxs',
+                                                }),
+                                            text,
+                                        ],
+                                    },
+                                    key,
+                                );
+                            },
+                        }) ?? items;
+                    // for PulseSync WebHost: END render native addon items in playlist header metadata
                     return (0, r.jsx)(eC.HL, {
                         variant: 'span',
                         className: a,
@@ -1330,9 +1397,12 @@
                         weight: 'medium',
                         lineClamp: 1,
                         'data-test-id': p.e8.pageHeader.PLAYLIST_HEADER_UPDATED_TEXT,
-                        children: c,
+                        // for PulseSync WebHost: BEGIN inject native addon items into playlist header metadata
+                        children: pulseSyncInjectHeaderPlaylistItems([c]),
+                        // for PulseSync WebHost: END inject native addon items into playlist header metadata
                     });
                 }),
+                // for PulseSync: END ported tM behavior
                 tH = (0, l.PA)((e) => {
                     let { playlist: t } = e,
                         { formatMessage: a } = (0, n.A)(),
@@ -1469,41 +1539,542 @@
                 });
             var tY = a(43856),
                 tz = a.n(tY);
-            let tW = (0, l.PA)((e) => {
-                let { playlist: t } = e,
-                    a = (0, s.useRef)(null),
-                    { ugcUploadCenter: i } = (0, T.g)(),
-                    { formatMessage: l } = (0, n.A)(),
-                    o = (0, s.useCallback)(() => {
-                        var e;
-                        null == a || null == (e = a.current) || e.click();
-                    }, [a]),
-                    c = (0, s.useCallback)(
-                        (e) => {
-                            let a = e.target.files;
-                            (a && a.length > 0 && i.appendFiles([...a], t), (e.target.value = ''));
-                        },
-                        [t, i],
-                    );
-                return (0, r.jsxs)(r.Fragment, {
-                    children: [
-                        (0, r.jsx)(tl.$, {
-                            size: 's',
-                            radius: 'xxxl',
-                            'aria-label': l({ id: 'ugc.upload-track' }),
-                            className: tz().button,
-                            onClick: o,
-                            'data-test-id': p.e8.pageHeader.PLAYLIST_HEADER_UPLOAD_UGC_BUTTON,
-                            children: l({ id: 'ugc.upload-track' }),
+            // for PulseSync: BEGIN native pulseSyncImportObserver helper
+            var pulseSyncImportObserver = a(84961);
+            // for PulseSync: END native pulseSyncImportObserver helper
+            // for PulseSync: BEGIN native pulseSyncImportReact helper
+            var pulseSyncImportReact = a(53548);
+            // for PulseSync: END native pulseSyncImportReact helper
+            // for PulseSync: BEGIN native pulseSyncImportStore helper
+            var pulseSyncImportStore = a(72288);
+            // for PulseSync: END native pulseSyncImportStore helper
+            // for PulseSync: BEGIN native pulseSyncImportNotifications helper
+            var pulseSyncImportNotifications = a(74965);
+            // for PulseSync: END native pulseSyncImportNotifications helper
+            // for PulseSync: BEGIN native pulseSyncImportIntl helper
+            var pulseSyncImportIntl = a(50987);
+            // for PulseSync: END native pulseSyncImportIntl helper
+            // for PulseSync: BEGIN native pulseSyncImportCallback helper
+            var pulseSyncImportCallback = a(29993);
+            // for PulseSync: END native pulseSyncImportCallback helper
+            // for PulseSync: BEGIN native pulseSyncImportJsx helper
+            var pulseSyncImportJsx = a(88800);
+            // for PulseSync: END native pulseSyncImportJsx helper
+            // for PulseSync: BEGIN native pulseSyncImportError helper
+            var pulseSyncImportError = a(66943);
+            // for PulseSync: END native pulseSyncImportError helper
+            // for PulseSync: BEGIN native pulseSyncImportContainers helper
+            var pulseSyncImportContainers = a(29595);
+            // for PulseSync: END native pulseSyncImportContainers helper
+            // for PulseSync: BEGIN native pulseSyncImportButton helper
+            var pulseSyncImportButton = a(96817);
+            // for PulseSync: END native pulseSyncImportButton helper
+            // for PulseSync: BEGIN native pulseSyncImportTestIds helper
+            var pulseSyncImportTestIds = a(17392);
+            // for PulseSync: END native pulseSyncImportTestIds helper
+            // for PulseSync: BEGIN native pulseSyncImportText helper
+            var pulseSyncImportText = a(29504);
+            // for PulseSync: END native pulseSyncImportText helper
+            // for PulseSync: BEGIN native pulseSyncImportIcon helper
+            var pulseSyncImportIcon = a(52300);
+            // for PulseSync: END native pulseSyncImportIcon helper
+            // for PulseSync: BEGIN native pulseSyncImportMessage helper
+            var pulseSyncImportMessage = a(74648);
+            // for PulseSync: END native pulseSyncImportMessage helper
+            // for PulseSync: BEGIN native pulseSyncImportModalStyles helper
+            const pulseSyncImportModalStyles = {
+                root: 'EditContentModal_root__spGT4',
+                modalContent: 'EditContentModal_modalContent__uk5Di',
+                header: 'EditContentModal_header__F6BJQ',
+                title: 'EditContentModal_title__OFu19',
+                content: 'EditContentModal_content__6yEGM',
+                field: 'EditContentModal_field__rexIL',
+                label: 'EditContentModal_label__Cf3Kp',
+                input: 'EditContentModal_input__8O8GH',
+                input_error: 'EditContentModal_input_error__fxTOr',
+                buttons: 'EditContentModal_buttons__bHzfS',
+                button: 'EditContentModal_button__usS1Z',
+            };
+            // for PulseSync: END native pulseSyncImportModalStyles helper
+            let // for PulseSync: BEGIN ported tW behavior
+                tW = (0, pulseSyncImportObserver.PA)((e) => {
+                    let { playlist: t } = e,
+                        // for PulseSync: BEGIN playlist link validation and import state
+                        a = (0, pulseSyncImportReact.useRef)(null),
+                        {
+                            ugcUploadCenter: i,
+                            playlist: pulseSyncImportPlaylist,
+                            fullscreenPlayer: o,
+                            settings: { isMobile: c },
+                        } = (0, pulseSyncImportStore.g)(),
+                        { notify: u } = (0, pulseSyncImportNotifications.l)(),
+                        { formatMessage: l } = (0, pulseSyncImportIntl.A)(),
+                        [m, p] = (0, pulseSyncImportReact.useState)(!1),
+                        [_, y] = (0, pulseSyncImportReact.useState)(''),
+                        [g, v] = (0, pulseSyncImportReact.useState)({
+                            status: 'idle',
+                            trackCount: 0,
+                            message: '',
                         }),
-                        (0, r.jsx)('form', {
-                            className: tz().form,
-                            encType: 'multipart/form-data',
-                            children: (0, r.jsx)('input', { ref: a, type: 'file', accept: 'audio/*', onChange: c, multiple: !0 }),
+                        [f, h] = (0, pulseSyncImportReact.useState)(!1),
+                        A = (0, pulseSyncImportReact.useRef)(0),
+                        C = (0, pulseSyncImportReact.useRef)(null),
+                        P = _.trim(),
+                        E =
+                            !!P &&
+                            !((e) => {
+                                try {
+                                    let t = new URL(e);
+                                    return 'http:' === t.protocol || 'https:' === t.protocol;
+                                } catch (e) {
+                                    return !1;
+                                }
+                            })(P),
+                        b =
+                            !E &&
+                            !!P &&
+                            ((e) => {
+                                try {
+                                    let t = new URL(e),
+                                        a = t.hostname.toLowerCase();
+                                    return 'youtu.be' === a || 'youtube.com' === a || 'music.youtube.com' === a || a.endsWith('.youtube.com');
+                                } catch (e) {
+                                    return !1;
+                                }
+                            })(P),
+                        L = !E && 'ready' === g.status && g.url === P,
+                        S = (0, pulseSyncImportReact.useCallback)(() => {
+                            var e;
+                            null == a || null == (e = a.current) || e.click();
+                        }, [a]),
+                        // for PulseSync: END playlist link validation and import state
+                        // for PulseSync: BEGIN open and reset the playlist link import dialog
+                        k = (0, pulseSyncImportCallback.c)(() => {
+                            p(!0);
                         }),
-                    ],
+                        I = (0, pulseSyncImportReact.useCallback)(() => {
+                            ((A.current += 1),
+                                C.current && clearTimeout(C.current),
+                                (C.current = null),
+                                p(!1),
+                                y(''),
+                                v({
+                                    status: 'idle',
+                                    trackCount: 0,
+                                    message: '',
+                                }));
+                        }, []),
+                        // for PulseSync: END open and reset the playlist link import dialog
+                        // for PulseSync: BEGIN upload selected files and start playlist link import with error reporting
+                        D = (0, pulseSyncImportReact.useCallback)(
+                            (e) => {
+                                let a = e.target.files;
+                                (a && a.length > 0 && (i.appendFiles([...a], t), I()), (e.target.value = ''));
+                            },
+                            [t, i, I],
+                        ),
+                        N = (0, pulseSyncImportReact.useCallback)((e) => {
+                            y(e.target.value);
+                        }, []),
+                        // for PulseSync: BEGIN observe main-process uploads and refresh the target playlist
+                        j = (0, pulseSyncImportCallback.c)(async () => {
+                            let e = P;
+                            if (!e || E || !L || f) return;
+                            let importID = `playlist-link-import|${Date.now()}|${Math.random().toString(36).slice(2)}`,
+                                playlistKind = t.kind,
+                                playlistUid = String(t.uid),
+                                unsubscribeProgress;
+                            const refreshImportedPlaylist = () => {
+                                if (pulseSyncImportPlaylist.meta?.kind === playlistKind && String(pulseSyncImportPlaylist.meta?.uid) === playlistUid)
+                                    pulseSyncImportPlaylist.refreshTracks();
+                            };
+                            h(!0);
+                            try {
+                                if (!window.playlistLinkImporter?.onProgress) throw new Error('Импорт по ссылке недоступен');
+                                unsubscribeProgress = window.playlistLinkImporter.onProgress((e) => {
+                                    if (!e || e.importID !== importID) return;
+                                    if (e.status === 'ready') {
+                                        if (pulseSyncImportPlaylist.meta?.kind === playlistKind && String(pulseSyncImportPlaylist.meta?.uid) === playlistUid)
+                                            pulseSyncImportPlaylist.refreshImportedTrack(e.trackId, e.uploadTrackId);
+                                    } else if (['processing', 'unconfirmed'].includes(e.status)) refreshImportedPlaylist();
+                                });
+                                let importResult = await window.playlistLinkImporter.importTrack(e, importID, playlistKind, playlistUid),
+                                    s = Math.max(0, Number(null == importResult ? void 0 : importResult.importedCount) || 0),
+                                    pulseSyncMigration_o_1 = Math.max(0, Number(null == importResult ? void 0 : importResult.failedCount) || 0),
+                                    unconfirmedCount = Math.max(0, Number(importResult?.unconfirmedCount) || 0);
+                                refreshImportedPlaylist();
+                                if (pulseSyncMigration_o_1 > 0 || unconfirmedCount > 0) {
+                                    let e = Array.isArray(null == importResult ? void 0 : importResult.errors) ? importResult.errors.filter(Boolean) : [],
+                                        t = e
+                                            .slice(0, 3)
+                                            .map((e, t) => `${t + 1}. ${e}`)
+                                            .join('\n'),
+                                        a = pulseSyncMigration_o_1 > e.length ? `${t ? `${t}\n` : ''}Еще пропущено: ${pulseSyncMigration_o_1 - e.length}` : t,
+                                        i = [
+                                            pulseSyncMigration_o_1 > 0 ? `Не удалось импортировать ${pulseSyncMigration_o_1} трек(ов)${a ? `\n${a}` : ''}` : '',
+                                            unconfirmedCount > 0
+                                                ? `Не удалось подтвердить загрузку ${unconfirmedCount} трек(ов). Проверьте плейлист: повторная отправка не выполнялась, чтобы не создавать дубликаты.`
+                                                : '',
+                                        ]
+                                            .filter(Boolean)
+                                            .join('\n');
+                                    u(
+                                        (0, pulseSyncImportJsx.jsx)(pulseSyncImportError.h, {
+                                            error: i,
+                                        }),
+                                        {
+                                            containerId: o.modal.isOpened ? pulseSyncImportContainers.u.FULLSCREEN_ERROR : pulseSyncImportContainers.u.ERROR,
+                                        },
+                                    );
+                                }
+                                (s > 0 || unconfirmedCount > 0) && I();
+                            } catch (e) {
+                                let t = e instanceof Error ? e.message : 'Не удалось импортировать треки по ссылке';
+                                u(
+                                    (0, pulseSyncImportJsx.jsx)(pulseSyncImportError.h, {
+                                        error: t,
+                                    }),
+                                    {
+                                        containerId: o.modal.isOpened ? pulseSyncImportContainers.u.FULLSCREEN_ERROR : pulseSyncImportContainers.u.ERROR,
+                                    },
+                                );
+                            } finally {
+                                unsubscribeProgress?.();
+                                h(!1);
+                            }
+                        });
+                    // for PulseSync: END observe main-process uploads and refresh the target playlist
+                    // for PulseSync: END upload selected files and start playlist link import with error reporting
+                    // for PulseSync: BEGIN prefetch playlist link metadata
+                    (0, pulseSyncImportReact.useEffect)(() => {
+                        const previewRevision = ++A.current;
+                        if ((C.current && (clearTimeout(C.current), (C.current = null)), !m)) return;
+                        if (!P) {
+                            v({
+                                status: 'idle',
+                                trackCount: 0,
+                                message: '',
+                            });
+                            return;
+                        }
+                        if (E) {
+                            v({
+                                status: 'invalid',
+                                trackCount: 0,
+                                message: 'Введите корректную http(s) ссылку',
+                            });
+                            return;
+                        }
+                        if (!(null == window ? void 0 : window.playlistLinkImporter) || !window.playlistLinkImporter.prefetchTrack) {
+                            v({
+                                status: 'error',
+                                trackCount: 0,
+                                message: 'Проверка ссылки недоступна',
+                            });
+                            return;
+                        }
+                        let e = previewRevision;
+                        (v({
+                            status: 'loading',
+                            trackCount: 0,
+                            message: 'Проверка ссылки...',
+                        }),
+                            (C.current = setTimeout(async () => {
+                                try {
+                                    let t = await window.playlistLinkImporter.prefetchTrack(P);
+                                    if (A.current !== e) return;
+                                    if (null == t ? void 0 : t.isAvailable) {
+                                        let e = Math.max(1, Number(t.trackCount) || 1),
+                                            a = 'string' == typeof (null == t ? void 0 : t.artist) ? t.artist.trim() : '',
+                                            r = 'string' == typeof (null == t ? void 0 : t.title) ? t.title.trim() : '',
+                                            s = a && r ? `Будет загружен трек ${a} - ${r}` : '',
+                                            o = t?.isPlaylist ? (s ? `${e} треков | ${s}` : `Будет загружено треков: ${e}`) : s || 'Будет загружен 1 трек';
+                                        v({
+                                            status: 'ready',
+                                            url: P,
+                                            trackCount: e,
+                                            message: o,
+                                        });
+                                    } else
+                                        v({
+                                            status: 'error',
+                                            trackCount: 0,
+                                            message: t?.message || 'Загрузка по этой ссылке недоступна',
+                                        });
+                                } catch (t) {
+                                    if (A.current !== e) return;
+                                    let a = t instanceof Error ? t.message : 'Не удалось проверить ссылку';
+                                    v({
+                                        status: 'error',
+                                        trackCount: 0,
+                                        message: a,
+                                    });
+                                } finally {
+                                    A.current === e && (C.current = null);
+                                }
+                            }, 400)));
+                        return () => {
+                            ((A.current += 1), C.current && clearTimeout(C.current), (C.current = null));
+                        };
+                    }, [m, P, E]);
+                    // for PulseSync: END prefetch playlist link metadata
+                    return (0, pulseSyncImportJsx.jsxs)(pulseSyncImportJsx.Fragment, {
+                        children: [
+                            // for PulseSync: BEGIN render the playlist link import dialog trigger
+                            (0, pulseSyncImportJsx.jsx)(pulseSyncImportButton.$, {
+                                size: 's',
+                                radius: 'xxxl',
+                                'aria-label': l({
+                                    id: 'ugc.upload-track',
+                                }),
+                                className: tz().button,
+                                // for PulseSync: BEGIN open the import dialog from the playlist upload button
+                                onClick: k,
+                                'data-test-id': pulseSyncImportTestIds.e8.pageHeader.PLAYLIST_HEADER_UPLOAD_UGC_BUTTON,
+                                children: l({
+                                    id: 'ugc.upload-track',
+                                }),
+                                // for PulseSync: END open the import dialog from the playlist upload button
+                            }),
+                            // for PulseSync: END render the playlist link import dialog trigger
+                            // for PulseSync: BEGIN file-upload form inside the playlist link import dialog
+                            (0, pulseSyncImportJsx.jsx)('form', {
+                                className: tz().form,
+                                encType: 'multipart/form-data',
+                                children: (0, pulseSyncImportJsx.jsx)('input', {
+                                    ref: a,
+                                    type: 'file',
+                                    accept: 'audio/*',
+                                    onChange: D,
+                                    multiple: !0,
+                                }),
+                            }),
+                            // for PulseSync: END file-upload form inside the playlist link import dialog
+                            // for PulseSync: BEGIN native playlist link import dialog, fields and status display
+                            m
+                                ? (0, pulseSyncImportJsx.jsx)('div', {
+                                      role: 'presentation',
+                                      style: {
+                                          position: 'fixed',
+                                          inset: 0,
+                                          zIndex: 1e3,
+                                          display: 'flex',
+                                          alignItems: c ? 'flex-end' : 'center',
+                                          justifyContent: 'center',
+                                          padding: c ? 0 : 'var(--ym-spacer-size-l)',
+                                          background: 'rgba(0, 0, 0, 0.72)',
+                                      },
+                                      children: (0, pulseSyncImportJsx.jsxs)('div', {
+                                          role: 'dialog',
+                                          'aria-modal': !0,
+                                          'data-test-id': pulseSyncImportTestIds.e8.ugc.UGC_EDIT_MODAL,
+                                          className: pulseSyncImportModalStyles.root,
+                                          style: {
+                                              position: 'relative',
+                                              inset: 'auto',
+                                              width: '100%',
+                                              maxWidth: c ? '100%' : '26.875rem',
+                                              maxHeight: c ? '100%' : 'calc(100% - var(--ym-spacer-size-l) * 2)',
+                                              overflowY: 'auto',
+                                              borderRadius: c ? 'var(--ym-radius-size-l) var(--ym-radius-size-l) 0 0' : 'var(--ym-radius-size-l)',
+                                              boxShadow: '0 1rem 4rem rgba(0, 0, 0, 0.45)',
+                                          },
+                                          children: [
+                                              (0, pulseSyncImportJsx.jsxs)('div', {
+                                                  className: pulseSyncImportModalStyles.header,
+                                                  children: [
+                                                      (0, pulseSyncImportJsx.jsx)(pulseSyncImportText.DZ, {
+                                                          variant: 'h4',
+                                                          size: 'm',
+                                                          weight: 'bold',
+                                                          className: pulseSyncImportModalStyles.title,
+                                                          children: 'Импорт треков',
+                                                      }),
+                                                      (0, pulseSyncImportJsx.jsx)(pulseSyncImportButton.$, {
+                                                          radius: 'round',
+                                                          color: 'secondary',
+                                                          size: 'xxs',
+                                                          icon: (0, pulseSyncImportJsx.jsx)(pulseSyncImportIcon.I, {
+                                                              variant: 'close',
+                                                              size: 'xxs',
+                                                          }),
+                                                          onClick: I,
+                                                          disabled: f,
+                                                          'aria-label': l({
+                                                              id: 'ugc.close-edit-popup',
+                                                          }),
+                                                          'data-test-id': pulseSyncImportTestIds.e8.ugc.UGC_EDIT_MODAL_CLOSE_BUTTON,
+                                                      }),
+                                                  ],
+                                              }),
+                                              (0, pulseSyncImportJsx.jsxs)('div', {
+                                                  className: pulseSyncImportModalStyles.content,
+                                                  children: [
+                                                      (0, pulseSyncImportJsx.jsxs)('div', {
+                                                          className: pulseSyncImportModalStyles.field,
+                                                          style: {
+                                                              display: 'flex',
+                                                              alignItems: 'center',
+                                                              justifyContent: 'space-between',
+                                                              gap: 'var(--ym-spacer-size-m)',
+                                                              flexWrap: 'wrap',
+                                                          },
+                                                          children: [
+                                                              (0, pulseSyncImportJsx.jsx)(pulseSyncImportText.HL, {
+                                                                  variant: 'div',
+                                                                  size: 'm',
+                                                                  className: pulseSyncImportModalStyles.label,
+                                                                  style: {
+                                                                      marginBlockEnd: 0,
+                                                                  },
+                                                                  children: 'Локальные треки',
+                                                              }),
+                                                              (0, pulseSyncImportJsx.jsx)(pulseSyncImportButton.$, {
+                                                                  radius: 'xxxl',
+                                                                  color: 'secondary',
+                                                                  size: c ? 'l' : 'm',
+                                                                  className: pulseSyncImportModalStyles.button,
+                                                                  onClick: S,
+                                                                  disabled: f,
+                                                                  children: 'Выбрать файлы',
+                                                              }),
+                                                          ],
+                                                      }),
+                                                      (0, pulseSyncImportJsx.jsxs)('div', {
+                                                          className: pulseSyncImportModalStyles.field,
+                                                          style: {
+                                                              display: 'flex',
+                                                              alignItems: 'center',
+                                                              gap: 'var(--ym-spacer-size-s)',
+                                                          },
+                                                          children: [
+                                                              (0, pulseSyncImportJsx.jsx)('div', {
+                                                                  style: {
+                                                                      flex: 1,
+                                                                      height: '1px',
+                                                                      background: 'var(--ym-controls-color-secondary-default-enabled)',
+                                                                  },
+                                                              }),
+                                                              (0, pulseSyncImportJsx.jsx)(pulseSyncImportText.HL, {
+                                                                  variant: 'div',
+                                                                  size: 's',
+                                                                  style: {
+                                                                      color: 'var(--ym-controls-color-secondary-text-enabled)',
+                                                                      whiteSpace: 'nowrap',
+                                                                  },
+                                                                  children: 'или',
+                                                              }),
+                                                              (0, pulseSyncImportJsx.jsx)('div', {
+                                                                  style: {
+                                                                      flex: 1,
+                                                                      height: '1px',
+                                                                      background: 'var(--ym-controls-color-secondary-default-enabled)',
+                                                                  },
+                                                              }),
+                                                          ],
+                                                      }),
+                                                      (0, pulseSyncImportJsx.jsxs)('div', {
+                                                          className: pulseSyncImportModalStyles.field,
+                                                          children: [
+                                                              (0, pulseSyncImportJsx.jsx)(pulseSyncImportText.HL, {
+                                                                  variant: 'div',
+                                                                  size: 'm',
+                                                                  className: pulseSyncImportModalStyles.label,
+                                                                  children: 'Ссылка',
+                                                              }),
+                                                              (0, pulseSyncImportJsx.jsx)('input', {
+                                                                  value: _,
+                                                                  type: 'url',
+                                                                  inputMode: 'url',
+                                                                  autoCapitalize: 'none',
+                                                                  autoCorrect: 'off',
+                                                                  spellCheck: !1,
+                                                                  disabled: f,
+                                                                  'aria-invalid': E || 'error' === g.status || 'invalid' === g.status,
+                                                                  className:
+                                                                      E || 'error' === g.status || 'invalid' === g.status
+                                                                          ? ''.concat(pulseSyncImportModalStyles.input, ' ').concat(pulseSyncImportModalStyles.input_error)
+                                                                          : pulseSyncImportModalStyles.input,
+                                                                  style: {
+                                                                      boxSizing: 'border-box',
+                                                                      width: '100%',
+                                                                      minHeight: '2.75rem',
+                                                                      padding: '0 var(--ym-spacer-size-m)',
+                                                                      border: 0,
+                                                                      outline: 0,
+                                                                      color: 'var(--ym-controls-color-primary-text-enabled)',
+                                                                      font: 'inherit',
+                                                                  },
+                                                                  placeholder: 'https://...',
+                                                                  onChange: N,
+                                                                  minLength: 1,
+                                                                  maxLength: 2048,
+                                                              }),
+                                                              P &&
+                                                                  (E || 'idle' !== g.status) &&
+                                                                  (0, pulseSyncImportJsx.jsx)(pulseSyncImportText.HL, {
+                                                                      variant: 'div',
+                                                                      size: 's',
+                                                                      style: {
+                                                                          color:
+                                                                              E || 'error' === g.status || 'invalid' === g.status
+                                                                                  ? 'var(--ym-message-color-error-text-enabled)'
+                                                                                  : 'var(--ym-controls-color-primary-text-enabled)',
+                                                                          marginBlockStart: 'var(--ym-spacer-size-xs)',
+                                                                      },
+                                                                      children: E ? 'Введите корректную http(s) ссылку' : g.message,
+                                                                  }),
+                                                          ],
+                                                      }),
+                                                      // for PulseSync: BEGIN YouTube import hint and playlist link import dialog actions
+                                                      b &&
+                                                          (0, pulseSyncImportJsx.jsx)(pulseSyncImportText.HL, {
+                                                              variant: 'div',
+                                                              size: 's',
+                                                              style: {
+                                                                  color: 'var(--ym-controls-color-secondary-text-enabled)',
+                                                                  marginBlockStart: 'calc(var(--ym-spacer-size-s) * -1)',
+                                                                  marginBlockEnd: 'var(--ym-spacer-size-m)',
+                                                              },
+                                                              children: 'Не забудьте добавить в proxy/VPN процесс yt-dlp.exe',
+                                                          }),
+                                                      (0, pulseSyncImportJsx.jsxs)('div', {
+                                                          className: pulseSyncImportModalStyles.buttons,
+                                                          children: [
+                                                              (0, pulseSyncImportJsx.jsx)(pulseSyncImportButton.$, {
+                                                                  radius: 'xxxl',
+                                                                  color: 'secondary',
+                                                                  size: c ? 'l' : 'm',
+                                                                  className: pulseSyncImportModalStyles.button,
+                                                                  onClick: I,
+                                                                  disabled: f,
+                                                                  children: (0, pulseSyncImportJsx.jsx)(pulseSyncImportMessage.A, {
+                                                                      id: 'interface-actions.cancel',
+                                                                  }),
+                                                              }),
+                                                              (0, pulseSyncImportJsx.jsx)(pulseSyncImportButton.$, {
+                                                                  radius: 'xxxl',
+                                                                  color: 'primary',
+                                                                  size: c ? 'l' : 'm',
+                                                                  className: pulseSyncImportModalStyles.button,
+                                                                  onClick: j,
+                                                                  disabled: !L || f,
+                                                                  children: f ? 'Импортируем...' : 'Импортировать по ссылке',
+                                                              }),
+                                                          ],
+                                                      }),
+                                                      // for PulseSync: END YouTube import hint and playlist link import dialog actions
+                                                  ],
+                                              }),
+                                          ],
+                                      }),
+                                  })
+                                : null,
+                            // for PulseSync: END native playlist link import dialog, fields and status display
+                        ],
+                    });
                 });
-            });
+            // for PulseSync: END ported tW behavior
             var tK = a(40700),
                 tq = a(98158),
                 tV = a(48749),
@@ -1775,9 +2346,10 @@
                         });
                     return (0, r.jsx)(aC.C, { disabled: t, onClick: d, variant: aA.I.PLAYLIST });
                 }),
+                // for PulseSync: BEGIN ported aP behavior
                 aP = (0, l.PA)((e) => {
                     var t, a, i;
-                    let { playlist: l, onOpenChange: s, open: d, wrapperClassName: u, ...m } = e,
+                    let { playlist: l, onOpenChange: pulseSyncPlaylistMenuOnOpenChange, open: d, wrapperClassName: u, ...m } = e,
                         { shouldShowBuySubscriptionModal: _, showBuySubscriptionModal: y } = (0, e0.q)(),
                         {
                             settings: { isMobile: g },
@@ -1785,6 +2357,9 @@
                             playlist: {
                                 filters: { activeFilter: v },
                                 items: f,
+                                // for PulseSync: BEGIN access playlist track IDs for download-to-file actions
+                                trackIds: playlistTrackIds,
+                                // for PulseSync: END access playlist track IDs for download-to-file actions
                             },
                             user: A,
                             experiments: C,
@@ -1845,20 +2420,64 @@
                             playlistOwnerName: null == (t = l.owner) ? void 0 : t.name,
                             playlistOwnerUid: l.uid,
                         };
+                    // for PulseSync WebHost: BEGIN playlist context and native addon menu item rendering
+                    let pulseSyncInjectPlaylistMenuItems = (items) =>
+                        window.pulsesyncApi?.injectNativeSlotItems?.('playlistContextMenu', items, {
+                            eventDetail: {
+                                id: String(l.kind ?? l.id),
+                                uuid: String(l.uuid ?? ''),
+                                url: q,
+                                ...(l.title
+                                    ? {
+                                          title: String(l.title),
+                                      }
+                                    : {}),
+                            },
+                            renderItem: ({ key, payload, activate }) => {
+                                const label = String(payload?.label ?? '').trim(),
+                                    icon = String(payload?.icon ?? '').trim();
+                                if (!label || !icon) return null;
+                                return (0, pulseSyncMenuJsx.jsx)(
+                                    pulseSyncMenuItems.Dr,
+                                    {
+                                        icon: (0, pulseSyncMenuJsx.jsx)(pulseSyncMenuIcons.I, {
+                                            variant: icon,
+                                            size: 'xxs',
+                                        }),
+                                        onClick: () => {
+                                            (activate(), pulseSyncPlaylistMenuOnOpenChange(!1));
+                                        },
+                                        children: label,
+                                        'data-pulsesync-addon-menu-item': '',
+                                    },
+                                    key,
+                                );
+                            },
+                        }) ?? items;
+                    // for PulseSync WebHost: END playlist context and native addon menu item rendering
                     return (0, r.jsxs)(ts.W1, {
                         isMobile: g,
                         offsetOptions: 10,
                         open: d,
-                        onOpenChange: s,
+                        onOpenChange: pulseSyncPlaylistMenuOnOpenChange,
                         ariaLabel: z({ id: 'interface-actions.context-menu' }),
                         wrapperClassName: u,
                         ...m,
                         containerDataTestId: p.Kq.playlist.PLAYLIST_CONTEXT_MENU,
-                        children: [
+                        // for PulseSync WebHost: BEGIN inject native addon items into the playlist context menu
+                        children: pulseSyncInjectPlaylistMenuItems([
                             k && (0, r.jsx)(tG.d, { entityVariant: au.D.PLAYLIST, adminUrl: l.isFavouritePlaylist ? void 0 : V, withPlaylistPageFeatures: !0 }),
                             (0, r.jsx)(ae, { sourcePlaylistUuid: l.uuid }),
                             !g && (0, r.jsx)(ag.L, { onClick: S, isPinned: l.isPinned }),
                             !l.isFavouritePlaylist && (0, r.jsx)(ay.T, { onClick: E, isLiked: l.isLiked, disabled: !A.isAuthorized }),
+                            // for PulseSync: BEGIN download-to-file action in the playlist page menu
+                            playlistTrackIds.length > 0 &&
+                                (0, r.jsx)(ts.Dr, {
+                                    onClick: () => window.musicDesktop?.pulsesync.downloads.tracks?.(playlistTrackIds, 'playlist', l.title || ''),
+                                    icon: (0, r.jsx)(eG.I, { variant: 'download', size: 'xxs' }),
+                                    children: 'Скачать в файл',
+                                }),
+                            // for PulseSync: END download-to-file action in the playlist page menu
                             (null == (a = l.trailer) ? void 0 : a.isAvailable) && (0, r.jsx)(av.N, { onClick: $ }),
                             O &&
                                 (0, r.jsx)(ed.B, {
@@ -1892,9 +2511,12 @@
                                     children: (0, r.jsx)(eK.A, { id: 'playlist-actions.remove-playlist' }),
                                 }),
                             (N || R) && (0, r.jsx)(ai, { playlist: l }),
-                        ],
+                        ]),
+                        // for PulseSync WebHost: END inject native addon items into the playlist context menu
                     });
                 }),
+                // for PulseSync: END ported aP behavior
+                // for PulseSync: BEGIN ported ab behavior
                 ab = (0, l.PA)((e) => {
                     var t, a, l;
                     let { playlist: d, isDisabled: u, className: m, forwardRef: _ } = e,
@@ -2080,7 +2702,9 @@
                                           children: eh,
                                       });
                         }),
-                        ek = j.hasPlus && !P && d.isFavouritePlaylist && d.isOwnPlaylist,
+                        // for PulseSync: BEGIN allow track downloads outside owned or favorite playlists
+                        ek = j.hasPlus && !P, // && l.isFavouritePlaylist && l.isOwnPlaylist,
+                        // for PulseSync: END allow track downloads outside owned or favorite playlists
                         eS = (0, s.useMemo)(
                             () =>
                                 (0, r.jsxs)('div', {
@@ -2156,6 +2780,7 @@
                         }),
                     });
                 }),
+                // for PulseSync: END ported ab behavior
                 aE = (0, s.forwardRef)((e, t) => (0, r.jsx)(ab, { forwardRef: t, ...e }));
             var aT = a(55482),
                 ak = a(23237),
@@ -2164,8 +2789,7 @@
             let aI = (e) => {
                 let { className: t, isEmptySearch: a } = e,
                     l = (0, s.useMemo)(
-                        () =>
-                            a ? (0, r.jsx)(eK.A, { id: 'search-results.not-found-title' }) : (0, r.jsx)(eK.A, { id: 'error-messages.empty-collection-playlist-title' }),
+                        () => (a ? (0, r.jsx)(eK.A, { id: 'search-results.not-found-title' }) : (0, r.jsx)(eK.A, { id: 'error-messages.empty-collection-playlist-title' })),
                         [a],
                     ),
                     n = (0, s.useMemo)(

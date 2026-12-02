@@ -403,8 +403,7 @@
                         }
                         function et(e) {
                             return (
-                                (0 === e.mozInputSource && !!e.isTrusted) ||
-                                (P() && e.pointerType ? 'click' === e.type && 1 === e.buttons : 0 === e.detail && !e.pointerType)
+                                (0 === e.mozInputSource && !!e.isTrusted) || (P() && e.pointerType ? 'click' === e.type && 1 === e.buttons : 0 === e.detail && !e.pointerType)
                             );
                         }
                         function er(e) {
@@ -1508,8 +1507,7 @@
                                                     var n, c, u, f;
                                                     let x = 'touches' in t;
                                                     if (x && t.touches.length > 1) return e;
-                                                    if (t.timeStamp - e.start > r.swipeDuration)
-                                                        return e.swiping ? Object.assign(Object.assign({}, e), { swiping: !1 }) : e;
+                                                    if (t.timeStamp - e.start > r.swipeDuration) return e.swiping ? Object.assign(Object.assign({}, e), { swiping: !1 }) : e;
                                                     let { clientX: p, clientY: v } = x ? t.touches[0] : t,
                                                         [m, g] = d([p, v], r.rotationAngle),
                                                         _ = m - e.xy[0],
@@ -1621,8 +1619,7 @@
                         var r = Symbol.for('react.transitional.element');
                         function n(e, t, n) {
                             var s = null;
-                            if ((void 0 !== n && (s = '' + n), void 0 !== t.key && (s = '' + t.key), 'key' in t))
-                                for (var a in ((n = {}), t)) 'key' !== a && (n[a] = t[a]);
+                            if ((void 0 !== n && (s = '' + n), void 0 !== t.key && (s = '' + t.key), 'key' in t)) for (var a in ((n = {}), t)) 'key' !== a && (n[a] = t[a]);
                             else n = t;
                             return { $$typeof: r, type: e, key: s, ref: void 0 !== (t = n.ref) ? t : null, props: n };
                         }
@@ -1642,9 +1639,7 @@
                     6150: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'add_l', xlinkHref: '/icons/sprite.svg#add_l' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'add_l', xlinkHref: '/icons/sprite.svg#add_l' })]);
                         });
                     },
                     3735: (e, t, r) => {
@@ -2522,9 +2517,7 @@
                     6407: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'macos', xlinkHref: '/icons/sprite.svg#macos' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'macos', xlinkHref: '/icons/sprite.svg#macos' })]);
                         });
                     },
                     5200: (e, t, r) => {
@@ -2861,9 +2854,7 @@
                     7488: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'pause', xlinkHref: '/icons/sprite.svg#pause' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'pause', xlinkHref: '/icons/sprite.svg#pause' })]);
                         });
                     },
                     5879: (e, t, r) => {
@@ -3005,9 +2996,7 @@
                     7288: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'play', xlinkHref: '/icons/sprite.svg#play' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'play', xlinkHref: '/icons/sprite.svg#play' })]);
                         });
                     },
                     85: (e, t, r) => {
@@ -3157,9 +3146,7 @@
                     6623: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'plus', xlinkHref: '/icons/sprite.svg#plus' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'plus', xlinkHref: '/icons/sprite.svg#plus' })]);
                         });
                     },
                     839: (e, t, r) => {
@@ -3362,6 +3349,16 @@
                             ]);
                         });
                     },
+                    // for PulseSync: BEGIN settings gear SVG component
+                    9901: (e, t, r) => {
+                        var n = r(810);
+                        e.exports = n.forwardRef(function (e, t) {
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
+                                n.createElement('use', { key: 'settingsGear_xs', xlinkHref: '/icons/sprite.svg#settingsGear_xs' }),
+                            ]);
+                        });
+                    },
+                    // for PulseSync: END settings gear SVG component
                     7241: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
@@ -4050,16 +4047,7 @@
                                 return o && i;
                             },
                             o = (e) => {
-                                let {
-                                        container: t,
-                                        containerWidth: r,
-                                        containerHeight: n,
-                                        minFontSize: o,
-                                        maxFontSize: i,
-                                        lineHeight: l,
-                                        maxLines: c,
-                                        styleVariants: u,
-                                    } = e,
+                                let { container: t, containerWidth: r, containerHeight: n, minFontSize: o, maxFontSize: i, lineHeight: l, maxLines: c, styleVariants: u } = e,
                                     f = ((e, t, r) => {
                                         let n = e.cloneNode(!0);
                                         return (
@@ -4374,14 +4362,7 @@
                                     if (!o) return;
                                     let d = new AbortController();
                                     function x() {
-                                        (o.clearTimeout(n),
-                                            (n = void 0),
-                                            null == s || s.cancel(),
-                                            (s = void 0),
-                                            (e = void 0),
-                                            v(!1),
-                                            null == t || t.abort(),
-                                            (t = void 0));
+                                        (o.clearTimeout(n), (n = void 0), null == s || s.cancel(), (s = void 0), (e = void 0), v(!1), null == t || t.abort(), (t = void 0));
                                     }
                                     function p(t) {
                                         e && t.pointerId === e.pointerId && Math.hypot(t.clientX - e.clientX, t.clientY - e.clientY) > i && x();
@@ -5641,6 +5622,9 @@
                             tA = n(r(852)),
                             tD = n(r(4380)),
                             tM = n(r(4553)),
+                            // for PulseSync: BEGIN import the settings gear SVG component
+                            tSettingsGear = n(r(9901)),
+                            // for PulseSync: END import the settings gear SVG component
                             tF = n(r(7873)),
                             tP = n(r(6898)),
                             tS = n(r(3278)),
@@ -5914,6 +5898,9 @@
                                 'rewindForward',
                                 'search',
                                 'settings',
+                                // for PulseSync: BEGIN register the settings gear icon name
+                                'settingsGear',
+                                // for PulseSync: END register the settings gear icon name
                                 'shuffle',
                                 'site',
                                 'speed_1_25x_centered',
@@ -6175,6 +6162,9 @@
                                 rewindForward_xs: tA.default,
                                 search_xs: tD.default,
                                 settings_xs: tM.default,
+                                // for PulseSync: BEGIN register the settings gear icon component
+                                settingsGear_xs: tSettingsGear.default,
+                                // for PulseSync: END register the settings gear icon component
                                 shuffle_xs: tF.default,
                                 site_xs: tP.default,
                                 speed_1_25x_centered_xs: tS.default,
@@ -6537,9 +6527,7 @@
                                 : (0, s.jsx)(t.MenuComponent, { ...e });
                         t.Menu = (0, i.forwardRef)((e, t) => {
                             let { isMobile: r, lockScroll: n = !0, ...a } = e;
-                            return r
-                                ? (0, s.jsx)(p.MenuMobile, { forwardRef: t, ...a, isMobile: r, lockScroll: n })
-                                : (0, s.jsx)(g, { forwardRef: t, ...a, lockScroll: n });
+                            return r ? (0, s.jsx)(p.MenuMobile, { forwardRef: t, ...a, isMobile: r, lockScroll: n }) : (0, s.jsx)(g, { forwardRef: t, ...a, lockScroll: n });
                         });
                     },
                     7614: function (e, t, r) {

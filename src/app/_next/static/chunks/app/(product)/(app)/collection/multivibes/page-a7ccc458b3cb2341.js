@@ -1071,9 +1071,10 @@
                 let { seeds: A = [f.M1], pageIdForFrom: I, blockIdForFrom: T, onPlayInterrupted: x, parentContextId: E } = e,
                     { from: h } = (0, _.f)(
                         ((e, t) =>
-                            !t || (null == e ? void 0 : e.includes(y)) || t.includes(y)
-                                ? { pageId: e, blockId: t }
-                                : { pageId: e, blockId: ''.concat(t, '-').concat(y) })(I, T),
+                            !t || (null == e ? void 0 : e.includes(y)) || t.includes(y) ? { pageId: e, blockId: t } : { pageId: e, blockId: ''.concat(t, '-').concat(y) })(
+                            I,
+                            T,
+                        ),
                     ),
                     { formatMessage: S } = (0, o.A)(),
                     C = (0, g.e)(),
@@ -1184,6 +1185,16 @@
                         (R.setIsApplying(!0), k ? (await D(e), await U(!0)) : await B(e), R.setIsApplying(!1));
                     }),
                     applySetting: F,
+                    // for PulseSync: BEGIN play native wave seeds through the authorized playback flow
+                    playSeeds: (0, c.c)(async (e) => {
+                        let t = Array.isArray(e) && e.length > 0 ? e : A;
+                        if (j.isFreeWebUser || !P.isAuthorized) {
+                            null == x || x();
+                            return;
+                        }
+                        (R.setIsApplying(!0), k ? (await D(t), await U(!0)) : await B(t), R.setIsApplying(!1));
+                    }),
+                    // for PulseSync: END play native wave seeds through the authorized playback flow
                 };
             };
         },

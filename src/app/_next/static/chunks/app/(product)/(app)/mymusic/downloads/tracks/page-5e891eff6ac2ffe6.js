@@ -1299,6 +1299,9 @@
                 return (0, r.jsxs)(x.C, {
                     ref: B,
                     'aria-label': q,
+                    // for PulseSync WebHost: BEGIN publish the track ID on the native track DOM element for addons
+                    'data-pulsesync-track-id': i.id,
+                    // for PulseSync WebHost: END publish the track ID on the native track DOM element for addons
                     onClick: eo,
                     className: (0, s.$)(T().root, { [T().root_disabled]: !i.isAvailable, [T().root_current]: j && z }, a),
                     ...P,

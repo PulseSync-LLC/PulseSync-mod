@@ -658,6 +658,11 @@
         55409: (e, t, n) => {
             var r = n(6027);
             function l(e) {
+                // for PulseSync: BEGIN decode production React errors through the mod error decoder
+                var pulseDecodedError = globalThis.REACT_ERROR_DECODER && globalThis.REACT_ERROR_DECODER.decode('19.2.4', e, Array.prototype.slice.call(arguments, 1));
+                if (pulseDecodedError) return pulseDecodedError;
+
+                // for PulseSync: END decode production React errors through the mod error decoder
                 var t = 'https://react.dev/errors/' + e;
                 if (1 < arguments.length) {
                     t += '?args[]=' + encodeURIComponent(arguments[1]);
@@ -791,6 +796,11 @@
                 o = n(6027),
                 i = n(89059);
             function u(e) {
+                // for PulseSync: BEGIN decode production React errors through the mod error decoder
+                var pulseDecodedError = globalThis.REACT_ERROR_DECODER && globalThis.REACT_ERROR_DECODER.decode('19.2.4', e, Array.prototype.slice.call(arguments, 1));
+                if (pulseDecodedError) return pulseDecodedError;
+
+                // for PulseSync: END decode production React errors through the mod error decoder
                 var t = 'https://react.dev/errors/' + e;
                 if (1 < arguments.length) {
                     t += '?args[]=' + encodeURIComponent(arguments[1]);
@@ -1633,9 +1643,7 @@
                     switch (((e = t.stateNode), t.type)) {
                         case 'input':
                             if (
-                                (tl(e, n.value, n.defaultValue, n.defaultValue, n.checked, n.defaultChecked, n.type, n.name),
-                                (t = n.name),
-                                'radio' === n.type && null != t)
+                                (tl(e, n.value, n.defaultValue, n.defaultValue, n.checked, n.defaultChecked, n.type, n.name), (t = n.name), 'radio' === n.type && null != t)
                             ) {
                                 for (n = e; n.parentNode;) n = n.parentNode;
                                 for (n = n.querySelectorAll('input[name="' + tr('' + t) + '"][type="radio"]'), t = 0; t < n.length; t++) {
@@ -1664,8 +1672,7 @@
                 try {
                     return e(t);
                 } finally {
-                    if (((tx = !1), (null !== tw || null !== tS) && (up(), tw && ((t = tw), (e = tS), (tS = tw = null), tE(t), e))))
-                        for (t = 0; t < e.length; t++) tE(e[t]);
+                    if (((tx = !1), (null !== tw || null !== tS) && (up(), tw && ((t = tw), (e = tS), (tS = tw = null), tE(t), e)))) for (t = 0; t < e.length; t++) tE(e[t]);
                 }
             }
             function t_(e, t) {
@@ -1737,18 +1744,10 @@
             }
             function tM(e) {
                 function t(t, n, r, l, a) {
-                    for (var o in ((this._reactName = t),
-                    (this._targetInst = r),
-                    (this.type = n),
-                    (this.nativeEvent = l),
-                    (this.target = a),
-                    (this.currentTarget = null),
-                    e))
+                    for (var o in ((this._reactName = t), (this._targetInst = r), (this.type = n), (this.nativeEvent = l), (this.target = a), (this.currentTarget = null), e))
                         e.hasOwnProperty(o) && ((t = e[o]), (this[o] = t ? t(l) : l[o]));
                     return (
-                        (this.isDefaultPrevented = (null != l.defaultPrevented ? l.defaultPrevented : !1 === l.returnValue) ? tR : tA),
-                        (this.isPropagationStopped = tA),
-                        this
+                        (this.isDefaultPrevented = (null != l.defaultPrevented ? l.defaultPrevented : !1 === l.returnValue) ? tR : tA), (this.isPropagationStopped = tA), this
                     );
                 }
                 return (
@@ -1760,8 +1759,7 @@
                         },
                         stopPropagation: function () {
                             var e = this.nativeEvent;
-                            e &&
-                                (e.stopPropagation ? e.stopPropagation() : 'unknown' != typeof e.cancelBubble && (e.cancelBubble = !0), (this.isPropagationStopped = tR));
+                            e && (e.stopPropagation ? e.stopPropagation() : 'unknown' != typeof e.cancelBubble && (e.cancelBubble = !0), (this.isPropagationStopped = tR));
                         },
                         persist: function () {},
                         isPersistent: tR,
@@ -2541,9 +2539,7 @@
                 for (; null !== e;) {
                     var r = e.alternate;
                     if (
-                        ((e.childLanes & t) !== t
-                            ? ((e.childLanes |= t), null !== r && (r.childLanes |= t))
-                            : null !== r && (r.childLanes & t) !== t && (r.childLanes |= t),
+                        ((e.childLanes & t) !== t ? ((e.childLanes |= t), null !== r && (r.childLanes |= t)) : null !== r && (r.childLanes & t) !== t && (r.childLanes |= t),
                         e === n)
                     )
                         break;
@@ -3689,9 +3685,7 @@
                 var l = ao();
                 r = void 0 === r ? null : r;
                 var a = l.memoizedState.inst;
-                null !== lX && null !== r && l5(r, lX.memoizedState.deps)
-                    ? (l.memoizedState = aR(t, a, n, r))
-                    : ((lG.flags |= e), (l.memoizedState = aR(1 | t, a, n, r)));
+                null !== lX && null !== r && l5(r, lX.memoizedState.deps) ? (l.memoizedState = aR(t, a, n, r)) : ((lG.flags |= e), (l.memoizedState = aR(1 | t, a, n, r)));
             }
             function aU(e, t) {
                 aM(8390656, 8, e, t);
@@ -4299,9 +4293,7 @@
             }
             function oz(e, t) {
                 return (
-                    (null !== e && 22 === e.tag) ||
-                        null !== t.stateNode ||
-                        (t.stateNode = { _visibility: 1, _pendingMarkers: null, _retryCache: null, _transitions: null }),
+                    (null !== e && 22 === e.tag) || null !== t.stateNode || (t.stateNode = { _visibility: 1, _pendingMarkers: null, _retryCache: null, _transitions: null }),
                     t.sibling
                 );
             }
@@ -4816,9 +4808,7 @@
                                     break e;
                                 } else
                                     for (
-                                        rP = sR(
-                                            (e = 9 === (e = t.stateNode.containerInfo).nodeType ? e.body : 'HTML' === e.nodeName ? e.ownerDocument.body : e).firstChild,
-                                        ),
+                                        rP = sR((e = 9 === (e = t.stateNode.containerInfo).nodeType ? e.body : 'HTML' === e.nodeName ? e.ownerDocument.body : e).firstChild),
                                             rz = t,
                                             rN = !0,
                                             rT = null,
@@ -4845,13 +4835,7 @@
                                 ? (n = sq(t.type, null, t.pendingProps, null))
                                     ? (t.memoizedState = n)
                                     : rN ||
-                                      ((n = t.type),
-                                      (e = t.pendingProps),
-                                      ((r = sv(B.current).createElement(n))[eM] = t),
-                                      (r[eI] = e),
-                                      sm(r, n, e),
-                                      eG(r),
-                                      (t.stateNode = r))
+                                      ((n = t.type), (e = t.pendingProps), ((r = sv(B.current).createElement(n))[eM] = t), (r[eI] = e), sm(r, n, e), eG(r), (t.stateNode = r))
                                 : (t.memoizedState = sq(t.type, e.memoizedProps, t.pendingProps, e.memoizedState)),
                             null
                         );
@@ -4945,8 +4929,7 @@
                                     (n = (function (e, t, n) {
                                         if ('' === t) return null;
                                         for (; 3 !== e.nodeType;)
-                                            if (((1 !== e.nodeType || 'INPUT' !== e.nodeName || 'hidden' !== e.type) && !n) || null === (e = sR(e.nextSibling)))
-                                                return null;
+                                            if (((1 !== e.nodeType || 'INPUT' !== e.nodeName || 'hidden' !== e.type) && !n) || null === (e = sR(e.nextSibling))) return null;
                                         return e;
                                     })(n, t.pendingProps, rL))
                                         ? ((t.stateNode = n), (rz = t), (rP = null), (e = !0))
@@ -5044,10 +5027,7 @@
                                   (l = e.memoizedState),
                                   (a = t.memoizedState),
                                   l.parent !== r
-                                      ? ((l = { parent: r, cache: r }),
-                                        (t.memoizedState = l),
-                                        0 === t.lanes && (t.memoizedState = t.updateQueue.baseState = l),
-                                        rV(t, r2, r))
+                                      ? ((l = { parent: r, cache: r }), (t.memoizedState = l), 0 === t.lanes && (t.memoizedState = t.updateQueue.baseState = l), rV(t, r2, r))
                                       : (rV(t, r2, (r = a.cache)), r !== l.cache && rW(t, [r2], n, !0))),
                             oS(e, t, t.pendingProps.children, n),
                             t.child
@@ -5945,8 +5925,7 @@
                                         s = n = t;
                                         try {
                                             if (((a = s.stateNode), l))
-                                                ((o = a.style),
-                                                    'function' == typeof o.setProperty ? o.setProperty('display', 'none', 'important') : (o.display = 'none'));
+                                                ((o = a.style), 'function' == typeof o.setProperty ? o.setProperty('display', 'none', 'important') : (o.display = 'none'));
                                             else {
                                                 i = s.stateNode;
                                                 var d = s.memoizedProps.style,
@@ -6118,11 +6097,7 @@
                                                     break;
                                                 case 22:
                                                     var u = o.stateNode;
-                                                    (null !== o.memoizedState
-                                                        ? 2 & u._visibility
-                                                            ? e(t, o, r, l, a)
-                                                            : iP(t, o)
-                                                        : ((u._visibility |= 2), e(t, o, r, l, a)),
+                                                    (null !== o.memoizedState ? (2 & u._visibility ? e(t, o, r, l, a) : iP(t, o)) : ((u._visibility |= 2), e(t, o, r, l, a)),
                                                         a && 2048 & i && ix(o.alternate, o));
                                                     break;
                                                 case 24:
@@ -6174,10 +6149,7 @@
                                             var l = sK(r.href),
                                                 a = t.querySelector(sY(l));
                                             if (a) {
-                                                (null !== (t = a._p) &&
-                                                    'object' == typeof t &&
-                                                    'function' == typeof t.then &&
-                                                    (e.count++, (e = s9.bind(e)), t.then(e, e)),
+                                                (null !== (t = a._p) && 'object' == typeof t && 'function' == typeof t.then && (e.count++, (e = s9.bind(e)), t.then(e, e)),
                                                     (n.state.loading |= 4),
                                                     (n.instance = a),
                                                     eG(a));
@@ -7014,8 +6986,7 @@
                                                 case 5:
                                                     r = l.memoizedProps;
                                             }
-                                        ((e[eM] = t),
-                                            (e = !!(e.nodeValue === n || (null !== r && !0 === r.suppressHydrationWarning) || sf(e.nodeValue, n))) || rD(t, !0));
+                                        ((e[eM] = t), (e = !!(e.nodeValue === n || (null !== r && !0 === r.suppressHydrationWarning) || sf(e.nodeValue, n))) || rD(t, !0));
                                     } else (((e = sv(e).createTextNode(r))[eM] = t), (t.stateNode = e));
                                 }
                                 return (o0(t), null);
@@ -7497,11 +7468,7 @@
                             ((F.T = t), (R.p = l));
                         }
                     }
-                    (0 != (3 & ut) && uO(),
-                        uq(e),
-                        (l = e.pendingLanes),
-                        0 != (261930 & n) && 0 != (42 & l) ? (e === uo ? ua++ : ((ua = 0), (uo = e))) : (ua = 0),
-                        uK(0, !1));
+                    (0 != (3 & ut) && uO(), uq(e), (l = e.pendingLanes), 0 != (261930 & n) && 0 != (42 & l) ? (e === uo ? ua++ : ((ua = 0), (uo = e))) : (ua = 0), uK(0, !1));
                 }
             }
             function uL(e, t) {
@@ -7653,8 +7620,7 @@
                 for (var n = ea(), r = null, l = uH; null !== l;) {
                     var a = l.next,
                         o = uX(l, n);
-                    (0 === o ? ((l.next = null), null === r ? (uH = a) : (r.next = a), null === a && (u$ = r)) : ((r = l), (0 !== t || 0 != (3 & o)) && (uB = !0)),
-                        (l = a));
+                    (0 === o ? ((l.next = null), null === r ? (uH = a) : (r.next = a), null === a && (u$ = r)) : ((r = l), (0 !== t || 0 != (3 & o)) && (uB = !0)), (l = a));
                 }
                 ((0 !== i9 && 5 !== i9) || uK(t, !1), 0 !== uW && (uW = 0));
             }
@@ -8764,8 +8730,7 @@
                 }
             }
             function sO(e, t) {
-                for (; 8 !== e.nodeType;)
-                    if (((1 !== e.nodeType || 'INPUT' !== e.nodeName || 'hidden' !== e.type) && !t) || null === (e = sR(e.nextSibling))) return null;
+                for (; 8 !== e.nodeType;) if (((1 !== e.nodeType || 'INPUT' !== e.nodeName || 'hidden' !== e.type) && !t) || null === (e = sR(e.nextSibling))) return null;
                 return e;
             }
             function sD(e) {
@@ -8990,9 +8955,7 @@
                         return null;
                     case 'style':
                         return 'string' == typeof n.precedence && 'string' == typeof n.href
-                            ? ((t = sK(n.href)),
-                              (r = (n = eY(l).hoistableStyles).get(t)) || ((r = { type: 'style', instance: null, count: 0, state: null }), n.set(t, r)),
-                              r)
+                            ? ((t = sK(n.href)), (r = (n = eY(l).hoistableStyles).get(t)) || ((r = { type: 'style', instance: null, count: 0, state: null }), n.set(t, r)), r)
                             : { type: 'void', instance: null, count: 0, state: null };
                     case 'link':
                         if ('stylesheet' === n.rel && 'string' == typeof n.href && 'string' == typeof n.precedence) {
@@ -9499,8 +9462,7 @@
             function cz(e, t, n, r, l, a) {
                 return (
                     null === e || e.nativeEvent !== a
-                        ? ((e = { blockedOn: t, domEventName: n, eventSystemFlags: r, nativeEvent: a, targetContainers: [l] }),
-                          null !== t && null !== (t = eq(t)) && cu(t))
+                        ? ((e = { blockedOn: t, domEventName: n, eventSystemFlags: r, nativeEvent: a, targetContainers: [l] }), null !== t && null !== (t = eq(t)) && cu(t))
                         : ((e.eventSystemFlags |= r), (t = e.targetContainers), null !== l && -1 === t.indexOf(l) && t.push(l)),
                     e
                 );
@@ -9548,12 +9510,7 @@
                 cN(e) && n.delete(t);
             }
             function cL() {
-                ((cv = !1),
-                    null !== cb && cN(cb) && (cb = null),
-                    null !== ck && cN(ck) && (ck = null),
-                    null !== cw && cN(cw) && (cw = null),
-                    cS.forEach(cT),
-                    cE.forEach(cT));
+                ((cv = !1), null !== cb && cN(cb) && (cb = null), null !== ck && cN(ck) && (ck = null), null !== cw && cN(cw) && (cw = null), cS.forEach(cT), cE.forEach(cT));
             }
             function cO(e, t) {
                 e.blockedOn === t && ((e.blockedOn = null), cv || ((cv = !0), a.unstable_scheduleCallback(a.unstable_NormalPriority, cL)));

@@ -269,7 +269,9 @@
                 return (0, i.wg)({
                     id: String(s.id),
                     name: s.name,
-                    coverUri: null == (t = s.cover) ? void 0 : t.uri,
+                    // for PulseSync WebHost: BEGIN accept alternate addon album cover fields
+                    coverUri: (null == (t = s.cover) ? void 0 : t.uri) ?? s.coverUri ?? s.ogImage,
+                    // for PulseSync WebHost: END accept alternate addon album cover fields
                     various: s.various,
                     decomposed: u,
                     isAvailable: c,
@@ -870,8 +872,17 @@
                         let { usersResource: a, modelActionsLogger: l } = (0, i._$)(e);
                         try {
                             var n, s;
-                            let i = yield a.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (n = e.revision) ? n : 0, playlistKind: e.kind });
-                            return ((e.revision = i.revision), (e.isAvailable = null == (s = i.available) || s), c.Y.OK);
+                            let // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            r = yield a.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (n = e.revision) ? n : 0, playlistKind: e.kind })
+                            // for PulseSync: END preserve playlist revision and availability after edits
+                            ;
+                            // for PulseSync: BEGIN keep playlist track counts for append-to-end insertion
+                            Number.isSafeInteger(r.trackCount) && r.trackCount >= 0 && (e.tracksCount = r.trackCount);
+                            // for PulseSync: END keep playlist track counts for append-to-end insertion
+                            // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            return ((e.revision = r.revision), (e.isAvailable = null == (s = r.available) || s), c.Y.OK);
+                            // for PulseSync: END preserve playlist revision and availability after edits
+
                         } catch (e) {
                             if ((l.error(e), e && 'object' == typeof e && 'statusCode' in e && e.statusCode === r.X1.PRECONDITION_FAILED)) return c.Y.RELOAD;
                             return c.Y.ERROR;
@@ -926,6 +937,23 @@
                         }
                         return ((e.visibility = d), o.F.ERROR);
                     }),
+                    // for PulseSync: BEGIN playlist model download-to-file action
+                    downloadToFile: (0, i.L3)(function* () {
+                        if (!(0, i._n)(e)) return;
+                        let { usersResource: pulseSyncMigration_i_1, modelActionsLogger: t } = (0, i._$)(e);
+                        try {
+                            let { tracks: r = [] } = yield pulseSyncMigration_i_1.getPlaylistWithTracksIds({
+                                    userId: String(e.uid),
+                                    playlistKind: e.kind,
+                                    resumeStream: !1,
+                                }),
+                                n = r.map((e) => (null == e?.id ? null : e.albumId ? ''.concat(e.id, ':').concat(e.albumId) : String(e.id))).filter(Boolean);
+                            n.length && window.musicDesktop?.pulsesync.downloads.tracks?.(n, 'playlist', e.title || '');
+                        } catch (e) {
+                            t.error(e);
+                        }
+                    }),
+                    // for PulseSync: END playlist model download-to-file action
                     getKey: (t) => ''.concat(t, '_').concat(e.id),
                 }));
         },
@@ -1326,10 +1354,14 @@
                 let { album: s, artists: o, bookmateOptionRequired: d, chart: g, likesCount: u, trailer: c, releaseYear: m, releaseDate: p } = e,
                     { available: y, disclaimers: b } = (0, l.f)(s);
                 return (0, i.wg)({
-                    id: s.id,
+                    // for PulseSync WebHost: BEGIN normalize addon album IDs to numbers
+                    id: Number(s.id),
+                    // for PulseSync WebHost: END normalize addon album IDs to numbers
                     title: s.title,
-                    coverUri: null == (t = s.cover) ? void 0 : t.uri,
-                    type: s.albumType,
+                    // for PulseSync WebHost: BEGIN accept addon album cover and album-type metadata
+                    coverUri: (null == (t = s.cover) ? void 0 : t.uri) ?? s.coverUri ?? s.ogImage,
+                    type: s.albumType ?? s.type,
+                    // for PulseSync WebHost: END accept addon album cover and album-type metadata
                     disclaimers: b,
                     artists: null == o ? void 0 : o.map((e) => (0, r.a)({ artist: e })),
                     averageColor: null == (a = s.cover) ? void 0 : a.color,
@@ -1338,8 +1370,10 @@
                     bookmateOptionRequired: d,
                     chart: g,
                     trailer: (0, n.m)(c),
-                    year: m ? Number(m) : void 0,
-                    releaseDate: p,
+                    // for PulseSync WebHost: BEGIN accept addon album year and release-date metadata
+                    year: m ? Number(m) : s.year,
+                    releaseDate: p ?? s.releaseDate,
+                    // for PulseSync WebHost: END accept addon album year and release-date metadata
                 });
             };
         },
@@ -2611,6 +2645,7 @@
                         ((e.loadingState = V.G.IDLE), e.destroyItems([e.items]));
                     },
                 })),
+                // for PulseSync: BEGIN ported tr behavior
                 tr = D.gK
                     .compose(
                         D.gK.model('AlbumPage', {
@@ -2783,7 +2818,8 @@
                                     })(e.items));
                             },
                             a = {
-                                makeFlatVolumeItems: (t) => {
+                                // for PulseSync: BEGIN allow album volume refresh to retain existing track models
+                                makeFlatVolumeItems: (t, keepExisting = !1) => {
                                     let a = ((e) => {
                                         let { volumes: t } = e,
                                             a = t.length,
@@ -2801,8 +2837,26 @@
                                                     s++);
                                         return { items: i, indexItems: r, initialTrackIds: l, trackIds: n };
                                     })({ volumes: t.volumes });
+                                    // for PulseSync: BEGIN reuse album track models and update their queue positions
+                                    if (keepExisting) {
+                                        let existing = new Map();
+                                        for (let item of e.items.filter(Q)) {
+                                            let key = String(item.id),
+                                                matches = existing.get(key) ?? [];
+                                            matches.push(item);
+                                            existing.set(key, matches);
+                                        }
+                                        a.items = a.items.map((item) => {
+                                            let previous = Q(item) && existing.get(String(item.id))?.shift();
+                                            if (!previous) return item;
+                                            previous.positionInContext = item.positionInContext;
+                                            return previous;
+                                        });
+                                    }
+                                    // for PulseSync: END reuse album track models and update their queue positions
                                     return ((e.items = (0, D.wg)(a.items)), (e.indexItems = a.indexItems), a);
                                 },
+                                // for PulseSync: END allow album volume refresh to retain existing track models
                                 updateVolumeItemsState: (a, i) => {
                                     (t(), ei({ items: e.items, indexItems: e.indexItems, trackIds: a, loadingState: i }));
                                 },
@@ -3066,6 +3120,34 @@
                                             (l.error(t), (e.donations.loadingState = V.G.REJECT));
                                         }
                                 }),
+                                // for PulseSync WebHost: BEGIN refresh album volumes after addon metadata changes
+                                refreshLibraryVolumes: (0, D.L3)(function* (t) {
+                                    let { albumId, preloadedAlbum, sonataState, isCurrent } = t,
+                                        { tracksResource, modelActionsLogger } = (0, D._$)(e);
+                                    try {
+                                        if (!(0, D._n)(e) || e.id !== albumId || !e.meta || !e.isResolved || !isCurrent()) return;
+                                        let trackIds = preloadedAlbum.volumes.flat().map((track) => String(track.id)),
+                                            initialTrackIds = trackIds.slice(0, F.vY),
+                                            tracks = initialTrackIds.length
+                                                ? yield tracksResource.getTracksMeta({ trackIds: initialTrackIds.map((id) => `${id}:${albumId}`), withProgress: !0 })
+                                                : [];
+                                        if (!(0, D._n)(e) || e.id !== albumId || !e.isResolved || !isCurrent()) return;
+                                        if (
+                                            tracks.length !== initialTrackIds.length ||
+                                            initialTrackIds.some((id) => !tracks.some((track) => String(track.id) === id)) ||
+                                            tracks.some((track) => !er.v.is((0, z.K)(track)))
+                                        )
+                                            throw Error('[PulseSync] Invalid album track metadata');
+                                        a.makeFlatVolumeItems(preloadedAlbum, !0);
+                                        e.meta.trackCount = trackIds.length;
+                                        if (Number.isFinite(preloadedAlbum.durationMs)) e.meta.durationSec = preloadedAlbum.durationMs / 1000;
+                                        sonataState.setUnloadedEntitiesData(trackIds.map((id) => (0, e3.l)(id)));
+                                        for (let index of a.insertDataToVolumeItems(tracks)) e.items[index].data?.resolveAllDisclaimers?.();
+                                    } catch (error) {
+                                        modelActionsLogger.error(error);
+                                    }
+                                }),
+                                // for PulseSync WebHost: END refresh album volumes after addon metadata changes
                                 getData: (0, D.L3)(function* (t) {
                                     let {
                                             albumId: l,
@@ -3171,6 +3253,7 @@
                             };
                         return a;
                     }),
+                // for PulseSync: END ported tr behavior
                 tl = [eL.t.COLLECTION_FAVOURITE_PLAYLIST],
                 tn = (e) => tl.includes(e);
             var ts = a(12739);
@@ -4842,11 +4925,7 @@
                         },
                     })),
                 rv = D.gK
-                    .compose(
-                        D.gK.model('PlaylistWithTracksAndFiltersFilters', { items: D.gK.maybeNull(D.gK.array(rm)), activeFilter: D.gK.maybe(D.gK.string) }),
-                        el.X,
-                        O.p,
-                    )
+                    .compose(D.gK.model('PlaylistWithTracksAndFiltersFilters', { items: D.gK.maybeNull(D.gK.array(rm)), activeFilter: D.gK.maybe(D.gK.string) }), el.X, O.p)
                     .views((e) => ({
                         get isShimmerVisible() {
                             return e.isRejected || e.isLoading;
@@ -5194,12 +5273,7 @@
                 rx = D.gK.model('VibesData', { items: D.gK.array(rV) }),
                 rF = ek
                     .props({
-                        type: D.gK.union(
-                            D.gK.literal(eL.t.WAVES),
-                            D.gK.literal(eL.t.SETS_BY_WAVES),
-                            D.gK.literal(eL.t.WAVES_AGENT),
-                            D.gK.literal(eL.t.SETS_BY_WAVES_AGENT),
-                        ),
+                        type: D.gK.union(D.gK.literal(eL.t.WAVES), D.gK.literal(eL.t.SETS_BY_WAVES), D.gK.literal(eL.t.WAVES_AGENT), D.gK.literal(eL.t.SETS_BY_WAVES_AGENT)),
                         data: D.gK.maybe(rx),
                         meta: eP,
                     })
@@ -5475,9 +5549,7 @@
                                                     let a =
                                                         null == (t = (e || {}).createdPlaylists)
                                                             ? void 0
-                                                            : t.map((e) =>
-                                                                  (0, ey.b)({ playlist: e.data.playlist, likesCount: e.data.likesCount, trailer: e.data.trailer }),
-                                                              );
+                                                            : t.map((e) => (0, ey.b)({ playlist: e.data.playlist, likesCount: e.data.likesCount, trailer: e.data.trailer }));
                                                     return (0, D.wg)({ items: a });
                                                 })(i));
                                             break;
@@ -6125,9 +6197,7 @@
                                     e.pagesLoader.setItems(d, { page: i, pager: { page: i, perPage: r, total: o.pager.total } });
                                 } catch (t) {
                                     (o.error(t),
-                                        t instanceof M.GX &&
-                                            (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) &&
-                                            (e.errorStatusCode = M.X1.NOT_FOUND),
+                                        t instanceof M.GX && (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) && (e.errorStatusCode = M.X1.NOT_FOUND),
                                         e.pagesLoader.setItems(null, { responseStatus: r3.F.ERROR, page: i }));
                                 }
                         }),
@@ -6178,9 +6248,7 @@
                                 } catch (t) {
                                     (s.error(t),
                                         e.pagesLoader.setItems(null, { responseStatus: r3.F.ERROR, page: i }),
-                                        t instanceof M.GX &&
-                                            (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) &&
-                                            (e.errorStatusCode = M.X1.NOT_FOUND));
+                                        t instanceof M.GX && (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) && (e.errorStatusCode = M.X1.NOT_FOUND));
                                 }
                         }),
                         reset() {
@@ -6244,9 +6312,7 @@
                                     ((e.concerts = (0, D.wg)(t.map(le))), (e.artistTitle = null != l ? l : null), (e.loadingState = V.G.RESOLVE));
                                 } catch (t) {
                                     (l.error(t),
-                                        t instanceof M.GX &&
-                                            (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) &&
-                                            (e.errorStatusCode = M.X1.NOT_FOUND),
+                                        t instanceof M.GX && (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) && (e.errorStatusCode = M.X1.NOT_FOUND),
                                         e.loadingState !== V.G.IDLE && (e.loadingState = V.G.REJECT));
                                 }
                         }),
@@ -6286,9 +6352,7 @@
                             get shouldShowTitleBlocks() {
                                 var r, l;
                                 if (t.isLoading) return !0;
-                                return (
-                                    Number(null == (r = e.collectionTracks) ? void 0 : r.length) > 0 && Number(null == (l = e.collectionAlbums) ? void 0 : l.length) > 0
-                                );
+                                return Number(null == (r = e.collectionTracks) ? void 0 : r.length) > 0 && Number(null == (l = e.collectionAlbums) ? void 0 : l.length) > 0;
                             },
                             get hasVibeTracks() {
                                 var n;
@@ -6321,9 +6385,7 @@
                                         (e.loadingState = V.G.RESOLVE));
                                 } catch (t) {
                                     (l.error(t),
-                                        t instanceof M.GX &&
-                                            (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) &&
-                                            (e.errorStatusCode = M.X1.NOT_FOUND),
+                                        t instanceof M.GX && (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) && (e.errorStatusCode = M.X1.NOT_FOUND),
                                         e.loadingState !== V.G.IDLE && (e.loadingState = V.G.REJECT));
                                 }
                         }),
@@ -6370,6 +6432,7 @@
                         },
                     })),
                 ls = D.gK.model('CommonSubPage', { artistName: D.gK.maybeNull(D.gK.string) }),
+                // for PulseSync: BEGIN ported lo behavior
                 lo = D.gK
                     .compose(
                         D.gK.model('FullTracksList', {
@@ -6395,13 +6458,17 @@
                     }))
                     .actions((e) => ({
                         getTracksIds: (0, D.L3)(function* (t) {
-                            let { artistId: a } = t,
+                            // for PulseSync: BEGIN accept preloaded artist track IDs
+                            let { artistId: a, preloadedTrackIds: preloadedTrackIds } = t,
+                                // for PulseSync: END accept preloaded artist track IDs
                                 { artistsResource: i, modelActionsLogger: r } = (0, D._$)(e);
                             try {
                                 e.loadingState = V.G.PENDING;
-                                let t = yield i.getArtistTrackIds({ artistId: a }),
-                                    { sonataState: r } = (0, P.M)(e);
-                                (r.setUnloadedEntitiesData(t.map((e) => (0, e3.l)(e))),
+                                // for PulseSync: BEGIN use preloaded artist track IDs before requesting native IDs
+                                let t = preloadedTrackIds ?? (yield i.getArtistTrackIds({ artistId: a })),
+                                    // for PulseSync: END use preloaded artist track IDs before requesting native IDs
+                                    { sonataState: l } = (0, P.M)(e);
+                                (l.setUnloadedEntitiesData(t.map((e) => (0, e3.l)(e))),
                                     (e.ids = (0, D.wg)(t)),
                                     e.loadingState !== V.G.IDLE && (e.loadingState = V.G.RESOLVE));
                             } catch (t) {
@@ -6425,6 +6492,7 @@
                             (t.resetUnloadedEntitiesData(), (e.loadingState = V.G.IDLE), e.destroyItems([e.tracks, e.ids]));
                         },
                     }));
+            // for PulseSync: END ported lo behavior
             var ld = a(55025);
             let lg = D.gK.compose(D.gK.model('OfflineArtistTrackIds', { ids: D.gK.maybeNull(D.gK.array(D.gK.string)) }), el.X, O.p).actions((e) => ({
                     getIds: (0, D.L3)(function* (t, a) {
@@ -6540,8 +6608,7 @@
                                                           }),
                                             })),
                                         )),
-                                        (null == (s = e.meta) || null == (n = s.artist) ? void 0 : n.resolveAllDisclaimers) &&
-                                            (yield e.meta.artist.resolveAllDisclaimers()),
+                                        (null == (s = e.meta) || null == (n = s.artist) ? void 0 : n.resolveAllDisclaimers) && (yield e.meta.artist.resolveAllDisclaimers()),
                                         e.infoLoadingState.loadingState !== V.G.IDLE && (e.infoLoadingState.loadingState = V.G.RESOLVE));
                                 } catch (t) {
                                     (l.error(t),
@@ -6550,11 +6617,7 @@
                                 }
                         }),
                         reset() {
-                            ((e.infoLoadingState.loadingState = V.G.IDLE),
-                                e.landing.reset(),
-                                (e.id = null),
-                                (e.deprecationTargetArtistId = null),
-                                e.destroyItems([e.meta]));
+                            ((e.infoLoadingState.loadingState = V.G.IDLE), e.landing.reset(), (e.id = null), (e.deprecationTargetArtistId = null), e.destroyItems([e.meta]));
                         },
                     }));
             var lm = a(31661),
@@ -7070,8 +7133,7 @@
                                                   let { from: l, to: n } = r,
                                                       s = Math.min(l, n),
                                                       o = Math.max(l, n);
-                                                  if (e.slice(s, o + 1).every((e) => !!e && !e.isFavouritePlaylist && !e.generatedPlaylistType))
-                                                      return { from: l, to: n };
+                                                  if (e.slice(s, o + 1).every((e) => !!e && !e.isFavouritePlaylist && !e.generatedPlaylistType)) return { from: l, to: n };
                                               })(e.pagesLoader.items, e.kinds, t, p.key)
                                             : void 0;
                                     if (!y) return i(s.from, s.to).length > 0 ? r3.F.ERROR : void 0;
@@ -7929,9 +7991,7 @@
                                         (e.loadingState = V.G.RESOLVE));
                                 } catch (t) {
                                     (r.error(t),
-                                        t instanceof M.GX &&
-                                            (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) &&
-                                            (e.errorStatusCode = M.X1.NOT_FOUND),
+                                        t instanceof M.GX && (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) && (e.errorStatusCode = M.X1.NOT_FOUND),
                                         (e.loadingState = V.G.REJECT));
                                 }
                         }),
@@ -8022,12 +8082,7 @@
                             e.searchText = '';
                         },
                         reset() {
-                            ((e.selectedLocationId = null),
-                                (e.locations = null),
-                                (e.loadingState = V.G.IDLE),
-                                (e.isInitialized = !1),
-                                (e.searchText = ''),
-                                e.modal.close());
+                            ((e.selectedLocationId = null), (e.locations = null), (e.loadingState = V.G.IDLE), (e.isInitialized = !1), (e.searchText = ''), e.modal.close());
                         },
                     })),
                 nu = D.gK
@@ -8049,11 +8104,7 @@
                                     let {
                                         config: { feed: a, top: i },
                                     } = yield t.getTabConfig({});
-                                    ((e.feedLimit = a.limit),
-                                        (e.feedOffset = a.offset),
-                                        (e.topLimit = i.limit),
-                                        (e.topOffset = i.offset),
-                                        (e.loadingState = V.G.RESOLVE));
+                                    ((e.feedLimit = a.limit), (e.feedOffset = a.offset), (e.topLimit = i.limit), (e.topOffset = i.offset), (e.loadingState = V.G.RESOLVE));
                                 } catch (t) {
                                     (a.error(t), (e.loadingState = V.G.REJECT));
                                 }
@@ -8456,9 +8507,7 @@
                                         e.loadingState !== V.G.IDLE && (e.loadingState = V.G.RESOLVE));
                                 } catch (t) {
                                     (r.error(t),
-                                        t instanceof M.GX &&
-                                            (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) &&
-                                            (e.errorStatusCode = M.X1.NOT_FOUND),
+                                        t instanceof M.GX && (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) && (e.errorStatusCode = M.X1.NOT_FOUND),
                                         e.loadingState !== V.G.IDLE && (e.loadingState = V.G.REJECT));
                                 }
                         }),
@@ -8475,9 +8524,7 @@
                                         e.loadingState !== V.G.IDLE && (e.loadingState = V.G.RESOLVE));
                                 } catch (t) {
                                     (r.error(t),
-                                        t instanceof M.GX &&
-                                            (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) &&
-                                            (e.errorStatusCode = M.X1.NOT_FOUND),
+                                        t instanceof M.GX && (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) && (e.errorStatusCode = M.X1.NOT_FOUND),
                                         e.loadingState !== V.G.IDLE && (e.loadingState = V.G.REJECT));
                                 }
                         }),
@@ -8593,20 +8640,21 @@
                     }),
                 nT = D.gK.model('NonMusicPage', { landing: rH, albums: nI, categoryPlaylistsSubpage: nL });
             var nh = a(96706);
-            let nN = (e) => {
+            let // for PulseSync: BEGIN ported nN behavior
+                nN = (e) => {
                     var t, a;
-                    return (0, D.wg)({ ...(0, tL.j)(e), artists: null != (a = null == e || null == (t = e.artists) ? void 0 : t.map(ll.d)) ? a : [] });
+                    // for PulseSync: BEGIN use substituted artists in track metadata
+                    return (0, D.wg)({
+                        ...(0, tL.j)(e),
+                        artists: null != (a = null == e || null == (t = e.substituted?.artists ?? e.artists) ? void 0 : t.map(ll.d)) ? a : [],
+                    });
+                    // for PulseSync: END use substituted artists in track metadata
                 },
+                // for PulseSync: END ported nN behavior
                 nA = (e) => e.map((e) => (0, e3.l)(e.id, e.albumId || void 0));
             var nf = (function (e) {
                     return (
-                        (e.MAJOR = 'Major'),
-                        (e.NAME = 'Название'),
-                        (e.ARTISCS = 'Исполнители'),
-                        (e.LINK = 'Ссылка'),
-                        (e.ALBUM_ID = 'albumId'),
-                        (e.TRACK_ID = 'trackId'),
-                        e
+                        (e.MAJOR = 'Major'), (e.NAME = 'Название'), (e.ARTISCS = 'Исполнители'), (e.LINK = 'Ссылка'), (e.ALBUM_ID = 'albumId'), (e.TRACK_ID = 'trackId'), e
                     );
                 })({}),
                 nC = (function (e) {
@@ -8900,8 +8948,7 @@
                                     i = [...(e.playlistTrackIds || [])].concat(e.suggestedTrackIds || []);
                                 try {
                                     let a = yield t.getTracksMeta({ trackIds: i, removeDuplicates: !0, withProgress: !0 });
-                                    ((e.tracks = (0, D.wg)(null == a ? void 0 : a.map((e) => (0, tg.v)(e)))),
-                                        e.loadingState !== V.G.IDLE && (e.loadingState = V.G.RESOLVE));
+                                    ((e.tracks = (0, D.wg)(null == a ? void 0 : a.map((e) => (0, tg.v)(e)))), e.loadingState !== V.G.IDLE && (e.loadingState = V.G.RESOLVE));
                                 } catch (e) {
                                     a.error(e);
                                 }
@@ -8930,9 +8977,7 @@
                                             : (e.loadingState = V.G.RESOLVE));
                                 } catch (t) {
                                     (n.error(t),
-                                        t instanceof M.GX &&
-                                            (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) &&
-                                            (e.errorStatusCode = M.X1.NOT_FOUND),
+                                        t instanceof M.GX && (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) && (e.errorStatusCode = M.X1.NOT_FOUND),
                                         e.loadingState !== V.G.IDLE && (e.loadingState = V.G.REJECT));
                                 }
                             }),
@@ -8973,6 +9018,7 @@
                         };
                         return t;
                     }),
+                // for PulseSync: BEGIN ported nw behavior
                 nw = D.gK
                     .compose(
                         D.gK.model('PlaylistPage', {
@@ -9260,23 +9306,33 @@
                                 e.uuid = i;
                                 try {
                                     let a = yield n.getPlaylist({ playlistUuid: i, resumeStream: l, richTracks: r }),
-                                        s = [];
-                                    if (
-                                        ((e.items = (0, D.wg)(
-                                            a.tracks.map((t, a) => {
-                                                var i, r;
-                                                let l = String(t.id),
-                                                    n = t.albumId || null;
-                                                return l === (null == (i = e.items[a]) ? void 0 : i.id) && n === (null == (r = e.items[a]) ? void 0 : r.albumId)
-                                                    ? e.items[a]
-                                                    : (s.push(a),
-                                                      { id: String(t.id), albumId: t.albumId || null, key: ''.concat(t.id, '-').concat(a), loadingState: V.G.IDLE });
-                                            }),
-                                        )),
-                                        e.meta && ((e.meta.modified = a.modified), (e.meta.revision = a.revision), s.length))
-                                    ) {
-                                        let e = Math.min(...s),
-                                            a = Math.max(...s);
+                                        pulseSyncMigration_n_1 = [];
+                                    // for PulseSync: BEGIN preserve loaded playlist nodes across track reordering
+                                    let itemsByTrack = new Map();
+                                    for (let item of e.items) {
+                                        let key = JSON.stringify([String(item.id), item.albumId || null]),
+                                            items = itemsByTrack.get(key);
+                                        if (items) items.push(item);
+                                        else itemsByTrack.set(key, [item]);
+                                    }
+                                    e.items = (0, D.wg)(
+                                        a.tracks.map((track, index) => {
+                                            let id = String(track.id),
+                                                albumId = track.albumId || null,
+                                                key = ''.concat(id, '-').concat(index),
+                                                item = itemsByTrack.get(JSON.stringify([id, albumId]))?.shift();
+                                            if (item && (item === e.items[index] || item.loadingState === V.G.RESOLVE)) {
+                                                item.key = key;
+                                                return item;
+                                            }
+                                            pulseSyncMigration_n_1.push(index);
+                                            return { id, albumId, key, loadingState: V.G.IDLE };
+                                        }),
+                                    );
+                                    // for PulseSync: END preserve loaded playlist nodes across track reordering
+                                    if (e.meta && ((e.meta.modified = a.modified), (e.meta.revision = a.revision), pulseSyncMigration_n_1.length)) {
+                                        let e = Math.min(...pulseSyncMigration_n_1),
+                                            a = Math.max(...pulseSyncMigration_n_1);
                                         t.getTracksByRange({ startIndex: e, endIndex: a });
                                     }
                                     if ((e.loadingState !== V.G.IDLE && (e.loadingState = V.G.RESOLVE), (0, D._n)(e))) {
@@ -9285,9 +9341,7 @@
                                     }
                                 } catch (t) {
                                     (s.error(t),
-                                        t instanceof M.GX &&
-                                            (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) &&
-                                            (e.errorStatusCode = M.X1.NOT_FOUND),
+                                        t instanceof M.GX && (t.statusCode === M.X1.NOT_FOUND || t.statusCode === M.X1.BAD_REQUEST) && (e.errorStatusCode = M.X1.NOT_FOUND),
                                         e.loadingState !== V.G.IDLE && (e.loadingState = V.G.REJECT));
                                 }
                             }),
@@ -9334,17 +9388,30 @@
                             },
                             refresh() {
                                 var a, i;
-                                (null == (a = e.meta) ? void 0 : a.uuid) &&
-                                    t.getPlaylistByUuid({ playlistUuid: null == (i = e.meta) ? void 0 : i.uuid, resumeStream: !1 });
+                                (null == (a = e.meta) ? void 0 : a.uuid) && t.getPlaylistByUuid({ playlistUuid: null == (i = e.meta) ? void 0 : i.uuid, resumeStream: !1 });
                             },
                             refreshTracks() {
                                 var a, i;
                                 (null == (a = e.meta) ? void 0 : a.uuid) &&
                                     t.updatePlaylistTrackByUuid({ playlistUuid: null == (i = e.meta) ? void 0 : i.uuid, resumeStream: !1 });
                             },
+                            // for PulseSync: BEGIN refresh imported track metadata after server processing
+                            refreshImportedTrack(trackId, uploadTrackId = trackId) {
+                                let index = e.items.findIndex((item) => String(item.id) === String(trackId));
+                                if (index < 0) index = e.items.findIndex((item) => String(item.id) === String(uploadTrackId));
+                                if (index < 0) return t.refreshTracks();
+                                if (String(e.items[index].id) !== String(trackId)) {
+                                    e.items[index] = { id: String(trackId), albumId: null, key: `${trackId}-${index}`, loadingState: V.G.IDLE };
+                                } else {
+                                    e.items[index].loadingState = V.G.IDLE;
+                                }
+                                return t.getTracksByRange({ startIndex: index, endIndex: index });
+                            },
+                            // for PulseSync: END refresh imported track metadata after server processing
                         };
                         return t;
                     });
+            // for PulseSync: END ported nw behavior
             var nG = a(41427),
                 nM = a(65208),
                 nU = a(66564);
@@ -9381,10 +9448,17 @@
                 sl = D.gK.union(n5, n7, n1, n2, n6, n8, n9, se, st, sa, n4, n3, si, sr),
                 sn = [nV.n.ARTIST, nV.n.ALBUM, nV.n.TRACK, nV.n.PLAYLIST, nV.n.WAVE, nV.n.PODCAST, nV.n.PODCAST_EPISODE],
                 ss = [nV.n.ALBUM, nV.n.ARTIST, nV.n.PLAYLIST, nV.n.TRACK, nV.n.UGC_TRACK, nV.n.WAVE, nV.n.PODCAST, nV.n.PODCAST_EPISODE, nV.n.CLIP, nV.n.CONCERT],
+                // for PulseSync: BEGIN ported so behavior
                 so = (e) => {
                     var t, a;
-                    return (0, D.wg)({ ...(0, tg.v)(e), artists: null != (a = null == e || null == (t = e.artists) ? void 0 : t.map(ll.d)) ? a : [] });
+                    // for PulseSync: BEGIN use substituted artists in track metadata
+                    return (0, D.wg)({
+                        ...(0, tg.v)(e),
+                        artists: null != (a = null == e || null == (t = e.substituted?.artists ?? e.artists) ? void 0 : t.map(ll.d)) ? a : [],
+                    });
+                    // for PulseSync: END use substituted artists in track metadata
                 };
+            // for PulseSync: END ported so behavior
             var sd = a(93512);
             let sg = (e) => {
                     var t;
@@ -9978,6 +10052,22 @@
             !(function (e) {
                 ((e.BAR_BELOW = 'barBellow'), (e.FULLSCREEN = 'fullscreen'));
             })(s || (s = {}));
+            // for PulseSync: BEGIN native getCommunicationTriggersMode helper
+            let getCommunicationTriggersMode = () => {
+                try {
+                    const mode = window.nativeSettings?.get?.('modSettings.communicationTriggers.mode');
+                    return ['all', 'barBelow', 'fullscreen', 'disabled'].includes(mode) ? mode : 'disabled';
+                } catch {
+                    return 'disabled';
+                }
+            };
+            // for PulseSync: END native getCommunicationTriggersMode helper
+            // for PulseSync: BEGIN native isCommunicationTriggerAllowed helper
+            const isCommunicationTriggerAllowed = (type) => {
+                const mode = getCommunicationTriggersMode();
+                return mode === 'all' || (mode === 'barBelow' && type === s.BAR_BELOW) || (mode === 'fullscreen' && type === s.FULLSCREEN);
+            };
+            // for PulseSync: END native isCommunicationTriggerAllowed helper
             let sP = (e) => {
                     let { text: t, textColor: a, color: i, action: r } = e;
                     return (0, D.wg)({
@@ -10080,6 +10170,7 @@
                         },
                     })),
                 sV = D.gK.model('CommunicationList', { barBelow: sw.t, modal: sB }),
+                // for PulseSync: BEGIN ported sx behavior
                 sx = D.gK
                     .model('Communication', { loadingState: D.gK.enumeration(Object.values(V.G)), list: D.gK.maybe(sV), errorStatusCode: D.gK.maybeNull(D.gK.number) })
                     .volatile(() => ({ isRecommendationsNotificationDismissed: !1 }))
@@ -10104,6 +10195,9 @@
                             },
                             getData: (0, D.L3)(function* () {
                                 let { dynamicPagesResource: t, modelActionsLogger: a } = (0, D._$)(e);
+                                // for PulseSync: BEGIN skip communication-trigger loading when disabled
+                                if (getCommunicationTriggersMode() === 'disabled') return (e.loadingState = V.G.RESOLVE);
+                                // for PulseSync: END skip communication-trigger loading when disabled
                                 if (e.loadingState !== V.G.PENDING && e.loadingState !== V.G.RESOLVE)
                                     try {
                                         e.loadingState = V.G.PENDING;
@@ -10121,15 +10215,7 @@
                                                             'triggers' in e &&
                                                             Array.isArray(e.triggers) &&
                                                             e.triggers.every(
-                                                                (e) =>
-                                                                    !!(
-                                                                        e &&
-                                                                        'object' == typeof e &&
-                                                                        'screenId' in e &&
-                                                                        'feedbackToken' in e &&
-                                                                        'data' in e &&
-                                                                        'meta' in e
-                                                                    ),
+                                                                (e) => !!(e && 'object' == typeof e && 'screenId' in e && 'feedbackToken' in e && 'data' in e && 'meta' in e),
                                                             )
                                                         ),
                                                 ) &&
@@ -10141,27 +10227,37 @@
                                                             var i;
                                                             switch (null == (i = e.triggers[0]) ? void 0 : i.meta.notificationId) {
                                                                 case s.BAR_BELOW:
-                                                                    return void e.triggers.forEach((e) => {
-                                                                        t.push(
-                                                                            ((e) => {
-                                                                                let t = 'data' in e ? s_(e.data) : s_(e.div),
-                                                                                    a = 'feedbackToken' in e ? e.feedbackToken : null,
-                                                                                    i = 'anchorId' in e ? e.anchorId : sD.v.ON_START_BAR_BELOW;
-                                                                                return (0, D.wg)({ anchorId: i, screenId: e.screenId, content: t, feedbackToken: a });
-                                                                            })(e),
-                                                                        );
-                                                                    });
+                                                                    // for PulseSync: BEGIN gate bar-below communication triggers by the mod preference
+                                                                    return void (
+                                                                        isCommunicationTriggerAllowed(s.BAR_BELOW) &&
+                                                                        e.triggers.forEach((e) => {
+                                                                            t.push(
+                                                                                ((e) => {
+                                                                                    let t = 'data' in e ? s_(e.data) : s_(e.div),
+                                                                                        a = 'feedbackToken' in e ? e.feedbackToken : null,
+                                                                                        i = 'anchorId' in e ? e.anchorId : sD.v.ON_START_BAR_BELOW;
+                                                                                    return (0, D.wg)({ anchorId: i, screenId: e.screenId, content: t, feedbackToken: a });
+                                                                                })(e),
+                                                                            );
+                                                                        })
+                                                                    );
+                                                                // for PulseSync: END gate bar-below communication triggers by the mod preference
                                                                 case s.FULLSCREEN:
-                                                                    return void e.triggers.forEach((e) => {
-                                                                        a.push(
-                                                                            ((e) => {
-                                                                                let t = 'data' in e ? sO(e.data) : sO(e.div),
-                                                                                    a = 'feedbackToken' in e ? e.feedbackToken : null,
-                                                                                    i = 'anchorId' in e ? e.anchorId : sD.v.ON_START_FULLSCREEN;
-                                                                                return (0, D.wg)({ anchorId: i, screenId: e.screenId, content: t, feedbackToken: a });
-                                                                            })(e),
-                                                                        );
-                                                                    });
+                                                                    // for PulseSync: BEGIN gate fullscreen communication triggers by the mod preference
+                                                                    return void (
+                                                                        isCommunicationTriggerAllowed(s.FULLSCREEN) &&
+                                                                        e.triggers.forEach((e) => {
+                                                                            a.push(
+                                                                                ((e) => {
+                                                                                    let t = 'data' in e ? sO(e.data) : sO(e.div),
+                                                                                        a = 'feedbackToken' in e ? e.feedbackToken : null,
+                                                                                        i = 'anchorId' in e ? e.anchorId : sD.v.ON_START_FULLSCREEN;
+                                                                                    return (0, D.wg)({ anchorId: i, screenId: e.screenId, content: t, feedbackToken: a });
+                                                                                })(e),
+                                                                            );
+                                                                        })
+                                                                    );
+                                                                // for PulseSync: END gate fullscreen communication triggers by the mod preference
                                                             }
                                                         }),
                                                         (0, D.wg)({ barBelow: { list: t }, modal: { list: a } })
@@ -10214,6 +10310,7 @@
                         };
                         return t;
                     });
+            // for PulseSync: END ported sx behavior
             var sF = a(18593),
                 sj = a(25918);
             let sW = D.gK
@@ -10245,8 +10342,7 @@
                             var t;
                             let { experiments: a, user: i, settings: r } = (0, P.M)(e),
                                 { sessionStorage: l } = (0, D._$)(e);
-                            if (!i.hasPlus || !(null == (t = r.browserInfo) ? void 0 : t.isMobile) || !a.checkExperiment(_.z.WebNextDownloadAppFullscreen, 'on'))
-                                return !1;
+                            if (!i.hasPlus || !(null == (t = r.browserInfo) ? void 0 : t.isMobile) || !a.checkExperiment(_.z.WebNextDownloadAppFullscreen, 'on')) return !1;
                             let n = l.get(nl.c.DownloadMobileApp);
                             return null == n || !n.shown;
                         },
@@ -11103,9 +11199,7 @@
                                 slam: a,
                                 sonataState: { isVibeContext: i, isContextRepeatMode: r },
                             } = (0, P.M)(e);
-                            return (
-                                !t.checkExperiment(_.z.WebNextProductWithoutRecommendation, 'on') && !a.isOfflineModeEnabled && !i && !r && 0 === e.afterTracksIds.length
-                            );
+                            return !t.checkExperiment(_.z.WebNextProductWithoutRecommendation, 'on') && !a.isOfflineModeEnabled && !i && !r && 0 === e.afterTracksIds.length;
                         },
                         get itemsKeys() {
                             var t, a;
@@ -11182,6 +11276,927 @@
             })(o || (o = {}));
             var oI = a(14984),
                 oL = a(12149);
+            // for PulseSync: BEGIN native pulseSyncLrclib helper
+            let pulseSyncLrclib = (() => {
+                const GET_API_URL = 'https://lrclib.net/api/get';
+                const SEARCH_API_URL = 'https://lrclib.net/api/search';
+                const REQUEST_INTERVAL_MS = 350;
+                const REQUEST_TIMEOUT_MS = 10_000;
+                const REQUEST_ATTEMPTS = 6;
+                const REQUEST_BUDGET_MS = 60_000;
+                const RESULT_TTL_MS = 60 * 60 * 1000;
+                const NO_RESULT_TTL_MS = 30 * 60 * 1000;
+                const CACHE_LIMIT = 500;
+                const PROVIDER = Object.freeze({
+                    id: 1337,
+                    name: 'LRCLIB',
+                    prettyName: 'LRCLIB',
+                });
+                const signatureResults = new Map();
+                const signatureMisses = new Map();
+                const signaturesInFlight = new Map();
+                const syncedByTrackId = new Map();
+                const syncedMissesByTrackId = new Map();
+                const syncedInFlightByTrackId = new Map();
+                const lyricsfileLinesByItem = new WeakMap();
+                const requestControllers = new Set();
+                let requestChain = Promise.resolve();
+                let lastRequestAt = 0;
+                let retryAfterUntil = 0;
+                let rateLimitRetryDelayMs = 0;
+                let queueGeneration = 0;
+                let queueController = new AbortController();
+                let currentTrackId = null;
+                let prefetchRetryTimer = null;
+                let prefetchRetryResolve = null;
+                let prefetchSequence = 0;
+                const debug = (message, details) => {
+                    try {
+                        if (details === undefined) console.debug(`[LRCLib] ${message}`);
+                        else console.debug(`[LRCLib] ${message}`, details);
+                    } catch (_error) {}
+                };
+                const logSyncPrefetch = (event, details) => debug(`sync prefetch ${event}`, details);
+                const getSetting = (name, fallback) => {
+                    try {
+                        const value = window.nativeSettings?.get(`modSettings.lrclib.${name}`);
+                        return typeof value === 'boolean' ? value : fallback;
+                    } catch (_error) {
+                        return fallback;
+                    }
+                };
+                const getStringSetting = (name, fallback) => {
+                    try {
+                        const value = window.nativeSettings?.get(`modSettings.lrclib.${name}`);
+                        return typeof value === 'string' ? value : fallback;
+                    } catch (_error) {
+                        return fallback;
+                    }
+                };
+                const isEnabled = () => getSetting('useText', true);
+                const prefersLyrics = () => isEnabled() && getSetting('preferLrclib', false);
+                const getLookupMode = () => (getStringSetting('lookupMode', 'get') === 'search' ? 'search' : 'get');
+                const normalizeSignaturePart = (value) =>
+                    typeof value === 'string'
+                        ? value
+                              .trim()
+                              .toLowerCase()
+                              .replace(/[^\p{L}\p{N}]+/gu, '')
+                        : '';
+                const splitTrackTitle = (value) => {
+                    if (typeof value !== 'string') return null;
+                    for (const separator of [' - ', ' — ', ' – ']) {
+                        if (!value.includes(separator)) continue;
+                        const parts = value.split(separator);
+                        const left = parts[0]?.trim() || '';
+                        const right = parts.slice(1).join(separator).trim();
+                        if (left && right)
+                            return {
+                                left,
+                                right,
+                            };
+                    }
+                    return null;
+                };
+                const getTitleVariants = (value) => {
+                    if (typeof value !== 'string') return [];
+                    const title = value.trim();
+                    if (!title) return [];
+                    const variants = [title];
+                    const split = splitTrackTitle(title);
+                    if (split?.left) variants.push(split.left);
+                    if (split?.right) variants.push(split.right);
+                    return variants;
+                };
+                const readCache = (cache, key) => {
+                    const entry = cache.get(key);
+                    if (!entry) return null;
+                    if (entry.expiresAt <= Date.now()) {
+                        cache.delete(key);
+                        return null;
+                    }
+                    cache.delete(key);
+                    cache.set(key, entry);
+                    return entry.value;
+                };
+                const writeCache = (cache, key, value, ttl) => {
+                    cache.delete(key);
+                    cache.set(key, {
+                        value,
+                        expiresAt: Date.now() + ttl,
+                    });
+                    while (cache.size > CACHE_LIMIT) {
+                        const oldest = cache.keys().next();
+                        if (oldest.done) break;
+                        cache.delete(oldest.value);
+                    }
+                };
+                const unwrapTrackMeta = (source) => {
+                    if (!source || typeof source !== 'object') return null;
+                    return (
+                        [
+                            source,
+                            source.meta,
+                            source.data,
+                            source.data?.meta,
+                            source.entity,
+                            source.entity?.data,
+                            source.entity?.data?.meta,
+                            source.track,
+                            source.mediaSourceData?.data,
+                        ].find((candidate) => candidate && (candidate.id != null || candidate.title || candidate.name)) || null
+                    );
+                };
+                const buildTrackLookup = (source) => {
+                    const track = unwrapTrackMeta(source);
+                    if (!track) return null;
+                    let trackName = track.title || track.name;
+                    const artists = Array.isArray(track.artists) ? track.artists.map((artist) => artist?.name).filter(Boolean) : [];
+                    const artistName = artists[0] || track.ugcArtistName || null;
+                    const album = track.mainAlbum || (Array.isArray(track.albums) ? track.albums[0] : null) || track.album;
+                    const albumName = track.albumName || track.albumTitle || album?.title || album?.name || null;
+                    const durationValue = track.durationMs ? track.durationMs / 1000 : Number(track.duration);
+                    const duration = Number.isFinite(durationValue) && durationValue > 0 ? Math.round(durationValue) : null;
+                    const isUserGenerated =
+                        track.trackSource === 'UGC' || track.trackSource === 'OWN_REPLACED_TO_UGC' || track.isUGC === true || track.isOwnReplacedToUGC === true;
+                    if (
+                        trackName &&
+                        getSetting('useTrackVersion', true) &&
+                        typeof track.version === 'string' &&
+                        track.version &&
+                        !isUserGenerated &&
+                        !/^https?:\/\//.test(track.version)
+                    ) {
+                        trackName = `${trackName} ${track.version}`;
+                    }
+                    return trackName
+                        ? {
+                              trackId: track.id == null ? null : String(track.id),
+                              trackName,
+                              artistName,
+                              albumName,
+                              artists,
+                              duration,
+                              isUserGenerated,
+                              track,
+                          }
+                        : null;
+                };
+                const parseLrc = (lyrics) => {
+                    try {
+                        if (typeof lyrics !== 'string') throw new TypeError('Expected lyrics to be a string');
+                        const rows = lyrics.split('\n');
+                        const timestampPattern = /\[(\d+:\d{1,2}(?:\.\d+)?)\]/g;
+                        const offsetMatch = /\[offset\s*:\s*([+-]?\d+(?:\.\d+)?)\]/i.exec(lyrics);
+                        const offsetSeconds = offsetMatch ? Number.parseFloat(offsetMatch[1]) / 1000 : 0;
+                        const timedLines = [];
+                        for (const row of rows) {
+                            const timestamps = [...row.matchAll(timestampPattern)];
+                            if (!timestamps.length) continue;
+                            const text = row.replace(timestampPattern, '').trim();
+                            for (const timestamp of timestamps) {
+                                const fromSec = oA(timestamp[1]);
+                                if (!Number.isFinite(fromSec)) continue;
+                                timedLines.push({ text, fromSec: Math.max(0, fromSec + offsetSeconds) });
+                            }
+                        }
+                        timedLines.sort((left, right) => left.fromSec - right.fromSec);
+                        const lines = [];
+                        let toSec;
+                        for (let index = timedLines.length - 1; index >= 0; index -= 1) {
+                            const current = timedLines[index];
+                            const next = timedLines[index + 1];
+                            if (next && next.fromSec > current.fromSec) toSec = next.fromSec;
+                            if (current.text) lines.push({ ...current, toSec });
+                        }
+                        return lines.reverse();
+                    } catch (_error) {
+                        return [];
+                    }
+                };
+                const parseLyricsfile = (lyricsfile) => {
+                    try {
+                        const document = window.lyricsfileParser?.parse?.(lyricsfile);
+                        if (document?.version !== '1.0' || !Array.isArray(document.lines)) return [];
+                        const lines = document.lines
+                            .map((line) => {
+                                if (
+                                    !line ||
+                                    typeof line.text !== 'string' ||
+                                    !Number.isSafeInteger(line.start_ms) ||
+                                    line.start_ms < 0 ||
+                                    (line.end_ms != null && (!Number.isSafeInteger(line.end_ms) || line.end_ms < line.start_ms))
+                                )
+                                    return null;
+                                let words = [];
+                                if (Array.isArray(line.words) && line.words.length) {
+                                    words = line.words.map((word) => {
+                                        if (
+                                            !word ||
+                                            typeof word.text !== 'string' ||
+                                            !Number.isSafeInteger(word.start_ms) ||
+                                            word.start_ms < 0 ||
+                                            (word.end_ms != null && (!Number.isSafeInteger(word.end_ms) || word.end_ms < word.start_ms))
+                                        )
+                                            return null;
+                                        return {
+                                            text: word.text,
+                                            fromSec: word.start_ms / 1000,
+                                            toSec: word.end_ms == null ? undefined : word.end_ms / 1000,
+                                        };
+                                    });
+                                    if (words.some((word) => !word) || words.map((word) => word.text).join('') !== line.text) words = [];
+                                }
+                                return {
+                                    text: line.text,
+                                    fromSec: line.start_ms / 1000,
+                                    toSec: line.end_ms == null ? undefined : line.end_ms / 1000,
+                                    words,
+                                };
+                            })
+                            .filter(Boolean)
+                            .sort((left, right) => left.fromSec - right.fromSec);
+                        return lines.map((line, lineIndex) => {
+                            const nextLine = lines[lineIndex + 1];
+                            const toSec = line.toSec ?? nextLine?.fromSec;
+                            const words = line.words.map((word, wordIndex) => ({
+                                ...word,
+                                toSec: word.toSec ?? line.words[wordIndex + 1]?.fromSec ?? toSec,
+                            }));
+                            return {
+                                ...line,
+                                toSec,
+                                words,
+                            };
+                        });
+                    } catch (_error) {
+                        return [];
+                    }
+                };
+                const getLyricsfileLines = (item) => {
+                    if (!item || typeof item !== 'object') return [];
+                    if (lyricsfileLinesByItem.has(item)) return lyricsfileLinesByItem.get(item);
+                    const lines = parseLyricsfile(item.lyricsfile);
+                    lyricsfileLinesByItem.set(item, lines);
+                    return lines;
+                };
+                const normalizePlaceholderText = (value) => (typeof value === 'string' ? value.trim().replace(/\s+/g, '') : '');
+                const isPlaceholderText = (value) => {
+                    const normalized = normalizePlaceholderText(value);
+                    return Boolean(normalized && !normalized.replace(/[.\-–—]/g, ''));
+                };
+                const isPlaceholderSynced = (lines) =>
+                    Array.isArray(lines) && lines.length > 0 && lines.every((line) => !normalizePlaceholderText(line?.text).replace(/[.\-–—]/g, ''));
+                const plainFromSynced = (lyrics) => {
+                    if (typeof lyrics !== 'string' || !lyrics) return null;
+                    const lines = lyrics
+                        .split('\n')
+                        .map((line) => line.replace(/\[[^\]]*]/g, '').trim())
+                        .filter(Boolean);
+                    return lines.length ? lines.join('\n') : null;
+                };
+                const normalizeSyncedTiming = (lines, duration) => {
+                    if (!Array.isArray(lines) || !lines.length || typeof duration !== 'number' || duration <= 0) return lines;
+                    const last = lines.at(-1);
+                    const lastTime = typeof last?.toSec === 'number' ? last.toSec : last?.fromSec;
+                    if (typeof lastTime !== 'number' || lastTime <= duration + 1) return lines;
+                    const shift = duration - lastTime;
+                    return lines.map((line) => ({
+                        text: line.text,
+                        fromSec: typeof line.fromSec === 'number' ? Math.max(0, line.fromSec + shift) : line.fromSec,
+                        toSec: typeof line.toSec === 'number' ? Math.max(0, line.toSec + shift) : line.toSec,
+                        words: Array.isArray(line.words)
+                            ? line.words.map((word) => ({
+                                  text: word.text,
+                                  fromSec: typeof word.fromSec === 'number' ? Math.max(0, word.fromSec + shift) : word.fromSec,
+                                  toSec: typeof word.toSec === 'number' ? Math.max(0, word.toSec + shift) : word.toSec,
+                              }))
+                            : undefined,
+                    }));
+                };
+                const enqueueRequest = (request) => {
+                    const generation = queueGeneration;
+                    const queued = requestChain.then(() => (generation === queueGeneration ? request(generation) : null));
+                    requestChain = queued.catch(() => null);
+                    return queued;
+                };
+                const waitForRequest = async (generation, deadline) => {
+                    while (generation === queueGeneration) {
+                        if (Date.now() >= deadline) throw new Error('LRCLIB request deadline exceeded');
+                        const waitMs = Math.max(lastRequestAt + REQUEST_INTERVAL_MS, retryAfterUntil) - Date.now();
+                        if (waitMs <= 0) return true;
+                        await new Promise((resolve) => {
+                            const signal = queueController.signal;
+                            const finish = () => {
+                                clearTimeout(timer);
+                                signal.removeEventListener('abort', finish);
+                                resolve();
+                            };
+                            const timer = setTimeout(finish, Math.min(waitMs, deadline - Date.now()));
+                            signal.addEventListener('abort', finish, { once: true });
+                        });
+                    }
+                    return false;
+                };
+                const fetchLrclibJson = (url, isSyncedRequest) => {
+                    const deadline = Date.now() + REQUEST_BUDGET_MS;
+                    return enqueueRequest(async (generation) => {
+                        for (let attempt = 0; attempt < REQUEST_ATTEMPTS; attempt += 1) {
+                            if (!(await waitForRequest(generation, deadline)) || generation !== queueGeneration) return null;
+                            const controller = new AbortController();
+                            const timeout = setTimeout(() => controller.abort(), Math.min(REQUEST_TIMEOUT_MS, deadline - Date.now()));
+                            requestControllers.add(controller);
+                            let canRetry = true;
+                            let retryDelayMs = 1000 * 2 ** attempt;
+                            try {
+                                const response = await fetch(url, { signal: controller.signal });
+                                if (!response.ok) {
+                                    canRetry = [429, 500, 502, 503, 504].includes(response.status);
+                                    if (response.status === 429) {
+                                        rateLimitRetryDelayMs = Math.min(rateLimitRetryDelayMs ? rateLimitRetryDelayMs * 2 : 1000, 60_000);
+                                        retryDelayMs = Math.max(retryDelayMs, rateLimitRetryDelayMs);
+                                    }
+                                    const retryAfter = response.headers.get('Retry-After');
+                                    if (canRetry && retryAfter?.trim()) {
+                                        const seconds = Number(retryAfter);
+                                        const retryAt = Number.isFinite(seconds) ? Date.now() + seconds * 1000 : Date.parse(retryAfter);
+                                        if (Number.isFinite(retryAt) && (!Number.isFinite(seconds) || seconds >= 0))
+                                            retryDelayMs = Math.max(retryDelayMs, retryAt - Date.now());
+                                    }
+                                    if (canRetry) {
+                                        retryDelayMs = Math.ceil(retryDelayMs * (1 + Math.random() * 0.3));
+                                        retryAfterUntil = Math.max(retryAfterUntil, Date.now() + retryDelayMs);
+                                    }
+                                    await response.body?.cancel();
+                                    if (response.status === 404) return null;
+                                    throw new Error('LRCLIB request failed: HTTP ' + response.status);
+                                }
+                                if (generation !== queueGeneration) return null;
+                                rateLimitRetryDelayMs = 0;
+                                canRetry = false;
+                                if (!response.headers.get('Content-Type')?.toLowerCase().includes('application/json')) throw new Error('LRCLIB returned a non-JSON response');
+                                return await response.json();
+                            } catch (error) {
+                                if (generation !== queueGeneration) return null;
+                                if (canRetry) retryAfterUntil = Math.max(retryAfterUntil, Date.now() + retryDelayMs);
+                                if (!canRetry || attempt + 1 >= REQUEST_ATTEMPTS || retryAfterUntil >= deadline) throw error;
+                                debug(isSyncedRequest ? 'sync request retry' : 'request retry', {
+                                    attempt: attempt + 2,
+                                    delayMs: retryDelayMs,
+                                    error: String(error),
+                                });
+                            } finally {
+                                lastRequestAt = Date.now();
+                                requestControllers.delete(controller);
+                                clearTimeout(timeout);
+                            }
+                        }
+                    });
+                };
+                const fetchExactLyrics = async (lookup, isSyncedRequest) => {
+                    const query = new URLSearchParams({
+                        track_name: lookup.trackName,
+                        artist_name: lookup.artistName,
+                    });
+                    if (lookup.albumName) query.set('album_name', lookup.albumName);
+                    if (Number.isFinite(lookup.duration) && lookup.duration >= 1 && lookup.duration <= 3600) query.set('duration', String(lookup.duration));
+                    const payload = await fetchLrclibJson(GET_API_URL + '?' + query.toString(), isSyncedRequest);
+                    debug(isSyncedRequest ? 'sync response' : 'response', {
+                        count: payload && typeof payload === 'object' && !Array.isArray(payload) ? 1 : 0,
+                    });
+                    return {
+                        item: payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null,
+                        aborted: false,
+                    };
+                };
+                const fetchSearchResults = async (trackName, artistName, isSyncedRequest, useKeywordSearch, normalizedTitles) => {
+                    const query = useKeywordSearch
+                        ? new URLSearchParams({
+                              q: [artistName, trackName].filter(Boolean).join(' '),
+                          })
+                        : new URLSearchParams({
+                              track_name: trackName,
+                          });
+                    if (artistName && !useKeywordSearch) query.set('artist_name', artistName);
+                    const payload = await fetchLrclibJson(SEARCH_API_URL + '?' + query.toString(), isSyncedRequest);
+                    debug(isSyncedRequest ? 'sync response' : 'response', {
+                        count: Array.isArray(payload) ? payload.length : 0,
+                    });
+                    const items = Array.isArray(payload)
+                        ? payload.filter((item) => item && normalizedTitles.includes(normalizeSignaturePart(item.trackName || item.track_name || item.title || item.name)))
+                        : [];
+                    return {
+                        items: items.length ? items : null,
+                        aborted: false,
+                    };
+                };
+                const searchPlainLyricsBySignature = async (lookup) => {
+                    const generation = queueGeneration;
+                    const isStale = () => generation !== queueGeneration;
+                    const allowTitleOnlyFallback = getSetting('useTitleOnlyFallback', true);
+                    const normalizedTitles = (lookup.isUserGenerated ? getTitleVariants(lookup.trackName) : [lookup.trackName]).map(normalizeSignaturePart).filter(Boolean);
+                    const request = (trackName, artistName) => fetchSearchResults(trackName, artistName, false, false, normalizedTitles);
+                    const keywordRequest = (trackName, artistName) => fetchSearchResults(trackName, artistName, false, true, normalizedTitles);
+                    const keywordAttempt = lookup.isUserGenerated ? await keywordRequest(lookup.trackName, lookup.artistName) : null;
+                    if (isStale()) return null;
+                    let keywordResults = keywordAttempt?.items || null;
+                    if (keywordResults && normalizedTitles.length)
+                        keywordResults = keywordResults.filter((item) =>
+                            normalizedTitles.includes(normalizeSignaturePart(item.trackName || item.track_name || item.title || item.name)),
+                        );
+                    if (!keywordResults?.length) keywordResults = null;
+                    let artistAttempt = keywordResults || !lookup.trackName || !lookup.artistName ? null : await request(lookup.trackName, lookup.artistName);
+                    if (isStale()) return null;
+                    let resultsWithArtist = keywordResults || artistAttempt?.items || null;
+                    let usedLooseQuery = Boolean(keywordResults);
+                    let fallbackAttempt = resultsWithArtist || !lookup.trackName || !allowTitleOnlyFallback ? null : await request(lookup.trackName, null);
+                    if (isStale()) return null;
+                    let results = resultsWithArtist || fallbackAttempt?.items || null;
+                    if (!resultsWithArtist && fallbackAttempt?.items) usedLooseQuery = true;
+                    if (!results && lookup.trackName) {
+                        const split = splitTrackTitle(lookup.trackName);
+                        if (split) {
+                            if (!results && split.right && split.left) {
+                                const attempt = await request(split.right, split.left);
+                                if (isStale()) return null;
+                                results = attempt?.items || null;
+                            }
+                            if (!results && split.right && allowTitleOnlyFallback) {
+                                const attempt = await request(split.right, null);
+                                if (isStale()) return null;
+                                results = attempt?.items || null;
+                                if (results) usedLooseQuery = true;
+                            }
+                            if (!results && split.left && split.right) {
+                                const attempt = await request(split.left, split.right);
+                                if (isStale()) return null;
+                                results = attempt?.items || null;
+                            }
+                            if (!results && split.left && allowTitleOnlyFallback) {
+                                const attempt = await request(split.left, null);
+                                if (isStale()) return null;
+                                results = attempt?.items || null;
+                                if (results) usedLooseQuery = true;
+                            }
+                        }
+                    }
+                    if (!results) return null;
+                    if (usedLooseQuery && normalizedTitles.length)
+                        results = results.filter((item) => normalizedTitles.includes(normalizeSignaturePart(item.trackName || item.track_name || item.title || item.name)));
+                    debug('filtered', {
+                        count: results.length,
+                        usedArtist: !usedLooseQuery,
+                    });
+                    results = results.filter((item) => !item.instrumental && (item.plainLyrics || item.syncedLyrics));
+                    if (!results.length) return null;
+                    if (lookup.duration && lookup.duration > 0) {
+                        const withDuration = results.filter((item) => typeof item.duration === 'number');
+                        if (withDuration.length) {
+                            const closeMatches = withDuration.filter((item) => Math.abs(item.duration - lookup.duration) <= 10);
+                            if (closeMatches.length) results = closeMatches;
+                            else if (!lookup.isUserGenerated) return null;
+                        }
+                    }
+                    let selected = results[0];
+                    if (lookup.duration && lookup.duration > 0) {
+                        selected =
+                            results
+                                .map((item) => ({
+                                    item,
+                                    delta: Math.abs(item.duration - lookup.duration),
+                                }))
+                                .sort((left, right) => left.delta - right.delta)[0]?.item || selected;
+                    }
+                    debug('selected', {
+                        id: selected?.id,
+                        duration: selected?.duration,
+                        hasPlain: Boolean(selected?.plainLyrics),
+                        hasSynced: Boolean(selected?.syncedLyrics),
+                    });
+                    return selected;
+                };
+                const searchSyncedLyricsBySignature = async (lookup) => {
+                    const generation = queueGeneration;
+                    const isStale = () => generation !== queueGeneration;
+                    const allowTitleOnlyFallback = getSetting('useTitleOnlyFallback', true);
+                    const variants = [...new Set((lookup.isUserGenerated ? getTitleVariants(lookup.trackName) : [lookup.trackName]).filter(Boolean))];
+                    const normalizedTitles = variants.map(normalizeSignaturePart).filter(Boolean);
+                    const request = (trackName, artistName) => fetchSearchResults(trackName, artistName, true, false, normalizedTitles);
+                    const keywordRequest = (trackName, artistName) => fetchSearchResults(trackName, artistName, true, true, normalizedTitles);
+                    const keywordAttempt = lookup.isUserGenerated ? await keywordRequest(lookup.trackName, lookup.artistName) : null;
+                    if (isStale()) return null;
+                    let results = keywordAttempt?.items || null;
+                    if (results && normalizedTitles.length)
+                        results = results.filter((item) => normalizedTitles.includes(normalizeSignaturePart(item.trackName || item.track_name || item.title || item.name)));
+                    if (!results?.length) results = null;
+                    for (const variant of results ? [] : variants) {
+                        const attempt = await request(variant, lookup.artistName);
+                        if (isStale()) return null;
+                        if (attempt?.items) {
+                            results = attempt.items;
+                            break;
+                        }
+                    }
+                    if (!results && allowTitleOnlyFallback) {
+                        for (const variant of variants) {
+                            const attempt = await request(variant, null);
+                            if (isStale()) return null;
+                            if (attempt?.items) {
+                                results = attempt.items;
+                                break;
+                            }
+                        }
+                    }
+                    if (!results) return null;
+                    let candidates = results
+                        .filter((item) => item && !item.instrumental)
+                        .map((item) => {
+                            const lyricsfileLines = getLyricsfileLines(item);
+                            return {
+                                item,
+                                lyricsfileLines,
+                                hasWordSync: lyricsfileLines.some((line) => line.words.length),
+                            };
+                        })
+                        .filter((candidate) => candidate.item.syncedLyrics || candidate.lyricsfileLines.length);
+                    candidates.filter((candidate) => candidate.hasWordSync).forEach((candidate) => debug('word synced search result', candidate.item));
+                    if (!candidates.length) return null;
+                    const wordSyncEnabled = getSetting('useWordSync', true);
+                    if (lookup.artistName) {
+                        const wantedArtist = normalizeSignaturePart(lookup.artistName);
+                        const closeMatches = candidates.filter((candidate) => {
+                            const artist = normalizeSignaturePart(candidate.item.artistName);
+                            return artist === wantedArtist || artist.includes(wantedArtist);
+                        });
+                        if (!closeMatches.length && !allowTitleOnlyFallback) return null;
+                        if (closeMatches.length) candidates = closeMatches;
+                    }
+                    if (lookup.duration && lookup.duration > 0) {
+                        const withDuration = candidates.filter((candidate) => typeof candidate.item.duration === 'number');
+                        if (withDuration.length) {
+                            const closeMatches = withDuration.filter((candidate) => {
+                                const tolerance = wordSyncEnabled && candidate.hasWordSync ? 10 : 2;
+                                return Math.abs(candidate.item.duration - lookup.duration) <= tolerance;
+                            });
+                            if (closeMatches.length) candidates = closeMatches;
+                            else if (!lookup.isUserGenerated) return null;
+                        }
+                    }
+                    const wordSyncedCandidates = candidates.filter((candidate) => candidate.hasWordSync);
+                    const selectionPool = wordSyncEnabled && wordSyncedCandidates.length ? wordSyncedCandidates : candidates;
+                    let selected = selectionPool[0]?.item;
+                    if (lookup.duration && lookup.duration > 0) {
+                        selected =
+                            selectionPool
+                                .map((candidate) => ({
+                                    item: candidate.item,
+                                    delta: Math.abs(candidate.item.duration - lookup.duration),
+                                }))
+                                .sort((left, right) => left.delta - right.delta)[0]?.item || selected;
+                    }
+                    return selected;
+                };
+                const searchLyricsBySignature = (lookup, isSyncedRequest) => (isSyncedRequest ? searchSyncedLyricsBySignature(lookup) : searchPlainLyricsBySignature(lookup));
+                const fetchLookup = async (lookup, lookupMode, isSyncedRequest) => {
+                    if (lookupMode === 'search')
+                        return {
+                            item: await searchLyricsBySignature(lookup, isSyncedRequest),
+                            aborted: false,
+                        };
+                    return fetchExactLyrics(lookup, isSyncedRequest);
+                };
+                const getLyricsBySignature = async (source, requestKind) => {
+                    const isSyncedRequest = requestKind === 'sync';
+                    if (!isEnabled()) return null;
+                    const lookup = source?.trackName ? source : buildTrackLookup(source);
+                    const lookupMode = lookup?.isUserGenerated ? 'search' : getLookupMode();
+                    const missingRequiredFields = !lookup?.trackName || (lookupMode === 'get' && !lookup.artistName);
+                    if (missingRequiredFields) {
+                        if (!isSyncedRequest)
+                            debug('skip empty cache key', {
+                                trackName: lookup?.trackName,
+                                artistName: lookup?.artistName,
+                                duration: lookup?.duration,
+                            });
+                        return null;
+                    }
+                    const cacheKey = [
+                        lookupMode,
+                        lookupMode === 'search' ? requestKind : 'shared',
+                        lookup.trackName,
+                        lookup.artistName,
+                        lookupMode === 'get' ? lookup.albumName : null,
+                    ]
+                        .map(normalizeSignaturePart)
+                        .concat(String(lookup.duration))
+                        .join('|');
+                    const cached = readCache(signatureResults, cacheKey);
+                    if (cached) {
+                        if (!isSyncedRequest)
+                            debug('cache hit', {
+                                key: cacheKey,
+                            });
+                        return cached;
+                    }
+                    if (readCache(signatureMisses, cacheKey)) {
+                        if (!isSyncedRequest)
+                            debug('cache no-result hit', {
+                                key: cacheKey,
+                            });
+                        return null;
+                    }
+                    if (signaturesInFlight.has(cacheKey)) return signaturesInFlight.get(cacheKey);
+                    if (!isSyncedRequest)
+                        debug('search', {
+                            trackName: lookup.trackName,
+                            artistName: lookup.artistName,
+                            duration: lookup.duration,
+                        });
+                    const requestGeneration = queueGeneration;
+                    const promise = (async () => {
+                        try {
+                            const response = await fetchLookup(lookup, lookupMode, isSyncedRequest);
+                            if (requestGeneration !== queueGeneration) return null;
+                            const item = response?.item;
+                            if (lookupMode === 'get' && !isSyncedRequest)
+                                debug('filtered', {
+                                    count: item && !item.instrumental ? 1 : 0,
+                                    usedArtist: true,
+                                });
+                            if (item && !item.instrumental) {
+                                signatureMisses.delete(cacheKey);
+                                writeCache(signatureResults, cacheKey, item, RESULT_TTL_MS);
+                                if (lookupMode === 'get' && !isSyncedRequest)
+                                    debug('selected', {
+                                        id: item.id,
+                                        duration: item.duration,
+                                        hasPlain: Boolean(item.plainLyrics),
+                                        hasSynced: Boolean(item.syncedLyrics),
+                                    });
+                                return item;
+                            }
+                            writeCache(signatureMisses, cacheKey, true, NO_RESULT_TTL_MS);
+                            return null;
+                        } catch (error) {
+                            debug(isSyncedRequest ? 'sync search failed' : 'search failed', error);
+                            return undefined;
+                        }
+                    })();
+                    signaturesInFlight.set(cacheKey, promise);
+                    promise.finally(() => {
+                        if (signaturesInFlight.get(cacheKey) === promise) signaturesInFlight.delete(cacheKey);
+                    });
+                    return promise;
+                };
+                const providerResult = (item, lookup, data) => ({
+                    provider: PROVIDER,
+                    externalLyricId: item?.id == null ? null : String(item.id),
+                    writers: lookup.artists,
+                    ...data,
+                });
+                const resolvePlain = async (source) => {
+                    const lookup = buildTrackLookup(source);
+                    if (!lookup) return null;
+                    const item = await getLyricsBySignature(lookup, 'plain');
+                    const lyrics = item?.plainLyrics || plainFromSynced(item?.syncedLyrics);
+                    return lyrics && !isPlaceholderText(lyrics)
+                        ? providerResult(item, lookup, {
+                              lyrics,
+                          })
+                        : null;
+                };
+                const resolveSynced = async (source) => {
+                    const lookup = buildTrackLookup(source);
+                    if (!lookup) return null;
+                    const trackId = lookup.trackId;
+                    if (trackId) {
+                        const cached = readCache(syncedByTrackId, trackId);
+                        if (cached) return cached;
+                        if (readCache(syncedMissesByTrackId, trackId)) return null;
+                        if (syncedInFlightByTrackId.has(trackId)) return syncedInFlightByTrackId.get(trackId);
+                    }
+                    const requestGeneration = queueGeneration;
+                    const promise = (async () => {
+                        const item = await getLyricsBySignature(lookup, 'sync');
+                        if (requestGeneration !== queueGeneration || item === undefined) return null;
+                        const lyricsfileLines = getLyricsfileLines(item);
+                        const hasWordSync = lyricsfileLines.some((line) => line.words.length);
+                        let lines = hasWordSync ? lyricsfileLines : parseLrc(item?.syncedLyrics);
+                        if (!lines.length && lyricsfileLines.length)
+                            lines = lyricsfileLines.map((line) => ({
+                                text: line.text,
+                                fromSec: line.fromSec,
+                                toSec: line.toSec,
+                            }));
+                        lines = normalizeSyncedTiming(lines, lookup.duration);
+                        const result =
+                            lines.length && !isPlaceholderSynced(lines)
+                                ? providerResult(item, lookup, {
+                                      lines,
+                                  })
+                                : null;
+                        if (trackId) {
+                            if (result) {
+                                syncedMissesByTrackId.delete(trackId);
+                                writeCache(syncedByTrackId, trackId, result, RESULT_TTL_MS);
+                            } else writeCache(syncedMissesByTrackId, trackId, true, NO_RESULT_TTL_MS);
+                        }
+                        return result;
+                    })();
+                    if (trackId) {
+                        syncedInFlightByTrackId.set(trackId, promise);
+                        promise.finally(() => {
+                            if (syncedInFlightByTrackId.get(trackId) === promise) syncedInFlightByTrackId.delete(trackId);
+                        });
+                    }
+                    return promise;
+                };
+                const getNextQueueTrackMeta = (sonataRuntime) => {
+                    try {
+                        if (!sonataRuntime?.state) return null;
+                        const queue = sonataRuntime?.state?.queueState;
+                        const currentIndex = queue?.index?.value;
+                        const order = queue?.order?.value;
+                        const entities = queue?.entityList?.value;
+                        if (!Array.isArray(entities)) return null;
+                        const nextIndex = Array.isArray(order) && typeof currentIndex === 'number' ? order[currentIndex + 1] : null;
+                        if (typeof nextIndex !== 'number') return null;
+                        const queueItem = entities[nextIndex];
+                        if (!queueItem || (0, oy.Re)(queueItem) || !queueItem.entity) return null;
+                        return ov(queueItem.entity);
+                    } catch (error) {
+                        logSyncPrefetch('next-error', {
+                            error: error?.message,
+                        });
+                        return null;
+                    }
+                };
+                const prefetchSynced = async (source, currentTrackId, retry = 0, existingPrefetchId = null) => {
+                    const prefetchId = existingPrefetchId ?? ++prefetchSequence;
+                    const track = unwrapTrackMeta(source);
+                    logSyncPrefetch('start', {
+                        prefetchId,
+                        retry,
+                        explicitTrackId: track?.id,
+                    });
+                    const trackId = track?.id == null ? null : String(track.id);
+                    if (!trackId) {
+                        logSyncPrefetch('skip', {
+                            prefetchId,
+                            reason: 'track-id',
+                        });
+                        return null;
+                    }
+                    if (!prefersLyrics() && (track.hasSyncLyrics || track.isSyncLyricsAvailable || track.isSyncLyricsAvailableWithOfflineFeature)) {
+                        logSyncPrefetch('skip', {
+                            prefetchId,
+                            reason: 'native-sync-available',
+                            trackId,
+                        });
+                        return null;
+                    }
+                    const cached = readCache(syncedByTrackId, trackId);
+                    if (cached) {
+                        logSyncPrefetch('skip', {
+                            prefetchId,
+                            reason: 'cached',
+                            trackId,
+                        });
+                        return cached;
+                    }
+                    const noResultEntry = syncedMissesByTrackId.get(trackId);
+                    if (readCache(syncedMissesByTrackId, trackId)) {
+                        logSyncPrefetch('skip', {
+                            prefetchId,
+                            reason: 'no-result-cached',
+                            trackId,
+                            ageMs: noResultEntry ? Math.max(0, NO_RESULT_TTL_MS - (noResultEntry.expiresAt - Date.now())) : undefined,
+                        });
+                        return null;
+                    }
+                    if (syncedInFlightByTrackId.has(trackId)) {
+                        logSyncPrefetch('skip', {
+                            prefetchId,
+                            reason: 'inflight',
+                            trackId,
+                        });
+                        return syncedInFlightByTrackId.get(trackId);
+                    }
+                    if (currentTrackId != null && trackId === String(currentTrackId)) {
+                        logSyncPrefetch('skip', {
+                            prefetchId,
+                            reason: 'current-track',
+                            trackId,
+                        });
+                        return null;
+                    }
+                    const lookup = buildTrackLookup(track);
+                    if (!lookup?.trackName) {
+                        logSyncPrefetch('skip', {
+                            prefetchId,
+                            reason: 'lookup-missing',
+                            trackId,
+                        });
+                        return null;
+                    }
+                    try {
+                        const result = await resolveSynced(track);
+                        logSyncPrefetch('fetch-done', {
+                            prefetchId,
+                            trackId,
+                            hasResult: Boolean(result),
+                            hasSynced: Boolean(result?.lines?.length),
+                        });
+                        return result;
+                    } catch (error) {
+                        logSyncPrefetch('fetch-error', {
+                            prefetchId,
+                            trackId,
+                            error: error?.message,
+                        });
+                        return null;
+                    }
+                };
+                const prefetchNext = (sonataRuntime, currentTrackId, retry = 0) => {
+                    const track = getNextQueueTrackMeta(sonataRuntime);
+                    const prefetchId = ++prefetchSequence;
+                    if (track) return prefetchSynced(track, currentTrackId, retry, prefetchId);
+                    if (retry >= 6) return Promise.resolve(null);
+                    if (prefetchRetryTimer) clearTimeout(prefetchRetryTimer);
+                    prefetchRetryResolve?.(null);
+                    return new Promise((resolve) => {
+                        prefetchRetryResolve = resolve;
+                        prefetchRetryTimer = setTimeout(
+                            () => {
+                                prefetchRetryTimer = null;
+                                prefetchRetryResolve = null;
+                                resolve(prefetchNext(sonataRuntime, currentTrackId, retry + 1));
+                            },
+                            250 * (retry + 1),
+                        );
+                    });
+                };
+                const cancelRequests = () => {
+                    queueGeneration += 1;
+                    queueController.abort();
+                    queueController = new AbortController();
+                    requestControllers.forEach((controller) => controller.abort());
+                    requestControllers.clear();
+                    signaturesInFlight.clear();
+                    syncedInFlightByTrackId.clear();
+                    if (prefetchRetryTimer) clearTimeout(prefetchRetryTimer);
+                    prefetchRetryTimer = null;
+                    prefetchRetryResolve?.(null);
+                    prefetchRetryResolve = null;
+                };
+                const setCurrentTrack = (trackId) => {
+                    const nextTrackId = trackId == null ? null : String(trackId);
+                    if (nextTrackId === currentTrackId) return;
+                    currentTrackId = nextTrackId;
+                    cancelRequests();
+                };
+                const reset = () => {
+                    cancelRequests();
+                    debug('reset queue', {
+                        token: queueGeneration,
+                    });
+                    signatureResults.clear();
+                    signatureMisses.clear();
+                    syncedByTrackId.clear();
+                    syncedMissesByTrackId.clear();
+                };
+                window.musicDesktop?.pulsesync.settings.onChange?.((key) => {
+                    if (typeof key === 'string' && key.startsWith('modSettings.lrclib.')) reset();
+                });
+                return {
+                    provider: PROVIDER,
+                    isEnabled,
+                    prefersLyrics,
+                    buildTrackLookup,
+                    parseLrc,
+                    isPlaceholderText,
+                    isPlaceholderSynced,
+                    setCurrentTrack,
+                    resolvePlain,
+                    resolveSynced,
+                    prefetchSynced,
+                    prefetchNext,
+                    getNextQueueTrackMeta,
+                    logSyncPrefetch,
+                    hasSyncedLyrics: (trackId) => Boolean(trackId != null && readCache(syncedByTrackId, String(trackId))),
+                    hasSyncedNoResult: (trackId) => Boolean(trackId != null && readCache(syncedMissesByTrackId, String(trackId))),
+                    isSyncedLoading: (trackId) => Boolean(trackId != null && syncedInFlightByTrackId.has(String(trackId))),
+                    reset,
+                };
+            })();
+            // for PulseSync: END native pulseSyncLrclib helper
+            // for PulseSync: BEGIN native nWord helper
+            let nWord = D.gK.model('SyncLyricsWord', {
+                text: D.gK.string,
+                fromSec: D.gK.number,
+                toSec: D.gK.maybe(D.gK.number),
+            });
+            // for PulseSync: END native nWord helper
             let oT = (e, t, a) => {
                     let i = Math.floor(Date.now() / 1e3),
                         r = ''.concat(t).concat(i);
@@ -11203,11 +12218,21 @@
                         i = parseFloat(t[1] || '0');
                     return a > 0 ? parseFloat((60 * a + i).toFixed(2)) : i;
                 },
-                of = D.gK.model('SyncLyricsLine', { text: D.gK.string, fromSec: D.gK.number, toSec: D.gK.maybe(D.gK.number) }).views((e) => ({
-                    get key() {
-                        return ''.concat(e.fromSec, ':').concat(e.toSec);
-                    },
-                })),
+                // for PulseSync: BEGIN ported of behavior
+                of = D.gK
+                    .model('SyncLyricsLine', {
+                        text: D.gK.string,
+                        fromSec: D.gK.number,
+                        toSec: D.gK.maybe(D.gK.number),
+                        words: D.gK.optional(D.gK.array(nWord), []),
+                    })
+                    .views((e) => ({
+                        get key() {
+                            return ''.concat(e.fromSec, ':').concat(e.toSec);
+                        },
+                    })),
+                // for PulseSync: END ported of behavior
+                // for PulseSync: BEGIN ported oC behavior
                 oC = D.gK
                     .compose(
                         D.gK.model('SyncLyrics', {
@@ -11222,6 +12247,12 @@
                         }),
                         el.X,
                     )
+                    // for PulseSync: BEGIN lyrics request generation and preference subscription state
+                    .volatile(() => ({
+                        requestToken: 0,
+                        lrclibPreferenceCleanup: null,
+                    }))
+                    // for PulseSync: END lyrics request generation and preference subscription state
                     .views((e) => ({
                         get startSec() {
                             var t;
@@ -11238,12 +12269,49 @@
                             return !!(e.writers && (null == (i = e.writers) ? void 0 : i.length) > 0);
                         },
                         get hasInvalidLyrics() {
-                            var r;
-                            return !!(e.isResolved && (null == (r = e.lines) ? void 0 : r.length) === 0);
+                            var l;
+                            return !!(e.isResolved && (null == (l = e.lines) ? void 0 : l.length) === 0);
                         },
+                        // for PulseSync: BEGIN check synchronized lyrics cache and loading state for a track
+                        hasLyricsForTrack(trackId) {
+                            const requestedTrackId = trackId == null ? null : String(trackId);
+                            const currentTrackId = e.currentTrackId == null ? null : String(e.currentTrackId);
+                            return Boolean(
+                                requestedTrackId &&
+                                ((currentTrackId === requestedTrackId && e.isResolved && Array.isArray(e.lines) && e.lines.length > 0) ||
+                                    pulseSyncLrclib.hasSyncedLyrics(requestedTrackId)),
+                            );
+                        },
+                        isLoadingForTrack(trackId) {
+                            const requestedTrackId = trackId == null ? null : String(trackId);
+                            const currentTrackId = e.currentTrackId == null ? null : String(e.currentTrackId);
+                            return Boolean(requestedTrackId && ((currentTrackId === requestedTrackId && e.isLoading) || pulseSyncLrclib.isSyncedLoading(requestedTrackId)));
+                        },
+                        // for PulseSync: END check synchronized lyrics cache and loading state for a track
                     }))
                     .actions((e) => {
+                        // for PulseSync: BEGIN reject stale synchronized lyrics responses
+                        const isStaleRequest = (requestToken, trackId) => requestToken !== e.requestToken || String(e.currentTrackId) !== String(trackId);
+                        // for PulseSync: END reject stale synchronized lyrics responses
                         let t = {
+                            // for PulseSync: BEGIN reload synchronized lyrics when provider preference changes
+                            afterCreate() {
+                                e.lrclibPreferenceCleanup = window.musicDesktop?.pulsesync.settings.onChange?.((key) => {
+                                    if (key !== 'modSettings.lrclib.preferLrclib') return;
+                                    e.reloadForLrclibPreference();
+                                });
+                            },
+                            beforeDestroy() {
+                                e.lrclibPreferenceCleanup?.();
+                                e.lrclibPreferenceCleanup = null;
+                            },
+                            reloadForLrclibPreference() {
+                                if (e.currentTrackId == null) return;
+                                const trackId = e.currentTrackId;
+                                e.loadingState = V.G.IDLE;
+                                void e.getData(trackId);
+                            },
+                            // for PulseSync: END reload synchronized lyrics when provider preference changes
                             setVisible() {
                                 e.isVisible = !0;
                             },
@@ -11255,85 +12323,115 @@
                                 let a = (e.lines || []).findIndex((e) => (void 0 === e.toSec ? t >= e.fromSec : !!(t >= e.fromSec) && !!(e.toSec >= t)));
                                 return a >= 0 ? a : null;
                             },
-                            getData: (0, D.L3)(function* (a) {
-                                let { config: i, tracksResource: r, modelActionsLogger: l } = (0, D._$)(e);
-                                if (a)
-                                    try {
-                                        e.loadingState = V.G.PENDING;
-                                        let { downloadUrl: l, major: n, externalLyricId: s, lyricId: d, writers: g } = yield r.getLyrics(oT(i, a, o.LRC));
-                                        ((e.major = oh(n)),
-                                            (e.externalLyricId = s),
-                                            (e.lyricId = d),
-                                            (e.writers = (0, D.wg)(g)),
-                                            (e.currentTrackId = a),
-                                            (e.hasLyricsViewed = !1),
-                                            yield t.downloadSyncLyrics(l),
-                                            (e.loadingState = V.G.RESOLVE));
-                                    } catch (t) {
-                                        ((e.loadingState = V.G.REJECT), l.error(t));
-                                    }
+                            // for PulseSync: BEGIN prefetch synchronized lyrics for the current and next track
+                            prefetchTrack: (0, D.L3)(function* (trackMeta) {
+                                if (!trackMeta) return null;
+                                return yield pulseSyncLrclib.prefetchSynced(trackMeta, e.currentTrackId);
                             }),
-                            downloadSyncLyrics: (0, D.L3)(function* (t) {
+                            prefetchNextTrack: (0, D.L3)(function* (sonataRuntime) {
+                                return yield pulseSyncLrclib.prefetchNext(sonataRuntime, e.currentTrackId);
+                            }),
+                            // for PulseSync: END prefetch synchronized lyrics for the current and next track
+                            getData: (0, D.L3)(function* (a) {
+                                // for PulseSync: BEGIN deduplicate synchronized lyric requests and assign a request generation
+                                let { tracksResource: i, modelActionsLogger: l } = (0, D._$)(e);
+                                if (!a || (e.isLoading && String(e.currentTrackId) === String(a))) return;
+                                pulseSyncLrclib.setCurrentTrack(a);
+                                const requestToken = ++e.requestToken;
+                                let nativeError = new Error('Sync lyrics are not available');
+                                // for PulseSync: END deduplicate synchronized lyric requests and assign a request generation
+                                e.loadingState = V.G.PENDING;
+                                // for PulseSync: BEGIN resolve synchronized lyrics using the selected native or LRCLIB provider
+                                e.currentTrackId = a;
+                                e.hasLyricsViewed = !1;
+                                e.lines = null;
+                                e.major = null;
+                                e.externalLyricId = null;
+                                e.lyricId = null;
+                                e.writers = (0, D.wg)([]);
+                                const { sonataState } = (0, P.M)(e);
+                                const trackMeta = sonataState?.entityMeta;
+                                const applyLrclibLyrics = (result, reason) => {
+                                    if (!result?.lines?.length) return !1;
+                                    e.major = oh(result.provider);
+                                    e.externalLyricId = result.externalLyricId;
+                                    e.lyricId = null;
+                                    e.writers = (0, D.wg)(result.writers || []);
+                                    e.hasLyricsViewed = !0;
+                                    e.lines = (0, D.wg)(result.lines);
+                                    pulseSyncLrclib.logSyncPrefetch('trigger-from-getData', {
+                                        reason,
+                                        trackId: a,
+                                    });
+                                    e.loadingState = V.G.RESOLVE;
+                                    return !0;
+                                };
+                                const prefersLrclib = pulseSyncLrclib.prefersLyrics();
+                                if (prefersLrclib) {
+                                    const preferred = yield pulseSyncLrclib.resolveSynced(trackMeta);
+                                    if (isStaleRequest(requestToken, a)) return;
+                                    if (applyLrclibLyrics(preferred, 'resolved-preferred-lrclib')) return;
+                                }
+                                try {
+                                    if (trackMeta?.hasSyncLyrics) {
+                                        const nativeLyrics = yield i.getLyrics(oT((0, D._$)(e).config, a, o.LRC));
+                                        if (isStaleRequest(requestToken, a)) return;
+                                        if (!nativeLyrics?.downloadUrl) throw nativeError;
+                                        const lines = yield t.downloadSyncLyrics(nativeLyrics.downloadUrl, requestToken, a);
+                                        if (isStaleRequest(requestToken, a)) return;
+                                        if (!lines?.length || pulseSyncLrclib.isPlaceholderSynced(lines)) throw nativeError;
+                                        e.major = oh(nativeLyrics.major);
+                                        e.externalLyricId = nativeLyrics.externalLyricId;
+                                        e.lyricId = nativeLyrics.lyricId;
+                                        e.writers = (0, D.wg)(nativeLyrics.writers || []);
+                                        e.lines = (0, D.wg)(lines);
+                                        pulseSyncLrclib.logSyncPrefetch('trigger-from-getData', {
+                                            reason: 'resolved-native',
+                                            trackId: a,
+                                        });
+                                        e.loadingState = V.G.RESOLVE;
+                                        return;
+                                    }
+                                    throw nativeError;
+                                } catch (error) {
+                                    nativeError = error;
+                                }
+                                // for PulseSync: END resolve synchronized lyrics using the selected native or LRCLIB provider
+                                // for PulseSync: BEGIN apply LRCLIB synchronized lyrics fallback or reject the request
+                                if (pulseSyncLrclib.hasSyncedNoResult(a))
+                                    pulseSyncLrclib.logSyncPrefetch('fallback-skip', {
+                                        reason: 'no-result-cached',
+                                        trackId: String(a),
+                                    });
+                                const fallback = prefersLrclib ? null : yield pulseSyncLrclib.resolveSynced(trackMeta);
+                                if (isStaleRequest(requestToken, a)) return;
+                                if (applyLrclibLyrics(fallback, 'resolved-lrclib')) return;
+                                e.loadingState = V.G.REJECT;
+                                pulseSyncLrclib.logSyncPrefetch('trigger-from-getData', {
+                                    reason: 'reject-no-fallback',
+                                    trackId: a,
+                                });
+                                l.error(nativeError);
+                                // for PulseSync: END apply LRCLIB synchronized lyrics fallback or reject the request
+                            }),
+                            // for PulseSync: BEGIN pass request identity into synchronized lyric downloads
+                            downloadSyncLyrics: (0, D.L3)(function* (t, requestToken, trackId) {
                                 let { prefixlessResource: a } = (0, D._$)(e),
                                     i = yield a.getLyricsText(t);
-                                e.lines = (0, D.wg)(
-                                    ((e) => {
-                                        try {
-                                            return (
-                                                ((e) => {
-                                                    if ('string' != typeof e) throw TypeError('expect first argument to be a string');
-                                                    let t = e.split('\n'),
-                                                        a = /\[(\d*:\d*\.?\d*)\]/,
-                                                        i = new RegExp(a.source + /(.+)/.source),
-                                                        r = [],
-                                                        l = [],
-                                                        n = { scripts: [] };
-                                                    for (let e = 0; e < t.length; e++) {
-                                                        let a = t[e];
-                                                        if (a && !1 === i.test(a)) r.push(a);
-                                                        else break;
-                                                    }
-                                                    (r.reduce((e, t) => {
-                                                        let a = t.trim().slice(1, -1).split(': '),
-                                                            i = a[0],
-                                                            r = a[1];
-                                                        return (void 0 !== i && (e[i] = r), e);
-                                                    }, n),
-                                                        t.splice(0, r.length));
-                                                    let s = new RegExp(''.concat(i.source, '|').concat(a.source));
-                                                    t = t.filter((e) => e && s.test(e));
-                                                    for (let e = 0, r = t.length; e < r; e++) {
-                                                        let n = t[e],
-                                                            s = e + 1 < r ? t[e + 1] : null;
-                                                        if (n) {
-                                                            let e = i.exec(n),
-                                                                t = s ? a.exec(s) : null;
-                                                            if (e) {
-                                                                let [, a, i] = e,
-                                                                    r = null == t ? void 0 : t[1];
-                                                                a && l.push({ start: oA(a), text: i || '', end: oA(r) });
-                                                            }
-                                                        }
-                                                    }
-                                                    return ((n.scripts = l), n);
-                                                })(e).scripts || []
-                                            ).map((e) => {
-                                                let { start: t, end: a, text: i } = e;
-                                                return (0, D.wg)({ text: i.trim(), fromSec: t, toSec: a });
-                                            });
-                                        } catch (e) {
-                                            return [];
-                                        }
-                                    })(i),
-                                );
+                                // for PulseSync: BEGIN ignore stale downloads and parse synchronized lyrics with word timing
+                                if (trackId != null && String(e.currentTrackId) !== String(trackId)) return null;
+                                if (typeof requestToken === 'number' && requestToken !== e.requestToken) return null;
+                                return pulseSyncLrclib.parseLrc(i);
+                                // for PulseSync: END ignore stale downloads and parse synchronized lyrics with word timing
                             }),
+                            // for PulseSync: END pass request identity into synchronized lyric downloads
                             sendViews: (0, D.L3)(function* (t) {
                                 let { contextId: a, contextType: i } = t,
-                                    { lyricViewsResource: r, modelActionsLogger: l } = (0, D._$)(e);
+                                    { lyricViewsResource: l, modelActionsLogger: r } = (0, D._$)(e);
                                 if (e.loadingState === V.G.RESOLVE)
                                     try {
                                         if (!e.major || !e.lyricId || !e.externalLyricId || !e.currentTrackId) return;
-                                        (yield r.sendViews({
+                                        (yield l.sendViews({
                                             lyricViews: [
                                                 {
                                                     id: (0, oK.A)(),
@@ -11349,14 +12447,27 @@
                                         }),
                                             (e.hasLyricsViewed = !0));
                                     } catch (e) {
-                                        l.error(e);
+                                        r.error(e);
                                     }
                             }),
                         };
                         return t;
                     }),
+                // for PulseSync: END ported oC behavior
+                // for PulseSync: BEGIN ported oR behavior
                 oR = D.gK
-                    .compose(D.gK.model('FullscreenPlayer', { mode: D.gK.maybeNull(D.gK.enumeration(Object.values(op.u))), syncLyrics: oC, playQueue: oS }), nd.q)
+                    // for PulseSync: BEGIN track automatic hiding and restoration of fullscreen lyrics
+                    .compose(
+                        D.gK.model('FullscreenPlayer', {
+                            mode: D.gK.maybeNull(D.gK.enumeration(Object.values(op.u))),
+                            shouldRestoreSyncLyrics: D.gK.optional(D.gK.boolean, !1),
+                            lastAutoHiddenSyncTrackId: D.gK.maybeNull(D.gK.union(D.gK.string, D.gK.number)),
+                            syncLyrics: oC,
+                            playQueue: oS,
+                        }),
+                        nd.q,
+                    )
+                    // for PulseSync: END track automatic hiding and restoration of fullscreen lyrics
                     .views((e) => ({
                         get isSplitMode() {
                             return this.isPlayQueueMode || this.isSyncLyricsMode;
@@ -11364,7 +12475,19 @@
                         get isSyncLyricsMode() {
                             var t;
                             let { sonataState: a } = (0, P.M)(e);
-                            return e.mode === op.u.SYNC_LYRICS && !!(null == a || null == (t = a.entityMeta) ? void 0 : t.isSyncLyricsAvailable);
+                            // for PulseSync: BEGIN include fallback results in fullscreen lyrics availability
+                            const track = null == a ? void 0 : a.entityMeta;
+                            const trackId = track?.id;
+                            return (
+                                e.mode === op.u.SYNC_LYRICS &&
+                                Boolean(
+                                    track?.isSyncLyricsAvailable ||
+                                    track?.isSyncLyricsAvailableWithOfflineFeature ||
+                                    track?.hasSyncLyrics ||
+                                    (trackId && e.syncLyrics.hasLyricsForTrack(trackId)),
+                                )
+                            );
+                            // for PulseSync: END include fallback results in fullscreen lyrics availability
                         },
                         get isPlayQueueMode() {
                             return e.mode === op.u.PLAY_QUEUE;
@@ -11374,17 +12497,65 @@
                         let t = {
                             setMode(t) {
                                 e.mode = t;
+                                // for PulseSync: BEGIN clear automatic lyrics restoration when changing fullscreen mode
+                                if (t !== op.u.SYNC_LYRICS) {
+                                    e.shouldRestoreSyncLyrics = !1;
+                                    e.lastAutoHiddenSyncTrackId = null;
+                                }
+                                // for PulseSync: END clear automatic lyrics restoration when changing fullscreen mode
                             },
                             showFullscreenPlayerModal() {
                                 (e.syncLyrics.setInvisible(), e.open());
                             },
                             showSyncLyrics() {
-                                ((e.mode = op.u.SYNC_LYRICS), e.syncLyrics.setVisible(), e.isOpened || e.open());
+                                // for PulseSync: BEGIN open and load synchronized lyrics for the current track
+                                e.shouldRestoreSyncLyrics = !1;
+                                e.lastAutoHiddenSyncTrackId = null;
+                                e.mode = op.u.SYNC_LYRICS;
+                                const { sonataState } = (0, P.M)(e);
+                                const trackId = sonataState?.entityMeta?.id;
+                                e.syncLyrics.setVisible();
+                                if (trackId && !e.syncLyrics.hasLyricsForTrack(trackId) && !e.syncLyrics.isLoadingForTrack(trackId)) e.syncLyrics.getData(trackId);
+                                e.isOpened || e.open();
+                                // for PulseSync: END open and load synchronized lyrics for the current track
                             },
+                            // for PulseSync: BEGIN automatically hide and restore fullscreen synchronized lyrics
                             hideSyncLyrics() {
-                                ((e.mode = null), e.syncLyrics.setInvisible());
+                                e.shouldRestoreSyncLyrics = !1;
+                                e.lastAutoHiddenSyncTrackId = null;
+                                e.mode = null;
+                                e.syncLyrics.setInvisible();
                             },
+                            autoHideSyncLyrics(trackId) {
+                                if (e.mode === op.u.SYNC_LYRICS) {
+                                    e.shouldRestoreSyncLyrics = !0;
+                                    e.lastAutoHiddenSyncTrackId = trackId == null ? null : String(trackId);
+                                    e.mode = null;
+                                    e.syncLyrics.setInvisible();
+                                }
+                            },
+                            restoreSyncLyricsForTrack(trackId) {
+                                const currentTrackId = trackId == null ? null : String(trackId);
+                                const hiddenTrackId = e.lastAutoHiddenSyncTrackId == null ? null : String(e.lastAutoHiddenSyncTrackId);
+                                if (!e.shouldRestoreSyncLyrics || !currentTrackId || currentTrackId === hiddenTrackId) return;
+                                if (!e.isOpened || !e.syncLyrics.hasLyricsForTrack(currentTrackId)) {
+                                    if (!e.isOpened) {
+                                        e.shouldRestoreSyncLyrics = !1;
+                                        e.lastAutoHiddenSyncTrackId = null;
+                                    }
+                                    return;
+                                }
+                                e.shouldRestoreSyncLyrics = !1;
+                                e.lastAutoHiddenSyncTrackId = null;
+                                e.mode = op.u.SYNC_LYRICS;
+                                e.syncLyrics.setVisible();
+                            },
+                            // for PulseSync: END automatically hide and restore fullscreen synchronized lyrics
                             showPlayQueue() {
+                                // for PulseSync: BEGIN clear automatic synchronized lyrics restoration state
+                                e.shouldRestoreSyncLyrics = !1;
+                                e.lastAutoHiddenSyncTrackId = null;
+                                // for PulseSync: END clear automatic synchronized lyrics restoration state
                                 ((e.mode = op.u.PLAY_QUEUE), e.playQueue.setVisible(), e.isOpened || e.open());
                             },
                             hidePlayQueue() {
@@ -11399,10 +12570,15 @@
                             },
                             reset() {
                                 e.mode = null;
+                                // for PulseSync: BEGIN clear automatic synchronized lyrics restoration state
+                                e.shouldRestoreSyncLyrics = !1;
+                                e.lastAutoHiddenSyncTrackId = null;
+                                // for PulseSync: END clear automatic synchronized lyrics restoration state
                             },
                         };
                         return t;
                     }),
+                // for PulseSync: END ported oR behavior
                 ok = D.gK.model('QualitySettings', { modal: nd.q });
             var oD = a(67960);
             let oP = D.gK.model('UtmLink', {
@@ -11531,12 +12707,7 @@
                             openArtistTrailer(a) {
                                 let { sonataState: i } = (0, P.M)(e);
                                 t.isTrailerActive(ow.H.ARTIST, a) ||
-                                    (t.reset(),
-                                    (e.variant = ow.H.ARTIST),
-                                    (e.id = a),
-                                    (e.sonataStatusBeforeTrailerStart = i.status),
-                                    e.modal.open(),
-                                    t.getArtistTrailer(a));
+                                    (t.reset(), (e.variant = ow.H.ARTIST), (e.id = a), (e.sonataStatusBeforeTrailerStart = i.status), e.modal.open(), t.getArtistTrailer(a));
                             },
                             openAlbumTrailer(a) {
                                 let { sonataState: i } = (0, P.M)(e);
@@ -11561,12 +12732,7 @@
                             openTrackTrailer(a) {
                                 let { sonataState: i } = (0, P.M)(e);
                                 t.isTrailerActive(ow.H.TRACK, a) ||
-                                    (t.reset(),
-                                    (e.variant = ow.H.TRACK),
-                                    (e.id = a),
-                                    (e.sonataStatusBeforeTrailerStart = i.status),
-                                    e.modal.open(),
-                                    t.getTrackTrailer(a));
+                                    (t.reset(), (e.variant = ow.H.TRACK), (e.id = a), (e.sonataStatusBeforeTrailerStart = i.status), e.modal.open(), t.getTrackTrailer(a));
                             },
                             getArtistTrailer: (0, D.L3)(function* (a) {
                                 let { artistsResource: i } = (0, D._$)(e);
@@ -11631,12 +12797,7 @@
                                             e.loadingState = V.G.REJECT;
                                             return;
                                         }
-                                        let {
-                                            playlist: l,
-                                            trailer: n,
-                                            shareable: s,
-                                            personalColor: o,
-                                        } = yield i.getPlaylistTrailer({ userId: t, playlistKind: Number(r) });
+                                        let { playlist: l, trailer: n, shareable: s, personalColor: o } = yield i.getPlaylistTrailer({ userId: t, playlistKind: Number(r) });
                                         (n.tracks && (e.tracks = (0, D.wg)(n.tracks.map((e) => oO(e, { isSmartPreview: !0 })))),
                                             n.title && (e.title = n.title),
                                             s && (e.shareable = s),
@@ -11917,6 +13078,19 @@
             !(function (e) {
                 ((e.CLICK = 'CLICK'), (e.VIEW = 'VIEW'));
             })(g || (g = {}));
+            // for PulseSync: BEGIN native pulseSyncVibeSettingItem helper
+            let pulseSyncVibeSettingItem = {
+                id: 'setting',
+                type: oY.D.SETTING,
+                style: oq.y.CONTROL,
+                data: {
+                    title: 'Настроить Мою волну',
+                    cover: {
+                        uri: 'avatars.mds.yandex.net/get-music-misc/30221/img.6a02b79f69c75168250b2889/%%',
+                    },
+                },
+            };
+            // for PulseSync: END native pulseSyncVibeSettingItem helper
             let oH = D.gK
                     .model('BaseWheelItem', {
                         id: D.gK.string,
@@ -11979,8 +13153,15 @@
                 o3 = D.gK.model('Setting', { title: D.gK.string, cover: eG.$ }).actions((e) => ({ getKey: (t) => ''.concat(t, '_').concat(e.title) })),
                 o2 = oH.props({ type: D.gK.literal(oY.D.SETTING), data: o3 }),
                 o4 = oH.props({ type: D.gK.literal(oY.D.WAVE), data: eH.G }),
-                o5 = (e, t) =>
-                    e.items
+                // for PulseSync: BEGIN ported o5 behavior
+                o5 = (e, t) => {
+                    let pulseSyncItems = e.items;
+                    if (window.nativeSettings?.get?.('modSettings.vibeAnimationEnhancement.forceOldSettingsInWheel') ?? false) {
+                        pulseSyncItems = pulseSyncItems.filter((item) => item.type !== oY.D.SETTING);
+                        const firstItem = pulseSyncItems.shift();
+                        pulseSyncItems = firstItem ? [firstItem, pulseSyncVibeSettingItem, ...pulseSyncItems] : [pulseSyncVibeSettingItem];
+                    }
+                    return pulseSyncItems
                         .map((e, a) => {
                             try {
                                 var i, r, l, n, s;
@@ -12045,7 +13226,9 @@
                                 return (null == t || t.error('[Wheel] Item parse error', { error: a, item: e }), null);
                             }
                         })
-                        .filter((e) => null !== e),
+                        .filter((e) => null !== e);
+                },
+                // for PulseSync: END ported o5 behavior
                 o7 = D.gK.union(o4, oz, oZ, o1, o2),
                 o6 = D.gK
                     .compose(
@@ -12079,8 +13262,7 @@
                                 let t = await e.feedbacksStore.getFeedbacks();
                                 return { feedbacks: t.map((e) => e.feedback), persistentFeedbackKeys: t.map((e) => e.feedbackKey) };
                             },
-                            r = async () =>
-                                e.isPersistentFeedbacksAvailable ? i() : { feedbacks: 0 === t.size ? [] : Array.from(t.values()), persistentFeedbackKeys: [] },
+                            r = async () => (e.isPersistentFeedbacksAvailable ? i() : { feedbacks: 0 === t.size ? [] : Array.from(t.values()), persistentFeedbackKeys: [] }),
                             l = (a) => {
                                 if ((t.clear(), a.persistentFeedbackKeys.length > 0)) {
                                     var i;
@@ -12144,9 +13326,7 @@
                                 let g = yield r();
                                 try {
                                     let t = yield o.wheelNew({ context: i, feedbacks: g.feedbacks });
-                                    if (
-                                        (l(g), (e.wheelId = t.wheelId), (e.items = (0, D.wg)(o5(t, d))), (e.activeIndex = 1), (e.lastRequestId = s), 0 === e.items.length)
-                                    )
+                                    if ((l(g), (e.wheelId = t.wheelId), (e.items = (0, D.wg)(o5(t, d))), (e.activeIndex = 1), (e.lastRequestId = s), 0 === e.items.length))
                                         throw Error('Empty response');
                                     e.loadingState = V.G.RESOLVE;
                                 } catch (t) {
@@ -13593,6 +14773,7 @@
                         e.trackId = null;
                     },
                 })),
+                // for PulseSync: BEGIN ported d5 behavior
                 d5 = D.gK
                     .compose(
                         D.gK.model('TrackLyrics', {
@@ -13609,6 +14790,12 @@
                         }),
                         el.X,
                     )
+                    // for PulseSync: BEGIN lyrics request generation and preference subscription state
+                    .volatile(() => ({
+                        requestToken: 0,
+                        lrclibPreferenceCleanup: null,
+                    }))
+                    // for PulseSync: END lyrics request generation and preference subscription state
                     .views((e) => ({
                         get writersNames() {
                             return e.writers.join(', ');
@@ -13617,47 +14804,174 @@
                             return 0 !== e.writers.length;
                         },
                         get isShimmerVisible() {
-                            return e.isLoading || e.isRejected;
+                            // for PulseSync: BEGIN suppress loading shimmer for expected lyrics-unavailable results
+                            return e.isLoading || (e.isRejected && e.hasError);
+                            // for PulseSync: END suppress loading shimmer for expected lyrics-unavailable results
                         },
                         get shouldShowErrorNotification() {
                             return e.isRejected && e.hasError;
                         },
                     }))
                     .actions((e) => {
+                        // for PulseSync: BEGIN plain-text lyrics request identity and expected-error checks
+                        const isStaleRequest = (requestToken, trackId) => requestToken !== e.requestToken || String(e.currentTrackId) !== String(trackId);
+                        const isTrackForId = (track, trackId, sourceTrackId) =>
+                            Boolean(
+                                track &&
+                                trackId != null &&
+                                ((track.id != null && String(track.id) === String(trackId)) || (sourceTrackId != null && String(sourceTrackId) === String(trackId))),
+                            );
+                        const isLyricsUnavailableError = (error) => error?.message === 'Lyrics are not available';
+                        // for PulseSync: END plain-text lyrics request identity and expected-error checks
                         let t = {
+                            // for PulseSync: BEGIN reload plain-text lyrics when provider preference changes
+                            afterCreate() {
+                                e.lrclibPreferenceCleanup = window.musicDesktop?.pulsesync.settings.onChange?.((key) => {
+                                    if (key !== 'modSettings.lrclib.preferLrclib') return;
+                                    e.reloadForLrclibPreference();
+                                });
+                            },
+                            beforeDestroy() {
+                                e.lrclibPreferenceCleanup?.();
+                                e.lrclibPreferenceCleanup = null;
+                            },
+                            reloadForLrclibPreference() {
+                                if (e.currentTrackId == null) return;
+                                const trackId = e.currentTrackId;
+                                e.loadingState = V.G.IDLE;
+                                void e.getLyrics(trackId);
+                            },
+                            // for PulseSync: END reload plain-text lyrics when provider preference changes
                             setTrack(t) {
-                                e.track = (0, D.wg)({ ...(0, nh.HO)(t) });
+                                // for PulseSync: BEGIN reset plain-text lyric state when the track changes
+                                const nextTrackId = t?.id;
+                                const changed =
+                                    (nextTrackId != null && String(nextTrackId) !== String(e.track?.id)) ||
+                                    (nextTrackId != null && e.currentTrackId != null && String(nextTrackId) !== String(e.currentTrackId));
+                                if (changed) {
+                                    pulseSyncLrclib.setCurrentTrack(nextTrackId);
+                                    e.requestToken += 1;
+                                    e.currentTrackId = null;
+                                    e.lyrics = null;
+                                    e.major = null;
+                                    e.externalLyricId = null;
+                                    e.lyricId = null;
+                                    e.hasError = !1;
+                                    e.writers = (0, D.wg)([]);
+                                    e.loadingState = V.G.IDLE;
+                                }
+                                e.trackId = nextTrackId;
+                                e.track = (0, D.wg)({
+                                    ...(0, nh.HO)(t),
+                                });
+                                // for PulseSync: END reset plain-text lyric state when the track changes
                             },
                             resetShouldShowError() {
                                 e.hasError = !1;
                             },
                             getLyrics: (0, D.L3)(function* (a) {
-                                let { config: i, tracksResource: r, modelActionsLogger: l } = (0, D._$)(e);
-                                if (e.loadingState !== V.G.PENDING && e.currentTrackId !== a)
-                                    try {
-                                        ((e.loadingState = V.G.PENDING), (e.currentTrackId = a));
-                                        let { downloadUrl: l, major: n, externalLyricId: s, lyricId: d, writers: g } = yield r.getLyrics(oT(i, a, o.TEXT));
-                                        ((e.major = oh(n)),
-                                            (e.externalLyricId = s),
-                                            (e.lyricId = d),
-                                            (e.writers = (0, D.wg)(g || [])),
-                                            yield t.downloadLyrics(l),
-                                            (e.loadingState = V.G.RESOLVE));
-                                    } catch (t) {
-                                        ((e.loadingState = V.G.REJECT), (e.currentTrackId = null), (e.hasError = !0), e.modal.isOpened && e.modal.close(), l.error(t));
-                                    }
+                                // for PulseSync: BEGIN resolve plain-text lyrics using the selected native or LRCLIB provider
+                                let { tracksResource: i, modelActionsLogger: l } = (0, D._$)(e);
+                                const sameTrack = e.currentTrackId != null && String(e.currentTrackId) === String(a);
+                                if (!a || (sameTrack && (e.isLoading || e.isResolved))) return;
+                                pulseSyncLrclib.setCurrentTrack(a);
+                                const requestToken = ++e.requestToken;
+                                let nativeLyricsFound = !1;
+                                let nativeError = new Error('Lyrics are not available');
+                                e.loadingState = V.G.PENDING;
+                                e.currentTrackId = a;
+                                e.lyrics = null;
+                                e.major = null;
+                                e.externalLyricId = null;
+                                e.lyricId = null;
+                                e.hasError = !1;
+                                e.writers = (0, D.wg)([]);
+                                const { sonataState } = (0, P.M)(e);
+                                const entityTrack = sonataState?.entityMeta;
+                                const track = isTrackForId(e.track, a, e.trackId) ? e.track : isTrackForId(entityTrack, a) ? entityTrack : null;
+                                const applyLrclibLyrics = (result) => {
+                                    if (!result?.lyrics) return !1;
+                                    e.major = oh(result.provider);
+                                    e.externalLyricId = result.externalLyricId;
+                                    e.lyricId = null;
+                                    e.writers = (0, D.wg)(result.writers || []);
+                                    e.lyrics = result.lyrics;
+                                    e.hasError = !1;
+                                    e.loadingState = V.G.RESOLVE;
+                                    return !0;
+                                };
+                                const prefersLrclib = pulseSyncLrclib.prefersLyrics();
+                                if (prefersLrclib) {
+                                    const preferred = yield pulseSyncLrclib.resolvePlain(track);
+                                    if (isStaleRequest(requestToken, a)) return;
+                                    if (applyLrclibLyrics(preferred)) return;
+                                }
+                                try {
+                                    if (track?.isLyricsAvailable === !1 || track?.hasLyrics === !1) throw nativeError;
+                                    const nativeLyrics = yield i.getLyrics(oT((0, D._$)(e).config, a, o.TEXT));
+                                    if (isStaleRequest(requestToken, a)) return;
+                                    if (!nativeLyrics?.downloadUrl) throw nativeError;
+                                    nativeLyricsFound = !0;
+                                    const lyrics = yield t.downloadLyrics(nativeLyrics.downloadUrl, requestToken, a);
+                                    if (isStaleRequest(requestToken, a)) return;
+                                    if (!lyrics || pulseSyncLrclib.isPlaceholderText(lyrics)) throw nativeError;
+                                    e.major = oh(nativeLyrics.major);
+                                    e.externalLyricId = nativeLyrics.externalLyricId;
+                                    e.lyricId = nativeLyrics.lyricId;
+                                    e.writers = (0, D.wg)(nativeLyrics.writers || []);
+                                    e.lyrics = lyrics;
+                                    e.loadingState = V.G.RESOLVE;
+                                    return;
+                                } catch (error) {
+                                    nativeError = error;
+                                }
+                                // for PulseSync: END resolve plain-text lyrics using the selected native or LRCLIB provider
+                                // for PulseSync: BEGIN apply plain-text fallback and suppress expected unavailable errors
+                                if (isStaleRequest(requestToken, a)) return;
+                                if (nativeLyricsFound) {
+                                    e.loadingState = V.G.REJECT;
+                                    e.hasError = !1;
+                                    e.modal.isOpened && e.modal.close();
+                                    l.error(nativeError);
+                                    return;
+                                }
+                                const fallback = prefersLrclib ? null : yield pulseSyncLrclib.resolvePlain(track);
+                                if (isStaleRequest(requestToken, a)) return;
+                                if (applyLrclibLyrics(fallback)) return;
+                                e.loadingState = V.G.REJECT;
+                                e.hasError = !isLyricsUnavailableError(nativeError);
+                                e.modal.isOpened && e.modal.close();
+                                if (e.hasError) l.error(nativeError);
+                                // for PulseSync: END apply plain-text fallback and suppress expected unavailable errors
                             }),
-                            downloadLyrics: (0, D.L3)(function* (t) {
+                            // for PulseSync: BEGIN pass request identity into plain-text lyric downloads
+                            downloadLyrics: (0, D.L3)(function* (t, requestToken, trackId) {
                                 let { prefixlessResource: a } = (0, D._$)(e);
-                                e.lyrics = yield a.getLyricsText(t);
+                                // for PulseSync: BEGIN fall back to fetch and reject stale plain-text lyric downloads
+                                let lyrics;
+                                try {
+                                    lyrics = yield a.getLyricsText(t);
+                                } catch (error) {
+                                    if (typeof fetch === 'undefined') throw error;
+                                    const response = yield fetch(t, {
+                                        credentials: 'omit',
+                                    });
+                                    if (!response.ok) throw error;
+                                    lyrics = yield response.text();
+                                }
+                                if (trackId != null && String(e.currentTrackId) !== String(trackId)) return null;
+                                if (typeof requestToken === 'number' && requestToken !== e.requestToken) return null;
+                                return lyrics;
+                                // for PulseSync: END fall back to fetch and reject stale plain-text lyric downloads
                             }),
+                            // for PulseSync: END pass request identity into plain-text lyric downloads
                             sendViews: (0, D.L3)(function* (t) {
                                 let { trackId: a, albumId: i } = t,
-                                    { lyricViewsResource: r, modelActionsLogger: l } = (0, D._$)(e);
+                                    { lyricViewsResource: l, modelActionsLogger: r } = (0, D._$)(e);
                                 if (e.loadingState === V.G.RESOLVE)
                                     try {
                                         if (!e.major || !e.lyricId || !e.externalLyricId || !e.currentTrackId) return;
-                                        yield r.sendViews({
+                                        yield l.sendViews({
                                             lyricViews: [
                                                 {
                                                     id: (0, oK.A)(),
@@ -13671,12 +14985,13 @@
                                             ],
                                         });
                                     } catch (e) {
-                                        l.error(e);
+                                        r.error(e);
                                     }
                             }),
                         };
                         return t;
                     });
+            // for PulseSync: END ported d5 behavior
             var d7 = a(68376),
                 d6 = a(51235);
             !(function (e) {
@@ -13687,85 +15002,144 @@
                 })({}),
                 d9 = a(32932);
             (p || (p = {})).TOO_MANY_FILES = 'TOO_MANY_FILES';
-            let ge = D.gK
-                .model('TrackUgcUploadModel', {
-                    loadingState: D.gK.enumeration(Object.values(d9.p)),
-                    errorReason: D.gK.maybeNull(D.gK.enumeration(Object.values(d8))),
-                    playlistKind: D.gK.number,
-                    trackId: D.gK.maybeNull(D.gK.string),
-                    uploadUrl: D.gK.maybeNull(D.gK.string),
-                })
-                .volatile(() => ({ file: null, abortController: null }))
-                .actions((e) => {
-                    let t = {
-                        setFile(t) {
-                            e.file = t;
-                        },
-                        getUploadUrl: (0, D.L3)(function* () {
-                            if (!(0, D._n)(e)) return;
-                            let { loaderResource: t, modelActionsLogger: a } = (0, D._$)(e),
-                                { user: i } = (0, P.M)(e);
-                            if (![d9.p.IDLE, d9.p.REJECT].includes(e.loadingState)) return;
-                            e.loadingState = d9.p.PREPARE;
-                            let r = i.account.data.uid;
-                            if (r)
-                                try {
-                                    var l;
-                                    let a = null == (l = e.file) ? void 0 : l.name,
-                                        i = yield t.getUploadUrl({ playlistId: ''.concat(r, ':').concat(e.playlistKind), uid: r, path: a });
-                                    if (i && 'result' in i && i.result === p.TOO_MANY_FILES) {
-                                        ((e.loadingState = d9.p.REJECT), (e.errorReason = d8.TOO_MANY_FILES));
+            // for PulseSync: BEGIN native getPulseSyncUploadTimeout helper
+            const getPulseSyncUploadTimeout = (e) => Math.min(12e4, Math.max(15e3, Math.ceil(((null == e ? void 0 : e.size) || 0) / 262144) * 1e3 + 5e3));
+            // for PulseSync: END native getPulseSyncUploadTimeout helper
+            let // for PulseSync: BEGIN ported ge behavior
+                ge = D.gK
+                    .model('TrackUgcUploadModel', {
+                        loadingState: D.gK.enumeration(Object.values(d9.p)),
+                        errorReason: D.gK.maybeNull(D.gK.enumeration(Object.values(d8))),
+                        playlistKind: D.gK.number,
+                        trackId: D.gK.maybeNull(D.gK.string),
+                        uploadUrl: D.gK.maybeNull(D.gK.string),
+                    })
+                    .volatile(() => ({
+                        file: null,
+                        abortController: null,
+                    }))
+                    .actions((e) => {
+                        let t = {
+                            setFile(t) {
+                                e.file = t;
+                            },
+                            // for PulseSync: BEGIN bound renderer upload URL requests and cancellation
+                            getUploadUrl: (0, D.L3)(function* () {
+                                if (!(0, D._n)(e)) return;
+                                let { loaderResource: t, modelActionsLogger: a } = (0, D._$)(e),
+                                    { user: i } = (0, P.M)(e);
+                                if (![d9.p.IDLE, d9.p.REJECT].includes(e.loadingState)) return;
+                                e.loadingState = d9.p.PREPARE;
+                                let r = i.account.data.uid;
+                                if (r)
+                                    try {
+                                        var l;
+                                        // for PulseSync: BEGIN bound upload URL requests with timeout and cancellation
+                                        let a = null == (l = e.file) ? void 0 : l.name,
+                                            i,
+                                            uploadUrlController = new AbortController(),
+                                            uploadUrlTimeout = setTimeout(() => uploadUrlController.abort(), 30000);
+                                        try {
+                                            e.abortController = uploadUrlController;
+                                            i = yield t.getUploadUrl(
+                                                {
+                                                    playlistId: ''.concat(r, ':').concat(e.playlistKind),
+                                                    uid: r,
+                                                    path: a,
+                                                },
+                                                { signal: uploadUrlController.signal },
+                                            );
+                                        } finally {
+                                            clearTimeout(uploadUrlTimeout);
+                                        }
+                                        // for PulseSync: END bound upload URL requests with timeout and cancellation
+                                        // for PulseSync: BEGIN stop upload URL handling when the import was cancelled
+                                        if (!(0, D._n)(e) || e.loadingState === d9.p.CANCELLED) return;
+                                        // for PulseSync: END stop upload URL handling when the import was cancelled
+                                        if (i && 'result' in i && i.result === p.TOO_MANY_FILES) {
+                                            ((e.loadingState = d9.p.REJECT), (e.errorReason = d8.TOO_MANY_FILES));
+                                            return;
+                                        }
+                                        if (i && 'post-target' in i && 'ugc-track-id' in i) {
+                                            ((e.uploadUrl = i['post-target']), (e.trackId = i['ugc-track-id']));
+                                            return;
+                                        }
+                                        ((e.errorReason = d8.UNKNOWN_ERROR), (e.loadingState = d9.p.REJECT));
+                                        return;
+                                    } catch (t) {
+                                        if (!(0, D._n)(e) || e.loadingState === d9.p.CANCELLED) return;
+                                        ((e.loadingState = d9.p.REJECT), a.error(t));
                                         return;
                                     }
-                                    if (i && 'post-target' in i && 'ugc-track-id' in i) {
-                                        ((e.uploadUrl = i['post-target']), (e.trackId = i['ugc-track-id']));
+                            }),
+                            // for PulseSync: END bound renderer upload URL requests and cancellation
+                            // for PulseSync: BEGIN bound renderer file uploads and cancellation
+                            uploadFile: (0, D.L3)(function* () {
+                                if (!(0, D._n)(e)) return;
+                                let { prefixlessResource: t, modelActionsLogger: a } = (0, D._$)(e);
+                                if (e.loadingState === d9.p.PREPARE && e.uploadUrl && e.file) {
+                                    let i = getPulseSyncUploadTimeout(e.file),
+                                        l = !1;
+                                    e.loadingState = d9.p.UPLOADING;
+                                    try {
+                                        let a = new FormData();
+                                        a.append('file', e.file);
+                                        let r = new AbortController(),
+                                            s = r.signal,
+                                            o = setTimeout(() => {
+                                                ((l = !0), r.abort());
+                                            }, i);
+                                        try {
+                                            ((e.abortController = r),
+                                                yield t.uploadFile(
+                                                    {
+                                                        url: e.uploadUrl,
+                                                        formData: a,
+                                                    },
+                                                    {
+                                                        signal: s,
+                                                    },
+                                                ));
+                                            if (!(0, D._n)(e) || e.loadingState === d9.p.CANCELLED) return;
+                                            e.loadingState = d9.p.PROCESSING;
+                                        } finally {
+                                            clearTimeout(o);
+                                        }
+                                        return;
+                                    } catch (t) {
+                                        if (!(0, D._n)(e) || e.loadingState === d9.p.CANCELLED) return;
+                                        ((e.errorReason = d8.UNKNOWN_ERROR), (e.loadingState = d9.p.REJECT), a.error(l ? new Error(`Upload timed out after ${i} ms`) : t));
                                         return;
                                     }
-                                    ((e.errorReason = d8.UNKNOWN_ERROR), (e.loadingState = d9.p.REJECT));
-                                    return;
-                                } catch (t) {
-                                    ((e.loadingState = d9.p.REJECT), a.error(t));
-                                    return;
                                 }
-                        }),
-                        uploadFile: (0, D.L3)(function* () {
-                            if (!(0, D._n)(e)) return;
-                            let { prefixlessResource: t, modelActionsLogger: a } = (0, D._$)(e);
-                            if (e.loadingState === d9.p.PREPARE && e.uploadUrl && e.file) {
-                                e.loadingState = d9.p.UPLOADING;
-                                try {
-                                    let a = new FormData();
-                                    a.append('file', e.file);
-                                    let i = new AbortController(),
-                                        r = i.signal;
-                                    ((e.abortController = i), yield t.uploadFile({ url: e.uploadUrl, formData: a }, { signal: r }), (e.loadingState = d9.p.PROCESSING));
-                                    return;
-                                } catch (t) {
-                                    ((e.loadingState = d9.p.REJECT), a.error(t));
-                                    return;
-                                }
-                            }
-                        }),
-                        runUpload: (0, D.L3)(function* () {
-                            (0, D._n)(e) && (yield t.getUploadUrl(), e.loadingState !== d9.p.REJECT && (yield t.uploadFile()));
-                        }),
-                        retryUpload() {
-                            if ((this.reset(), !(0, D._n)(e))) return;
-                            let { ugcUploadCenter: t } = (0, P.M)(e);
-                            t.runUploadTracksQueue();
-                        },
-                        abortUpload() {
-                            var t;
-                            if (((e.loadingState = d9.p.CANCELLED), null == (t = e.abortController) || t.abort(), !(0, D._n)(e))) return;
-                            let { ugcUploadCenter: a } = (0, P.M)(e);
-                            a.clearCancelledUploads();
-                        },
-                        reset() {
-                            ((e.loadingState = d9.p.IDLE), (e.trackId = null), (e.uploadUrl = null), (e.abortController = null));
-                        },
-                    };
-                    return t;
-                });
+                            }),
+                            // for PulseSync: END bound renderer file uploads and cancellation
+                            runUpload: (0, D.L3)(function* () {
+                                // for PulseSync: BEGIN avoid creating duplicate tracks through automatic upload retries
+                                if (!(0, D._n)(e)) return;
+                                yield t.getUploadUrl();
+                                if (!(0, D._n)(e) || e.loadingState === d9.p.CANCELLED) return;
+                                if (e.loadingState !== d9.p.REJECT) yield t.uploadFile();
+                                // for PulseSync: END avoid creating duplicate tracks through automatic upload retries
+                            }),
+                            retryUpload() {
+                                if ((this.reset(), !(0, D._n)(e))) return;
+                                let { ugcUploadCenter: t } = (0, P.M)(e);
+                                t.runUploadTracksQueue();
+                            },
+                            abortUpload() {
+                                var t;
+                                if (((e.loadingState = d9.p.CANCELLED), null == (t = e.abortController) || t.abort(), !(0, D._n)(e))) return;
+                                let { ugcUploadCenter: a } = (0, P.M)(e);
+                                a.clearCancelledUploads();
+                            },
+                            reset() {
+                                ((e.loadingState = d9.p.IDLE), (e.trackId = null), (e.uploadUrl = null), (e.abortController = null));
+                            },
+                        };
+                        return t;
+                    });
+            // for PulseSync: END ported ge behavior
             var gt = a(84985);
             let ga = D.gK.model('UgcUploadCenterNotificationsPairModel', { playlist: tV.$, type: D.gK.enumeration(Object.values(gt.u)) }),
                 gi = D.gK
@@ -15314,8 +16688,7 @@
                                                 (e.artistItems = (0, D.wg)(t.processSlidesResponse(r)))),
                                             (e.artistSlidesLoadingState = V.G.RESOLVE));
                                     } catch (t) {
-                                        (r.error(t),
-                                            e.artistSlidesLoadingState !== V.G.IDLE && ((e.artistSlidesLoadingState = V.G.REJECT), (e.artistItems = (0, D.wg)([]))));
+                                        (r.error(t), e.artistSlidesLoadingState !== V.G.IDLE && ((e.artistSlidesLoadingState = V.G.REJECT), (e.artistItems = (0, D.wg)([]))));
                                     }
                                 }
                             }),
@@ -15706,6 +17079,7 @@
                 u4 = a(3629);
             let u5 = (e, t) => (t ? e.get(nl.c.OverwrittenExperiments) : null),
                 u7 = new Set(Object.values(_.z)),
+                // for PulseSync: BEGIN ported u6 behavior
                 u6 = D.gK
                     .model('Experiments', {
                         loadingState: D.gK.enumeration(Object.values(V.G)),
@@ -15719,10 +17093,15 @@
                                 return u5(t, a.get(u4.yc));
                             },
                             getExperiment(a) {
-                                var i;
                                 let r = e.experiments[a],
-                                    l = t.getOverwrittenExperiments();
-                                return l && null != (i = l[a]) ? i : r;
+                                    // for PulseSync: BEGIN apply explicit experiment overrides before mod defaults
+                                    l = t.getOverwrittenExperiments(),
+                                    s = e.overwrittenExperiments,
+                                    n = s?.[a] ?? l?.[a];
+                                if (n != null) return n;
+                                let o = window.DEFAULT_MUSIC_EXPERIMENT_OVERRIDES?.()?.[a];
+                                return o != null ? { group: o, value: { title: o } } : r;
+                                // for PulseSync: END apply explicit experiment overrides before mod defaults
                             },
                             isExperimentActive(e) {
                                 var a, i;
@@ -15744,21 +17123,11 @@
                                     t.isExperimentEnabled(i) && a.push(i);
                                 return a;
                             },
-                            checkExperiment(t, a) {
-                                let i = e.experiments,
-                                    { containerStorage: r, clientSafeConfig: l } = (0, D._$)(e);
-                                return ((e, t) => {
-                                    let { containerStorage: a, experiments: i } = e;
-                                    return (e, r) => {
-                                        var l;
-                                        let n = null == i ? void 0 : i[e],
-                                            s = u5(a, t);
-                                        if (!s) return (null == n ? void 0 : n.group) === r;
-                                        let o = null == (l = s[e]) ? void 0 : l.group;
-                                        return o ? o === r : (null == n ? void 0 : n.group) === r;
-                                    };
-                                })({ containerStorage: r, experiments: i }, l.get(u4.yc))(t, a);
+                            // for PulseSync: BEGIN check the experiment group after applying mod overrides
+                            checkExperiment(e, a) {
+                                return t.getExperiment(e)?.group === a;
                             },
+                            // for PulseSync: END check the experiment group after applying mod overrides
                             isRejected: () => e.loadingState === V.G.REJECT,
                         };
                         return t;
@@ -15807,6 +17176,7 @@
                             },
                         };
                     });
+            // for PulseSync: END ported u6 behavior
             var u8 = a(79390);
             let u9 = (e) => (e ? { revision: e } : { allValuesRequired: !0 });
             var ce = (function (e) {
@@ -16286,9 +17656,7 @@
                         },
                         get offersPositionId() {
                             var s, o;
-                            return (
-                                (null == (s = e.acqOffer) ? void 0 : s.analyticData.positionId) || (null == (o = t.catalogCompositeOffer) ? void 0 : o.positionId) || ''
-                            );
+                            return (null == (s = e.acqOffer) ? void 0 : s.analyticData.positionId) || (null == (o = t.catalogCompositeOffer) ? void 0 : o.positionId) || '';
                         },
                         get tariffOffer() {
                             var d;
@@ -16384,9 +17752,7 @@
                             },
                             getOffersPositionIds(t) {
                                 var a, i, r;
-                                return (
-                                    (t && (null == (r = e.acqData) || null == (i = r.get(t)) || null == (a = i.offers) ? void 0 : a.map((e) => e.offersPositionId))) || []
-                                );
+                                return (t && (null == (r = e.acqData) || null == (i = r.get(t)) || null == (a = i.offers) ? void 0 : a.map((e) => e.offersPositionId))) || [];
                             },
                             getOffer(t, a) {
                                 var i;
@@ -16561,72 +17927,76 @@
                         };
                         return t;
                     }),
-                cW = D.gK.model('Root', {
-                    isRootModel: D.gK.optional(D.gK.literal(!0), !0),
-                    experiments: u6,
-                    user: uZ,
-                    forcedLogin: dc,
-                    freeAccess: gL,
-                    wizard: dn,
-                    collection: nt,
-                    disclaimersDictionary: u3,
-                    main: nS,
-                    settings: cj,
-                    currentClipInfo: dd,
-                    currentTrackInfo: d2,
-                    album: tr,
-                    artist: lc,
-                    library: co,
-                    sonataState: dZ,
-                    playlist: nw,
-                    albumCPA: G,
-                    slides: u$,
-                    vibe: ox,
-                    multivibe: dK,
-                    sharedVibe: dj,
-                    search: sp,
-                    vibeSettings: gc,
-                    pinsCollection: on,
-                    landingBlockEntities: s0,
-                    contextMenuTrackPlaylists: d1,
-                    contextMenuAddTracksToPlaylist: dI,
-                    createPlaylist: g_,
-                    location: cd,
-                    nonMusic: nT,
-                    disclaimerModalState: u1,
-                    communication: sx,
-                    trailer: oB,
-                    modals: s8,
-                    landing: rH,
-                    landingSdkModel: s3,
-                    fullscreenPlayer: oR,
-                    freePlayerAccess: om,
-                    fullscreenVideoPlayer: oX,
-                    releaseNotes: du,
-                    trackComplaint: d4,
-                    trackLyrics: d5,
-                    ugcUploadCenter: gl,
-                    paymentWidgetModal: gD,
-                    offers: cB,
-                    quality: ok,
-                    kids: ny,
-                    slam: d$,
-                    advert: og,
-                    track: sy,
-                    continueListen: sW,
-                    familyInvite: sq,
-                    redAlert: gG,
-                    shareIframe: dF,
-                    paywall: os,
-                    downloadMobileApp: sX,
-                    advertBanners: sk,
-                    desktopPaywall: gP,
-                    concerts: nc,
-                    concert: ni,
-                    wheel: o6,
-                    words: gI,
-                    lumen: gC,
-                }),
+                // for PulseSync: BEGIN ported cW behavior
+                cW = D.gK
+                    .model('Root', {
+                        isRootModel: D.gK.optional(D.gK.literal(!0), !0),
+                        experiments: u6,
+                        user: uZ,
+                        forcedLogin: dc,
+                        freeAccess: gL,
+                        wizard: dn,
+                        collection: nt,
+                        disclaimersDictionary: u3,
+                        main: nS,
+                        settings: cj,
+                        currentClipInfo: dd,
+                        currentTrackInfo: d2,
+                        album: tr,
+                        artist: lc,
+                        library: co,
+                        sonataState: dZ,
+                        playlist: nw,
+                        albumCPA: G,
+                        slides: u$,
+                        vibe: ox,
+                        multivibe: dK,
+                        sharedVibe: dj,
+                        search: sp,
+                        vibeSettings: gc,
+                        pinsCollection: on,
+                        landingBlockEntities: s0,
+                        contextMenuTrackPlaylists: d1,
+                        contextMenuAddTracksToPlaylist: dI,
+                        createPlaylist: g_,
+                        location: cd,
+                        nonMusic: nT,
+                        disclaimerModalState: u1,
+                        communication: sx,
+                        trailer: oB,
+                        modals: s8,
+                        landing: rH,
+                        landingSdkModel: s3,
+                        fullscreenPlayer: oR,
+                        freePlayerAccess: om,
+                        fullscreenVideoPlayer: oX,
+                        releaseNotes: du,
+                        trackComplaint: d4,
+                        trackLyrics: d5,
+                        ugcUploadCenter: gl,
+                        paymentWidgetModal: gD,
+                        offers: cB,
+                        quality: ok,
+                        kids: ny,
+                        slam: d$,
+                        advert: og,
+                        track: sy,
+                        continueListen: sW,
+                        familyInvite: sq,
+                        redAlert: gG,
+                        shareIframe: dF,
+                        paywall: os,
+                        downloadMobileApp: sX,
+                        advertBanners: sk,
+                        desktopPaywall: gP,
+                        concerts: nc,
+                        concert: ni,
+                        wheel: o6,
+                        words: gI,
+                        lumen: gC,
+                    })
+                    .actions(a(999994).metadataRootActions),
+                // for PulseSync: END ported cW behavior
                 cX = {
                     experiments: { loadingState: V.G.IDLE, experiments: {}, overwrittenExperiments: {} },
                     disclaimersDictionary: { loadingState: V.G.IDLE },

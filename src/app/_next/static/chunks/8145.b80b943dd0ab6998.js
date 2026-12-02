@@ -397,7 +397,15 @@
                         oauth: l.token,
                         ynisonConnectionConfig: g.ynisonConnectionConfig,
                         metricsTransport: h,
-                        variables: { newConnector: t, isShadow: !0 },
+                        variables: {
+                            newConnector: t,
+                            isShadow: !0,
+                            // for PulseSync: BEGIN resolve the local playback account without connecting to Ynison
+                            get puid() {
+                                return e.get(eN.WA).getPassportUid();
+                            },
+                            // for PulseSync: END resolve the local playback account without connecting to Ynison
+                        },
                     })
                 );
             };
@@ -414,7 +422,47 @@
                         .registerMany({
                             [eN.SX]: (0, s.Gr)(() => G),
                             [eN.S1]: (0, s.Gr)(() => (0, e$.k)()),
-                            [eN.V4]: (0, s.Gr)(() => f),
+                            // for PulseSync: BEGIN enable desktop mocks only when configuration contains rules
+                            [eN.V4]: (0, s.Gr)((e) => {
+                                const storage = e.get(eN.U2);
+                                let configuration = storage.get(h.L) ?? storage.get(h.L, false);
+                                let hasMocks = false;
+
+                                try {
+                                    if (typeof configuration === 'string') {
+                                        const trimmed = configuration.trim();
+                                        // An external URL is an explicitly configured source of mock rules.
+                                        if (/^https?:\/\//i.test(trimmed)) {
+                                            hasMocks = true;
+                                        } else if (trimmed) {
+                                            configuration = JSON.parse(trimmed);
+                                        }
+                                    }
+                                    if (!hasMocks && configuration && !Array.isArray(configuration) && typeof configuration === 'object' && 'value' in configuration) {
+                                        configuration = configuration.value;
+                                        if (typeof configuration === 'string') {
+                                            const trimmed = configuration.trim();
+                                            if (/^https?:\/\//i.test(trimmed)) {
+                                                hasMocks = true;
+                                            } else {
+                                                configuration = JSON.parse(trimmed);
+                                            }
+                                        }
+                                    }
+                                    if (!hasMocks) {
+                                        hasMocks =
+                                            Array.isArray(configuration) && configuration.some((rule) => rule && typeof rule.url === 'string' && rule.url.trim().length > 0);
+                                    }
+                                } catch (_) {
+                                    hasMocks = false;
+                                }
+
+                                return {
+                                    ...f,
+                                    mocks: { ...f.mocks, enabled: hasMocks },
+                                };
+                            }),
+                            // for PulseSync: END enable desktop mocks only when configuration contains rules
                             [eN.xF]: (0, s.Gr)(() => null),
                             [eN.qt]: (0, s.Gr)(() => eC),
                             [eN.P0]: (0, s.Gr)(() => new n.q(eb)),
@@ -467,11 +515,12 @@
                                 let { initMocks: s } = await Promise.all([r.e(8019), r.e(3037)]).then(r.bind(r, 33037)),
                                     a = e.get(eN.U2),
                                     u = e.get(eN.Zf),
-                                    l = e.get(eN.cI),
+                                    // for PulseSync: BEGIN use the desktop mock worker and read saved rules
+                                    l = '/mockServiceWorker.js',
                                     g = () => {
-                                        var e;
-                                        return null != (e = a.get(h.L, !1)) ? e : null;
+                                        return a.get(h.L) ?? a.get(h.L, !1) ?? null;
                                     },
+                                    // for PulseSync: END use the desktop mock worker and read saved rules
                                     c = n || ''.concat(eC, '/*');
                                 return () =>
                                     s({
@@ -599,8 +648,7 @@
                                             a = e.get(eN.V4),
                                             u = e8({ authorization: i, cacheController: null, httpClient: o({}, n), i18nStorage: s, prefixUrl: eC, publicConfig: a });
                                         return (
-                                            (r.hooks = { beforeError: [(0, eA.o)(i, u), ...((null == r || null == (t = r.hooks) ? void 0 : t.beforeError) || [])] }),
-                                            o(r, n)
+                                            (r.hooks = { beforeError: [(0, eA.o)(i, u), ...((null == r || null == (t = r.hooks) ? void 0 : t.beforeError) || [])] }), o(r, n)
                                         );
                                     },
                             ),

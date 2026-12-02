@@ -59,7 +59,18 @@
         (a.f = {}),
         (a.e = (e) => Promise.all(Object.keys(a.f).reduce((t, c) => (a.f[c](e, t), t), []))),
         (a.u = (e) =>
-            3075 === e
+
+// for PulseSync: BEGIN native addon UI lazy chunk URLs
+(7670 === e ? 'static/chunks/7670-ff7c8bd8b33eb35d.js' :
+818 === e ? 'static/chunks/818-1a95102c01b609a7.js' :
+2288 === e ? 'static/chunks/2288-0bf2257a223d4ff2.js' :
+4322 === e ? 'static/chunks/4322-55bf098547ef1f0d.js' :
+1372 === e ? 'static/chunks/1372-8bc732062b5d53ca.js' :
+8979 === e ? 'static/chunks/8979-18c936bbfa456e5a.js' :
+3684 === e ? 'static/chunks/3684-a8bb530ebd0acfb6.js' :
+7371 === e ? 'static/chunks/7371-68887ba9a5233f37.js' :
+9211 === e ? 'static/chunks/9211-d9666925c3ba1990.js' :
+(3075 === e
                 ? 'static/chunks/4301d3d9-7c8177e7c40f1eec.js'
                 : 6904 === e
                   ? 'static/chunks/6904-5fdfd396ef48e3aa.js'
@@ -150,7 +161,9 @@
                                                     9562: '467a7de920ae02bb',
                                                     9880: 'ef441a5707fc9fce',
                                                 }[e] +
-                                                '.js'),
+                                                '.js'))
+// for PulseSync: END native addon UI lazy chunk URLs
+),
         (a.miniCssF = (e) =>
             'static/css/' +
             {

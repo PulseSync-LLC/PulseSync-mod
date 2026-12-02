@@ -225,8 +225,7 @@
                                                     var n, c, f, u;
                                                     let d = 'touches' in t;
                                                     if (d && t.touches.length > 1) return e;
-                                                    if (t.timeStamp - e.start > r.swipeDuration)
-                                                        return e.swiping ? Object.assign(Object.assign({}, e), { swiping: !1 }) : e;
+                                                    if (t.timeStamp - e.start > r.swipeDuration) return e.swiping ? Object.assign(Object.assign({}, e), { swiping: !1 }) : e;
                                                     let { clientX: p, clientY: g } = d ? t.touches[0] : t,
                                                         [v, m] = x([p, g], r.rotationAngle),
                                                         _ = v - e.xy[0],
@@ -338,8 +337,7 @@
                         var r = Symbol.for('react.transitional.element');
                         function n(e, t, n) {
                             var s = null;
-                            if ((void 0 !== n && (s = '' + n), void 0 !== t.key && (s = '' + t.key), 'key' in t))
-                                for (var a in ((n = {}), t)) 'key' !== a && (n[a] = t[a]);
+                            if ((void 0 !== n && (s = '' + n), void 0 !== t.key && (s = '' + t.key), 'key' in t)) for (var a in ((n = {}), t)) 'key' !== a && (n[a] = t[a]);
                             else n = t;
                             return { $$typeof: r, type: e, key: s, ref: void 0 !== (t = n.ref) ? t : null, props: n };
                         }
@@ -359,9 +357,7 @@
                     6150: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'add_l', xlinkHref: '/icons/sprite.svg#add_l' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'add_l', xlinkHref: '/icons/sprite.svg#add_l' })]);
                         });
                     },
                     3735: (e, t, r) => {
@@ -1239,9 +1235,7 @@
                     6407: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'macos', xlinkHref: '/icons/sprite.svg#macos' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'macos', xlinkHref: '/icons/sprite.svg#macos' })]);
                         });
                     },
                     5200: (e, t, r) => {
@@ -1578,9 +1572,7 @@
                     7488: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'pause', xlinkHref: '/icons/sprite.svg#pause' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'pause', xlinkHref: '/icons/sprite.svg#pause' })]);
                         });
                     },
                     5879: (e, t, r) => {
@@ -1722,9 +1714,7 @@
                     7288: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'play', xlinkHref: '/icons/sprite.svg#play' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'play', xlinkHref: '/icons/sprite.svg#play' })]);
                         });
                     },
                     85: (e, t, r) => {
@@ -1874,9 +1864,7 @@
                     6623: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
-                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
-                                n.createElement('use', { key: 'plus', xlinkHref: '/icons/sprite.svg#plus' }),
-                            ]);
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [n.createElement('use', { key: 'plus', xlinkHref: '/icons/sprite.svg#plus' })]);
                         });
                     },
                     839: (e, t, r) => {
@@ -2079,6 +2067,16 @@
                             ]);
                         });
                     },
+                    // for PulseSync: BEGIN settings gear SVG component
+                    9901: (e, t, r) => {
+                        var n = r(810);
+                        e.exports = n.forwardRef(function (e, t) {
+                            return n.createElement('svg', Object.assign({}, e, { ref: t }), [
+                                n.createElement('use', { key: 'settingsGear_xs', xlinkHref: '/icons/sprite.svg#settingsGear_xs' }),
+                            ]);
+                        });
+                    },
+                    // for PulseSync: END settings gear SVG component
                     7241: (e, t, r) => {
                         var n = r(810);
                         e.exports = n.forwardRef(function (e, t) {
@@ -2742,16 +2740,7 @@
                                 return i && l;
                             },
                             i = (e) => {
-                                let {
-                                        container: t,
-                                        containerWidth: r,
-                                        containerHeight: n,
-                                        minFontSize: i,
-                                        maxFontSize: l,
-                                        lineHeight: o,
-                                        maxLines: c,
-                                        styleVariants: f,
-                                    } = e,
+                                let { container: t, containerWidth: r, containerHeight: n, minFontSize: i, maxFontSize: l, lineHeight: o, maxLines: c, styleVariants: f } = e,
                                     u = ((e, t, r) => {
                                         let n = e.cloneNode(!0);
                                         return (
@@ -3037,14 +3026,7 @@
                                     if (!i) return;
                                     let x = new AbortController();
                                     function d() {
-                                        (i.clearTimeout(n),
-                                            (n = void 0),
-                                            null == s || s.cancel(),
-                                            (s = void 0),
-                                            (e = void 0),
-                                            g(!1),
-                                            null == t || t.abort(),
-                                            (t = void 0));
+                                        (i.clearTimeout(n), (n = void 0), null == s || s.cancel(), (s = void 0), (e = void 0), g(!1), null == t || t.abort(), (t = void 0));
                                     }
                                     function p(t) {
                                         e && t.pointerId === e.pointerId && Math.hypot(t.clientX - e.clientX, t.clientY - e.clientY) > l && d();
@@ -3432,6 +3414,9 @@
                             tD = n(r(1468)),
                             tM = n(r(8279)),
                             tA = n(r(9074)),
+                            // for PulseSync: BEGIN import the settings gear SVG component
+                            tSettingsGear = n(r(9901)),
+                            // for PulseSync: END import the settings gear SVG component
                             tI = n(r(182)),
                             tF = n(r(8056)),
                             tV = n(r(8353)),
@@ -3699,6 +3684,9 @@
                                 'rewindForward',
                                 'search',
                                 'settings',
+                                // for PulseSync: BEGIN register the settings gear icon name
+                                'settingsGear',
+                                // for PulseSync: END register the settings gear icon name
                                 'shuffle',
                                 'site',
                                 'speed_1_25x_centered',
@@ -3966,6 +3954,9 @@
                                 speed_1_5x_centered_xs: tD.default,
                                 speed_1_75x_centered_xs: tM.default,
                                 speed_1x_centered_xs: tA.default,
+                                // for PulseSync: BEGIN register the settings gear icon component
+                                settingsGear_xs: tSettingsGear.default,
+                                // for PulseSync: END register the settings gear icon component
                                 speed_2x_centered_xs: tI.default,
                                 syncLyrics_xs: tF.default,
                                 thumbDown_xs: tV.default,
@@ -4376,6 +4367,9 @@
                     (e.WebNextYaspSourceLimit = 'WebNextYaspSourceLimit'),
                     (e.WebNextWaveLikesAndShares = 'WebNextWaveLikesAndShares'),
                     (e.WebNextWaveLikesAndSharesNdaLabel = 'WebNextWaveLikesAndSharesNdaLabel'),
+                    // for PulseSync: BEGIN yellow play button experiment ID for mod settings
+                    (e.WebNextPlayerBarYellowButton = 'WebNextPlayerBarYellowButton'),
+                    // for PulseSync: END yellow play button experiment ID for mod settings
                     (e.WebNextNewWaveTab = 'WebNextNewWaveTab'),
                     (e.WebNextWavePauseState = 'WebNextWavePauseState'),
                     (e.WebNextNewWaveEntryPoint = 'WebNextNewWaveEntryPoint'),

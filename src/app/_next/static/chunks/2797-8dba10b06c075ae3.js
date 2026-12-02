@@ -1089,7 +1089,11 @@
                 x = a(72288),
                 f = a(27397),
                 g = a(36361),
-                A = a(16704);
+                // for PulseSync: BEGIN imports for player store and yellow play button experiment IDs
+                A = a(16704),
+                pulseSyncPlayerStore = a(72288),
+                yellowExperimentIds = a(97956);
+            // for PulseSync: END imports for player store and yellow play button experiment IDs
             let N = (e) => {
                 let { disabled: t, isPlaying: a, onClickPlayPause: n, className: r } = e;
                 return (0, i.jsx)(A.D, { className: r, size: 's', iconSize: 'xs', disabled: t, isPlaying: a, onClick: n });
@@ -1124,7 +1128,11 @@
                         onRepeatClick: b,
                         onShuffleClick: x,
                     } = e,
-                    { formatMessage: f } = (0, T.A)();
+                    // for PulseSync: BEGIN read the yellow fullscreen play button experiment override
+                    { formatMessage: f } = (0, T.A)(),
+                    { experiments: pulseSyncExperiments } = (0, pulseSyncPlayerStore.g)(),
+                    pulseSyncYellowButtonEnabled = pulseSyncExperiments.checkExperiment(yellowExperimentIds.z.WebNextPlayerBarYellowButton, 'on');
+                // for PulseSync: END read the yellow fullscreen play button experiment override
                 return (0, i.jsxs)('div', {
                     className: (0, y.$)(j().root, v),
                     children: [
@@ -1181,7 +1189,9 @@
                                     color: 'secondary',
                                     buttonVariant: 'default',
                                     isPlaying: a,
-                                    iconClassName: j().playPauseButtonIcon,
+                                    // for PulseSync: BEGIN apply the yellow fullscreen play icon class
+                                    iconClassName: (0, y.$)(j().playPauseButtonIcon, { [j().playPauseButtonIcon_withYellowPlayButton]: pulseSyncYellowButtonEnabled }),
+                                    // for PulseSync: END apply the yellow fullscreen play icon class
                                     onClick: m,
                                 }),
                                 (0, i.jsx)(B.$, {
@@ -1370,8 +1380,11 @@
                 }),
                 K = (0, n.PA)((e) => {
                     var t, a;
-                    let { isMobile: n, entityMeta: A, isFullscreen: y, className: T, withShuffle: E, withRepeat: B } = e,
-                        { sonataState: S, vibe: I, advert: w, freePlayerAccess: P } = (0, x.g)(),
+                    // for PulseSync: BEGIN access fullscreen mode and the yellow play button experiment override
+                    let { isMobile: n, entityMeta: A, isFullscreen: pulseSyncIsFullscreen, className: T, withShuffle: E, withRepeat: B } = e,
+                        { sonataState: S, vibe: I, advert: w, freePlayerAccess: P, experiments: pulseSyncExperiments } = (0, x.g)(),
+                        pulseSyncYellowButtonEnabled = pulseSyncExperiments.checkExperiment(yellowExperimentIds.z.WebNextPlayerBarYellowButton, 'on'),
+                        // for PulseSync: END access fullscreen mode and the yellow play button experiment override
                         j = (0, h.z)(),
                         L = (0, b.e)(),
                         { rewindBackwards: R, rewindForward: D } = (() => {
@@ -1413,7 +1426,9 @@
                             A ? null == L || L.togglePause() : z();
                         }),
                         H = (0, s.c)(() => {
-                            !(y && U()) && (V(), K || M());
+                            // for PulseSync: BEGIN handle play toggling according to fullscreen mode
+                            !(pulseSyncIsFullscreen && U()) && (V(), K || M());
+                            // for PulseSync: END handle play toggling according to fullscreen mode
                         }),
                         Y = (0, s.c)(() => {
                             null == L || L.moveForward();
@@ -1429,8 +1444,9 @@
                         X = (0, s.c)(() => {
                             $(S);
                         });
+                    // for PulseSync: BEGIN register main-player shortcuts only outside fullscreen controls
                     (0, r.useEffect)(() => {
-                        if (!y && (null == j || j.addShortcutsListener(p.M.MAIN, m.l.TOGGLE_PLAY, V), !w.isAdvertShown))
+                        if (!pulseSyncIsFullscreen && (null == j || j.addShortcutsListener(p.M.MAIN, m.l.TOGGLE_PLAY, V), !w.isAdvertShown))
                             return (
                                 null == j || j.addShortcutsListener(p.M.MAIN, m.l.TOGGLE_REPEAT, Z),
                                 null == j || j.addShortcutsListener(p.M.MAIN, m.l.TOGGLE_SHUFFLE, X),
@@ -1441,10 +1457,15 @@
                                             null == j || j.removeShortcutsListener(p.M.MAIN, m.l.TOGGLE_REPEAT)));
                                 }
                             );
-                    }, [y, V, Z, X, j, w.isAdvertShown]);
-                    let Q = (0, r.useMemo)(() => (y ? (n ? W : k) : n ? N : C.Z), [n, y]);
+                    }, [pulseSyncIsFullscreen, V, Z, X, j, w.isAdvertShown]);
+                    // for PulseSync: END register main-player shortcuts only outside fullscreen controls
+                    // for PulseSync: BEGIN select player control layout using fullscreen mode
+                    let Q = (0, r.useMemo)(() => (pulseSyncIsFullscreen ? (n ? W : k) : n ? N : C.Z), [n, pulseSyncIsFullscreen]);
+                    // for PulseSync: END select player control layout using fullscreen mode
                     return (0, i.jsx)(Q, {
-                        className: T,
+                        // for PulseSync: BEGIN apply the yellow play button root class
+                        className: (0, y.$)(T, { SonataControls_root__w8uqu: pulseSyncYellowButtonEnabled }),
+                        // for PulseSync: END apply the yellow play button root class
                         disabled: null === S.entityMeta || (w.isAdvertShown && !n),
                         isPlaying: K || !1,
                         canMoveBackward: S.canMoveBackward && !w.isAdvertShown,
@@ -2448,9 +2469,7 @@
                         },
                     } = (0, O.g)(),
                     g = J(),
-                    A =
-                        (i === W.Z.main.href || i === W.Z.video.href) &&
-                        (u.checkExperiment($.z.WebNextNewWaveTab, 'on') || u.checkExperiment($.z.WebNextNewWaveTab, 'on1')),
+                    A = (i === W.Z.main.href || i === W.Z.video.href) && (u.checkExperiment($.z.WebNextNewWaveTab, 'on') || u.checkExperiment($.z.WebNextNewWaveTab, 'on1')),
                     N = h.isVisible && h.type === es.h.BRANDING,
                     C = x.isTouchTopAdvertEnabled && !l && !_.hasPlus && !N,
                     T = 'R-I-16641233-2',
@@ -2647,8 +2666,7 @@
                             ))(e.payload.modal)) &&
                     (!('disclaimer' in e.payload) ||
                         null === e.payload.disclaimer ||
-                        ((e) =>
-                            !!('object' == typeof e && null !== e && 'advertiser' in e && 'string' == typeof e.advertiser && 'token' in e && 'string' == typeof e.token))(
+                        ((e) => !!('object' == typeof e && null !== e && 'advertiser' in e && 'string' == typeof e.advertiser && 'token' in e && 'string' == typeof e.token))(
                             e.payload.disclaimer,
                         )),
                 eI = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i,
@@ -2843,8 +2861,7 @@
                         u.current && (clearTimeout(u.current), (u.current = null));
                     }),
                     g = (0, b.L)(() => {
-                        if (a)
-                            return { '--thumb-width': ''.concat(a.width, 'px'), '--thumb-height': ''.concat(a.height, 'px'), '--thumb-cursor': i ? 'pointer' : 'auto' };
+                        if (a) return { '--thumb-width': ''.concat(a.width, 'px'), '--thumb-height': ''.concat(a.height, 'px'), '--thumb-cursor': i ? 'pointer' : 'auto' };
                     });
                 return l
                     ? i
@@ -2937,8 +2954,7 @@
                     children: [
                         (0, m.jsxs)('header', {
                             children: [
-                                a.imageUri &&
-                                    (0, m.jsx)(eR._V, { src: a.imageUri, className: e3().image, 'data-test-id': B.OA.playerBranding.BRANDED_PLAYER_MODAL_IMAGE }),
+                                a.imageUri && (0, m.jsx)(eR._V, { src: a.imageUri, className: e3().image, 'data-test-id': B.OA.playerBranding.BRANDED_PLAYER_MODAL_IMAGE }),
                                 (0, m.jsx)(w.$, {
                                     className: e3().closeButton,
                                     color: 'primary',
@@ -3330,290 +3346,1063 @@
                     });
                 },
                 tR = (0, f.forwardRef)((e, t) => (0, m.jsx)(tL, { forwardRef: t, ...e }));
+            // for PulseSync: BEGIN native pulseSyncPlayerTooltip helper
+            var pulseSyncPlayerTooltip = a(94398);
+            // for PulseSync: END native pulseSyncPlayerTooltip helper
             var tD = a(58292),
                 tO = a(4887),
                 tM = a.n(tO);
-            let tF = (0, h.PA)((e) => {
-                var t;
-                let {
-                        className: a,
-                        entityMeta: i,
-                        isLiked: n,
-                        isDisliked: r,
-                        onLikeClick: o,
-                        onDislikeClick: s,
-                        renderSonataControls: l,
-                        withLike: d,
-                        withDislike: c,
-                        withExtraControls: u,
-                        withFullscreen: _,
-                        withContextMenu: h = !0,
-                        withTrackAndArtistLinks: v = !0,
-                        sonataPlaybackId: x,
-                        sonataVolume: g,
-                    } = e,
-                    {
-                        user: A,
-                        sonataState: N,
-                        fullscreenPlayer: C,
-                        settings: { isMobileLandscapeHeight: E },
-                        advert: j,
-                        track: R,
-                        experiments: D,
-                    } = (0, O.g)(),
-                    [M, F] = (0, f.useState)(!1),
-                    [U, z] = (0, f.useState)(!1),
-                    { formatMessage: W } = (0, y.A)(),
-                    K = _ && !N.isGenerativeContext,
-                    V = N.canSpeed && (null == i ? void 0 : i.isNonMusic),
-                    H = (null == i ? void 0 : i.isTrackPodcast) || (null == i || null == (t = i.mainAlbum) ? void 0 : t.isPodcast),
-                    Y = null == i ? void 0 : i.isTrackAudiobook,
-                    G = (0, tb.d)(),
-                    q = (0, tP.K)(i),
-                    Z = (0, S.c)(() => {
-                        R.open({ trackId: null == i ? void 0 : i.id, albumId: null == i ? void 0 : i.albumId });
-                    }),
-                    X = (0, S.c)((e) => {
-                        e.stopPropagation();
-                    }),
-                    Q = (0, S.c)(async (e) => {
-                        await G(N, e, x);
-                    }),
-                    J = (0, S.c)((e) => {
-                        let t = e.target,
-                            a = t instanceof Element && ['DIV', 'SECTION', 'SPAN'].includes(t.tagName);
-                        i && K && a && !j.isAdvertShown && C.showFullscreenPlayerModal();
-                    }),
-                    ee = (0, S.c)((e) => {
-                        if (!N.isGenerativeContext && i) {
-                            if (((0, I.P)(e, tM().ripple), 2 === e.detail)) {
-                                (R.close(), J(e));
-                                return;
-                            }
-                            _ && 1 === e.detail && (null == i ? void 0 : i.hasTrackLink) && !C.isOpened && Z();
+            // for PulseSync: BEGIN native pulseSyncPlayerReact helper
+            const pulseSyncPlayerReact = f;
+            // for PulseSync: END native pulseSyncPlayerReact helper
+            // for PulseSync: BEGIN native pulseSyncPlayerJsx helper
+            const pulseSyncPlayerJsx = m;
+            // for PulseSync: END native pulseSyncPlayerJsx helper
+            // for PulseSync: BEGIN native pulseSyncPlayerIntl helper
+            const pulseSyncPlayerIntl = y;
+            // for PulseSync: END native pulseSyncPlayerIntl helper
+            // for PulseSync: BEGIN native pulseSyncPlayerButton helper
+            const pulseSyncPlayerButton = w;
+            // for PulseSync: END native pulseSyncPlayerButton helper
+            // for PulseSync: BEGIN native pulseSyncPlayerIcon helper
+            const pulseSyncPlayerIcon = P;
+            // for PulseSync: END native pulseSyncPlayerIcon helper
+            // for PulseSync: BEGIN native pulseSyncNormalizeStationText helper
+            const pulseSyncNormalizeStationText = (e) =>
+                String(e ?? '')
+                    .trim()
+                    .toLowerCase()
+                    .replace(/\s+/g, ' ');
+            // for PulseSync: END native pulseSyncNormalizeStationText helper
+            // for PulseSync: BEGIN native pulseSyncStationNamesMatch helper
+            const pulseSyncStationNamesMatch = (e, t) => {
+                const a = pulseSyncNormalizeStationText(e),
+                    i = pulseSyncNormalizeStationText(t);
+                return !!a && !!i && (a.includes(i) || i.includes(a));
+            };
+            // for PulseSync: END native pulseSyncStationNamesMatch helper
+            // for PulseSync: BEGIN native pulseSyncFindLocalStation helper
+            const pulseSyncFindLocalStation = (e, t, a) => {
+                const i = pulseSyncNormalizeStationText(e?.configuration?.glagolDeviceId);
+                if (i) {
+                    const e = t.find((e) => !a.has(e) && pulseSyncNormalizeStationText(e?.deviceId) === i);
+                    if (e) return e;
+                }
+                const n = pulseSyncNormalizeStationText(e?.configuration?.platform);
+                return n
+                    ? (t.find((t) => !a.has(t) && pulseSyncNormalizeStationText(t?.platform) === n && pulseSyncStationNamesMatch(e?.name, t?.name ?? t?.instanceName)) ??
+                          null)
+                    : null;
+            };
+            // for PulseSync: END native pulseSyncFindLocalStation helper
+            // for PulseSync: BEGIN native pulseSyncBuildCastDeviceRows helper
+            const pulseSyncBuildCastDeviceRows = (e = [], t = []) => {
+                const a = new Set();
+                return e.map((e) => {
+                    const i = pulseSyncFindLocalStation(e, t, a);
+                    return (
+                        i && a.add(i),
+                        {
+                            accountSpeaker: e,
+                            localSpeaker: i ?? void 0,
+                            canUseLocal: !!i,
                         }
-                    }),
-                    et = (0, f.useCallback)(
-                        (e) => {
-                            let { isPopoverEnabled: t } = e,
-                                a = ''.concat(W({ id: 'interface-actions.open-sync-lyrics' }), ' ').concat(W({ id: 'warning-messages.can-break-accessibility' })),
-                                n = t ? void 0 : C.showSyncLyrics;
-                            return (0, m.jsx)(w.$, {
-                                radius: 'round',
-                                size: 'xxxs',
-                                variant: 'text',
-                                disabled: !(null == i ? void 0 : i.isSyncLyricsAvailableWithOfflineFeature) || E,
-                                'aria-hidden': !(null == i ? void 0 : i.isSyncLyricsAvailableWithOfflineFeature),
-                                withRipple: !1,
-                                'aria-label': a,
-                                icon: (0, m.jsx)(P.I, { variant: 'syncLyrics', size: 'xs' }),
-                                onClick: n,
-                                'data-test-id': B.e8.player.PLAYERBAR_DESKTOP_SYNC_LYRICS_BUTTON,
-                            });
-                        },
-                        [W, C.showSyncLyrics, null == i ? void 0 : i.isSyncLyricsAvailableWithOfflineFeature, E],
-                    ),
-                    ea = (0, f.useMemo)(
-                        () =>
-                            (null == i ? void 0 : i.isNonMusic) || j.isAdvertShown
-                                ? null
-                                : A.isAuthorized && !A.hasPlus
-                                  ? (0, m.jsx)(tC.S, { placement: 'top', textVariant: 'sync-lyrics', renderChildren: et })
-                                  : (0, m.jsx)(tB.Z, { isEnabled: !A.isAuthorized, placement: 'top', textVariant: 'sync-lyrics', renderChildren: et }),
-                        [null == i ? void 0 : i.isNonMusic, j.isAdvertShown, A.isAuthorized, et, A.hasPlus],
-                    ),
-                    ei = (0, f.useCallback)(
-                        (e) => {
-                            let { isPopoverEnabled: t } = e,
-                                a = t ? void 0 : C.showPlayQueue;
-                            return (0, m.jsx)(w.$, {
-                                radius: 'round',
-                                size: 'xxxs',
-                                variant: 'text',
-                                disabled: !i,
-                                withRipple: !1,
-                                'aria-label': W({ id: 'play-queue.title' }),
-                                icon: (0, m.jsx)(P.I, { variant: 'playQueue', size: 'xs' }),
-                                onClick: a,
-                                'data-test-id': B.e8.player.PLAYERBAR_DESKTOP_PLAY_QUEUE_BUTTON,
-                            });
-                        },
-                        [i, C.showPlayQueue, W],
-                    ),
-                    en = (0, f.useMemo)(
-                        () => (j.isAdvertShown ? null : (0, m.jsx)(tB.Z, { isEnabled: !A.isAuthorized, placement: 'top', textVariant: 'openQueue', renderChildren: ei })),
-                        [j.isAdvertShown, A.isAuthorized, ei],
-                    ),
-                    er = (0, f.useMemo)(() => {
-                        if (h && i && !N.isGenerativeContext && !j.isAdvertShown)
-                            return (0, m.jsx)('div', {
-                                onDoubleClick: X,
-                                children: (0, m.jsx)(tN._, {
-                                    track: i,
-                                    placement: 'top',
-                                    className: tM().trackContextMenuIcon,
-                                    open: M,
-                                    onOpenChange: F,
-                                    icon: (0, m.jsx)(P.I, { size: 'xxs', variant: 'more' }),
-                                    size: 'xs',
-                                    'data-test-id': B.e8.player.PLAYERBAR_DESKTOP_CONTEXT_MENU_BUTTON,
-                                }),
-                            });
-                    }, [j.isAdvertShown, i, X, M, N.isGenerativeContext, h]),
-                    eo = (0, f.useMemo)(
-                        () =>
-                            i
-                                ? Y
-                                    ? (0, m.jsx)(tf.Z, {
-                                          afterTitle: er,
-                                          explicitSize: 'xxxs',
-                                          track: i,
-                                          withAuthor: !0,
-                                          withSecondaryColor: !0,
-                                          withArtistLink: v,
-                                          withContextMenuArtists: !0,
-                                      })
-                                    : H
-                                      ? (0, m.jsx)(tg.w, {
-                                            afterTitle: er,
-                                            explicitSize: 'xxxs',
-                                            track: i,
-                                            withDate: !1,
-                                            withSecondaryColor: !0,
-                                            withPodcastName: !0,
-                                            withAlbumTitleLink: v,
-                                        })
-                                      : (0, m.jsx)(tA.j, {
-                                            afterTitle: er,
-                                            track: i,
-                                            withSecondaryColor: !0,
-                                            withAlbumLink: !1,
-                                            withTrackLink: v && !N.isGenerativeContext,
-                                            withArtistLink: v,
-                                            withContextMenuArtists: !0,
-                                        })
-                                : null,
-                        [er, i, Y, H, N.isGenerativeContext, v],
-                    ),
-                    es = (0, b.L)(() =>
-                        l
-                            ? l({ isMobile: !1, entityMeta: i })
-                            : (0, m.jsx)(tx.$, {
-                                  className: (0, p.$)(tM().sonataControls, tM().important),
-                                  withRepeat: !0,
-                                  withShuffle: !0,
-                                  isMobile: !1,
-                                  entityMeta: i,
-                              }),
-                    ),
-                    el = D.checkExperiment($.z.WebNextNewWaveTab, 'on') || D.checkExperiment($.z.WebNextNewWaveTab, 'on1');
-                return (0, m.jsx)('section', {
-                    style: j.isAdvertShown ? void 0 : q,
-                    className: (0, p.$)(tM().root, tM().important, a, { [tM().root_interactive]: _ }),
-                    'data-test-id': B.e8.player.PLAYERBAR_DESKTOP,
-                    'aria-labelledby': tw,
-                    children: (0, m.jsxs)('div', {
-                        className: tM().playerBar,
-                        children: [
-                            !N.isGenerativeContext &&
-                                (0, m.jsx)(tp, {
-                                    sliderClassName: tM().slider,
-                                    progressbarClassName: tM().progressBar,
-                                    thumbClassName: tM().thumb,
-                                    disabled: !i,
-                                    isMobile: !1,
-                                    withTimecode: !0,
-                                    sonataPlaybackId: x,
-                                }),
-                            (0, m.jsxs)('div', {
-                                className: (0, p.$)(tM().player, { [tM().player_disabled]: !i }),
-                                children: [
-                                    _ && (0, m.jsx)('div', { onClick: ee, className: tM().triggerModal }),
-                                    (0, m.jsx)(eG.q, { children: (0, m.jsx)(L.DZ, { variant: 'h3', id: tw, children: (0, m.jsx)(T.A, { id: 'a11y-regions.player' }) }) }),
-                                    (0, m.jsx)('div', {
-                                        className: tM().info,
-                                        children: (0, m.jsx)('div', {
-                                            className: tM().infoCard,
-                                            children:
-                                                i &&
-                                                !j.isAdvertShown &&
-                                                (0, m.jsxs)(m.Fragment, {
-                                                    children: [
-                                                        (0, m.jsxs)(eY.t, {
-                                                            radius: 's',
-                                                            className: tM().coverContainer,
-                                                            'data-test-id': B.e8.player.PLAYERBAR_DESKTOP_COVER_CONTAINER,
-                                                            children: [
-                                                                (0, m.jsx)(tT.B, {
-                                                                    className: tM().cover,
-                                                                    src: i.coverUri,
-                                                                    size: 100,
-                                                                    fit: 'cover',
-                                                                    withAvatarReplace: !0,
-                                                                }),
-                                                                K &&
-                                                                    (0, m.jsxs)(k.m_, {
-                                                                        placement: 'top',
-                                                                        offsetOptions: 4,
-                                                                        children: [
-                                                                            (0, m.jsx)(tR, {
-                                                                                ariaLabel: W({ id: 'player-actions.fullscreen-button' }),
-                                                                                onClick: C.showFullscreenPlayerModal,
-                                                                            }),
-                                                                            (0, m.jsx)(k.ZI, { children: (0, m.jsx)(T.A, { id: 'player-actions.fullscreen' }) }),
-                                                                        ],
-                                                                    }),
-                                                            ],
-                                                        }),
-                                                        (0, m.jsx)('div', { className: tM().description, children: eo }),
-                                                    ],
-                                                }),
-                                        }),
-                                    }),
-                                    (0, m.jsxs)('div', {
-                                        className: (0, p.$)(tM().sonata, { [tM().sonata_withReversedControls]: el }),
-                                        children: [
-                                            d &&
-                                                (0, m.jsx)(tI.WithOffline, {
-                                                    fallback: (0, m.jsx)(tE.c, { disabled: !i || j.isAdvertShown, isLiked: n, onClick: o, iconSize: 'xs' }),
-                                                }),
-                                            es,
-                                            c &&
-                                                (0, m.jsx)(tI.WithOffline, {
-                                                    fallback: (0, m.jsx)(ty._, { disabled: !i || j.isAdvertShown, isDisliked: r, onClick: s, iconSize: 'xs' }),
-                                                }),
-                                        ],
-                                    }),
-                                    (0, m.jsxs)('div', {
-                                        className: tM().meta,
-                                        children: [
-                                            u &&
-                                                !N.isGenerativeContext &&
-                                                !j.isAdvertShown &&
-                                                (0, m.jsxs)(m.Fragment, {
-                                                    children: [
-                                                        V && (0, m.jsx)(tS.i, { iconSize: 'l' }),
-                                                        ea,
-                                                        en,
-                                                        (0, m.jsx)(tD.p$, {
-                                                            placement: 'bottom',
-                                                            open: U,
-                                                            onOpenChange: z,
-                                                            icon: (0, m.jsx)(P.I, { variant: 'settings', size: 'xs' }),
-                                                            size: 'xxxs',
-                                                            referenceClassName: tM().settingsButton,
-                                                        }),
-                                                    ],
-                                                }),
-                                            (0, m.jsx)(tv.r, { variant: th.q.VERTICAL, sonataVolume: null != g ? g : N.volume, onVolumeClick: Q, playbackId: x }),
-                                        ],
-                                    }),
-                                ],
-                            }),
-                        ],
+                    );
+                });
+            };
+            // for PulseSync: END native pulseSyncBuildCastDeviceRows helper
+            // for PulseSync: BEGIN native pulseSyncGetCastDevicePlatform helper
+            const pulseSyncGetCastDevicePlatform = (e) =>
+                pulseSyncNormalizeStationText(
+                    e?.accountSpeaker?.configuration?.platform ??
+                        e?.accountSpeaker?.configuration?.quasarInfo?.platform ??
+                        e?.localSpeaker?.platform ??
+                        e?.localSpeaker?.txt?.platform,
+                );
+            // for PulseSync: END native pulseSyncGetCastDevicePlatform helper
+            // for PulseSync: BEGIN native pulseSyncGetCastDeviceIconKind helper
+            const pulseSyncGetCastDeviceIconKind = (e) => {
+                if (e?.isThisDevice) return 'computer';
+                const t = pulseSyncGetCastDevicePlatform(e);
+                const a = {
+                    yandexstation: 'station',
+                    yandexstation_2: 'station',
+                    yandexmidi: 'station2',
+                    yandexmini: 'mini',
+                    yandexmini_2: 'mini',
+                    yandexmicro: 'mini',
+                    yandexmodule: 'module',
+                    yandexmodule_2: 'module',
+                    yandex_tv: 'tv',
+                    saturn: 'chiron',
+                    cucumber: 'cucumber',
+                    bergamot: 'mini',
+                    plum: 'mini',
+                    orion: 'station',
+                    monet: 'tv',
+                    magritte: 'tv',
+                    goya: 'tv',
+                };
+                if (a[t]) return a[t];
+                if (/computer|desktop|windows|win32|darwin|mac|linux|electron/.test(t)) return 'computer';
+                if (/chiron/.test(t)) return 'chiron';
+                if (/cucumber/.test(t)) return 'cucumber';
+                if (/mini/.test(t)) return 'mini';
+                if (/station[_-]?2|station2|yandexstation[_-]?2|yandex_station[_-]?2/.test(t)) return 'station2';
+                return 'station';
+            };
+            // for PulseSync: END native pulseSyncGetCastDeviceIconKind helper
+            // for PulseSync: BEGIN native pulseSyncCastDeviceIconPath helper
+            const pulseSyncCastDeviceIconPath = {
+                computer:
+                    'm14.6,5c1.1024,0 2.01,-0.0016 2.7373,0.0772 0.7461,0.0808 1.4215,0.2556 2.0147,0.6865 0.3394,0.2466 0.6381,0.5453 0.8847,0.8848 0.431,0.5931 0.6057,1.2686 0.6866,2.0146 0.0787,0.7273 0.0771,1.6349 0.0771,2.7373v0.1992c0,1.1024 0.0016,2.01 -0.0771,2.7373 -0.0809,0.7461 -0.2556,1.4215 -0.6866,2.0147 -0.1727,0.2377 -0.3718,0.4545 -0.5918,0.6484h3.3555v2h-22v-2h3.3555c-0.2199,-0.1939 -0.419,-0.4107 -0.5918,-0.6484 -0.4309,-0.5932 -0.6057,-1.2686 -0.6865,-2.0147 -0.0787,-0.7273 -0.0772,-1.6349 -0.0772,-2.7373v-0.1992c0,-1.1024 -0.0016,-2.01 0.0772,-2.7373 0.0808,-0.7461 0.2556,-1.4215 0.6865,-2.0146 0.2466,-0.3394 0.5453,-0.6381 0.8848,-0.8848 0.5932,-0.4309 1.2686,-0.6057 2.0146,-0.6865 0.7273,-0.0787 1.6349,-0.0772 2.7373,-0.0772h5.1992zM9.4008,7c-1.1472,0 -1.9278,0.001 -2.5225,0.0654 -0.5758,0.0624 -0.8583,0.1744 -1.0537,0.3164 -0.1697,0.1233 -0.3191,0.2727 -0.4424,0.4424 -0.142,0.1954 -0.254,0.4779 -0.3164,1.0537 -0.0644,0.5946 -0.0654,1.3754 -0.0654,2.5225v0.1992c0,1.1471 0.001,1.9278 0.0654,2.5225 0.0624,0.5758 0.1744,0.8583 0.3164,1.0537 0.1233,0.1697 0.2727,0.3191 0.4424,0.4424 0.1954,0.1419 0.4779,0.254 1.0537,0.3164 0.5947,0.0644 1.3753,0.0654 2.5225,0.0654h5.1992c1.1472,0 1.9278,-0.001 2.5225,-0.0654 0.5758,-0.0624 0.8583,-0.1745 1.0537,-0.3164 0.1697,-0.1234 0.3191,-0.2727 0.4424,-0.4424 0.1419,-0.1954 0.254,-0.4779 0.3164,-1.0537 0.0644,-0.5947 0.0654,-1.3754 0.0654,-2.5225v-0.1992c0,-1.1471 -0.001,-1.9278 -0.0654,-2.5225 -0.0624,-0.5758 -0.1745,-0.8583 -0.3164,-1.0537 -0.1233,-0.1697 -0.2727,-0.3191 -0.4424,-0.4424 -0.1954,-0.142 -0.4779,-0.254 -1.0537,-0.3164 -0.5947,-0.0644 -1.3753,-0.0654 -2.5225,-0.0654h-5.1992z',
+                module: 'M15.16 3.75L1 11.3l7.84 4.25L23 8l-7.84-4.25zM1 12.95v3.3l7.84 4.25L23 12.95v-3.3L8.84 17.2l-2.6-1.41V17L3.44 15.5v-1.22L1 12.95z',
+                tv: 'M19.6 6.4v7.2H4.4V6.4h15.2zM2 4h2.4h15.2H22v2.4v7.2V16h-2.4H4.4H2v-2.4v-7.2V4zm5 16.2h10v-2.4H7v2.4z',
+                hub: 'M12 5.13l6.6 4.4v9.07h-4.35v-6.1h-4.5v6.1H5.4V9.53l6.6-4.4zM9.75 21H5.4H3v-2.4V8.25l9-6l9 6V18.6V21h-2.4h-4.35h-4.5z',
+                station:
+                    'm16.454,3.4996c0,1.23 -1.9942,2.2271 -4.4542,2.2271 -2.46,0 -4.4542,-0.9971 -4.4542,-2.2271s1.9942,-2.2271 4.4542,-2.2271c2.46,0 4.4542,0.9971 4.4542,2.2271zM18.7659,18.3616c0.2514,-0.4236 0.2331,-1.0072 0.2331,-2.236v-10.066c0,-0.1388 -0.0361,-0.2752 -0.1048,-0.3958s-0.1675,-0.2213 -0.2868,-0.2921c-0.1194,-0.0708 -0.2551,-0.1094 -0.3939,-0.112 -0.1387,-0.0025 -0.2758,0.0311 -0.3976,0.0975l-0.0704,0.0384c-3.0073,1.6403 -4.3768,2.4605 -5.7462,2.4605 -1.3695,0 -2.739,-0.8202 -5.7463,-2.4605l-0.0704,-0.0384c-0.1218,-0.0665 -0.2589,-0.1001 -0.3976,-0.0975 -0.1388,0.0025 -0.2745,0.0411 -0.3938,0.112 -0.1193,0.0708 -0.2182,0.1715 -0.2869,0.2921 -0.0687,0.1206 -0.1048,0.257 -0.1048,0.3958v10.066c0,1.229 -0.0183,1.8126 0.2331,2.2361 0.2514,0.4235 0.7725,0.6869 1.8514,1.2754 2.5725,1.4032 3.7439,2.1048 4.9153,2.1047 1.1712,0 2.3425,-0.7015 4.9142,-2.1043 1.0795,-0.5888 1.6008,-0.8523 1.8523,-1.2759z',
+                station2:
+                    'm8.4897,3.8078c-0.4164,0.1864 -0.7401,0.3313 -0.9898,0.4862 -0.5817,0.3609 -0.0566,0.6464 0.2313,0.7626 3.6409,1.4686 5.111,2.0123 6.4594,1.7962 0.7603,-0.1218 1.4819,-0.4853 2.5322,-1.0608 0.6573,-0.3602 0.9884,-0.5985 0.1269,-1.0421 -0.312,-0.1607 -0.7566,-0.3262 -1.3895,-0.5574 -4.3376,-1.5844 -4.807,-1.3701 -6.4444,-0.6224 -0.1744,0.0796 -0.3623,0.1644 -0.5261,0.2377h-0zM16.7201,20.8098c1.8489,-0.8276 2.2799,-1.0205 2.2799,-3.2928v-10.022c0,-0.1382 -0.0473,-0.274 -0.1373,-0.3941s-0.2195,-0.2203 -0.3759,-0.2908c-0.1564,-0.0705 -0.3343,-0.1089 -0.5161,-0.1115 -0.1819,-0.0025 -0.3614,0.031 -0.5211,0.0971l-0.0923,0.0382c-1.502,0.842 -2.3794,1.3667 -3.3171,1.5181 -1.4591,0.2356 -3.0642,-0.433 -7.3956,-2.2173l-0.0923,-0.0382c-0.1597,-0.0662 -0.3392,-0.0996 -0.5211,-0.0971 -0.1819,0.0025 -0.3597,0.0409 -0.5161,0.1115 -0.1564,0.0705 -0.2859,0.1708 -0.3759,0.2909 -0.09,0.1201 -0.1373,0.2559 -0.1373,0.3941v10.022c0,0.1362 -0.0005,0.2648 -0.001,0.3863 -0.0085,2.0629 -0.0087,2.1084 2.7328,3.1098 5.5921,2.0427 6.1973,1.7663 8.3082,0.8024 0.0732,-0.0334 0.1483,-0.0677 0.2254,-0.1027 0.1597,-0.0725 0.3105,-0.14 0.4529,-0.2038z',
+                chiron: 'm8.4,3h-0.0557c-1.0775,-0 -1.9665,-0 -2.6817,0.0774 -0.7461,0.0808 -1.4206,0.2555 -2.0138,0.6865 -0.3396,0.2467 -0.6382,0.5454 -0.8849,0.8849 -0.431,0.5932 -0.6057,1.2677 -0.6865,2.0138 -0.0775,0.7151 -0.0775,1.6041 -0.0774,2.6817v1.3114c-0,1.0775 -0,1.9665 0.0774,2.6817 0.0808,0.7461 0.2555,1.4206 0.6865,2.0137 0.2467,0.3396 0.5454,0.6383 0.8849,0.885 0.4135,0.3004 0.8665,0.4763 1.3557,0.5826 0.0183,1.4667 0.1098,2.3134 0.5684,2.9447 0.185,0.2546 0.409,0.4786 0.6637,0.6637 0.7886,0.5729 1.9135,0.5729 4.1634,0.5729h3.2c2.2498,0 3.3748,0 4.1634,-0.5729 0.2546,-0.1851 0.4786,-0.4091 0.6637,-0.6637 0.4586,-0.6313 0.5501,-1.478 0.5683,-2.9447 0.4893,-0.1063 0.9423,-0.2822 1.3557,-0.5826 0.3396,-0.2467 0.6383,-0.5454 0.885,-0.885 0.4309,-0.5931 0.6056,-1.2676 0.6865,-2.0137 0.0774,-0.7152 0.0774,-1.6042 0.0774,-2.6817v-1.3114c0,-1.0775 0,-1.9665 -0.0774,-2.6817 -0.0809,-0.7461 -0.2556,-1.4206 -0.6865,-2.0138 -0.2467,-0.3396 -0.5454,-0.6382 -0.885,-0.8849 -0.5931,-0.431 -1.2676,-0.6057 -2.0137,-0.6865 -0.7152,-0.0775 -1.6042,-0.0775 -2.6817,-0.0774h-7.2557zM15.665,15c1.1118,-0.0001 1.8736,-0.0026 2.4569,-0.0658 0.576,-0.0624 0.8583,-0.1742 1.0537,-0.3162 0.1698,-0.1233 0.3191,-0.2726 0.4424,-0.4424 0.142,-0.1954 0.2538,-0.4777 0.3162,-1.0537 0.0644,-0.5946 0.0658,-1.3747 0.0658,-2.5219v-1.2c0,-1.1472 -0.0014,-1.9273 -0.0658,-2.5219 -0.0624,-0.576 -0.1742,-0.8582 -0.3162,-1.0536 -0.1233,-0.1698 -0.2726,-0.3191 -0.4424,-0.4425 -0.1954,-0.142 -0.4777,-0.2538 -1.0537,-0.3162 -0.5946,-0.0644 -1.3747,-0.0658 -2.5219,-0.0658h-7.2c-1.1472,0 -1.9273,0.0014 -2.5219,0.0658 -0.576,0.0624 -0.8582,0.1742 -1.0536,0.3162 -0.1698,0.1234 -0.3191,0.2727 -0.4425,0.4425 -0.142,0.1954 -0.2538,0.4777 -0.3162,1.0536 -0.0644,0.5947 -0.0658,1.3747 -0.0658,2.5219v1.2c0,1.1472 0.0014,1.9273 0.0658,2.5219 0.0624,0.576 0.1742,0.8583 0.3162,1.0537 0.1234,0.1698 0.2727,0.3191 0.4425,0.4424 0.1954,0.142 0.4777,0.2538 1.0536,0.3162 0.5834,0.0632 1.3452,0.0657 2.457,0.0658h7.33z',
+                cucumber:
+                    'm8.2522,6.6265 l2.4062,1.2031c0.8445,0.4223 1.8387,0.4223 2.6832,0l2.4062,-1.2031c0.5159,-0.258 0.5159,-0.9942 0,-1.2522l-2.4062,-1.2031c-0.8445,-0.4223 -1.8387,-0.4223 -2.6832,0l-2.4062,1.2031c-0.5159,0.258 -0.5159,0.9942 0,1.2522zM12,10.2496c-1.4143,0 -3.3087,-0.7801 -5.6832,-2.3403 -0.1386,-0.0911 -0.3009,-0.1396 -0.4668,-0.1396 -0.4694,0 -0.85,0.3806 -0.85,0.85v6.6321c0,0.8018 0.3845,1.5549 1.0339,2.025 2.5073,1.8153 4.4961,2.7229 5.9661,2.7229s3.4587,-0.9076 5.9661,-2.7229c0.6494,-0.4701 1.0339,-1.2232 1.0339,-2.025v-6.632c0,-0.1659 -0.0485,-0.3282 -0.1396,-0.4668 -0.2578,-0.3923 -0.7849,-0.5014 -1.1772,-0.2436 -2.3745,1.5602 -4.2689,2.3403 -5.6832,2.3403z',
+                mini: 'm17.939,8.0749c0,1.64 -2.659,2.9695 -5.939,2.9695 -3.2799,0 -5.9389,-1.3295 -5.9389,-2.9695s2.6589,-2.9695 5.9389,-2.9695c3.28,0 5.939,1.3295 5.939,2.9695zM19.8807,11.0635c0.0781,0.1264 0.1194,0.272 0.1194,0.4206v4.3451c0,2.2093 -3.5817,4 -7.9999,4 -4.4183,0 -8.0001,-1.7908 -8.0001,-4v-4.3451c-0.0002,-0.1486 0.0411,-0.2944 0.1191,-0.4208 0.0781,-0.1265 0.1898,-0.2287 0.3227,-0.2952s0.2817,-0.0946 0.4298,-0.0813c0.148,0.0134 0.2894,0.0678 0.4082,0.1571 2.005,1.2692 4.3492,1.8975 6.7203,1.8011 2.371,0.0964 4.7151,-0.5319 6.7201,-1.8011 0.1189,-0.0891 0.2602,-0.1433 0.4081,-0.1566 0.148,-0.0133 0.2967,0.0148 0.4296,0.0813 0.1329,0.0664 0.2446,0.1686 0.3227,0.2949z',
+            };
+            // for PulseSync: END native pulseSyncCastDeviceIconPath helper
+            // for PulseSync: BEGIN native pulseSyncRenderCastDeviceIcon helper
+            const pulseSyncRenderCastDeviceIcon = (e, t = '') =>
+                (0, pulseSyncPlayerJsx.jsx)('span', {
+                    className: 'PulseSync_castPopoverItemIcon'.concat(t ? ' '.concat(t) : ''),
+                    'aria-hidden': !0,
+                    children: (0, pulseSyncPlayerJsx.jsx)('svg', {
+                        width: '32',
+                        height: '32',
+                        viewBox: '0 0 24 24',
+                        fill: 'none',
+                        xmlns: 'http://www.w3.org/2000/svg',
+                        children: (0, pulseSyncPlayerJsx.jsx)('path', {
+                            d: pulseSyncCastDeviceIconPath[pulseSyncGetCastDeviceIconKind(e)] ?? pulseSyncCastDeviceIconPath.station,
+                            fill: 'currentColor',
+                            fillRule: 'evenodd',
+                            clipRule: 'evenodd',
+                        }),
                     }),
                 });
+            // for PulseSync: END native pulseSyncRenderCastDeviceIcon helper
+            // for PulseSync: BEGIN native pulseSyncGetActiveCastDeviceRow helper
+            const pulseSyncGetActiveCastDeviceRow = (e, t) => (t ? e.find((e) => !e.isThisDevice && e.accountSpeaker?.id === t) : null);
+            // for PulseSync: END native pulseSyncGetActiveCastDeviceRow helper
+            // for PulseSync: BEGIN native pulseSyncCastConnectDelay helper
+            const pulseSyncCastConnectDelay = (e) => new Promise((t) => setTimeout(t, e));
+            // for PulseSync: END native pulseSyncCastConnectDelay helper
+            // for PulseSync: BEGIN native pulseSyncSelectYandexStationSpeaker helper
+            const pulseSyncSelectYandexStationSpeaker = async (e) => {
+                let t = null;
+                for (let a = 0; a <= 3; a += 1) {
+                    try {
+                        if (
+                            ((t = window.pulseSyncYandexStationCast?.activate
+                                ? await window.pulseSyncYandexStationCast.activate(e)
+                                : await window.musicDesktop?.pulsesync.station.selectSpeaker?.(e)),
+                            t?.ok)
+                        )
+                            return t;
+                    } catch (e) {
+                        t = {
+                            ok: !1,
+                            error: e,
+                        };
+                    }
+                    a < 3 && (await pulseSyncCastConnectDelay(600));
+                }
+                return (
+                    t ?? {
+                        ok: !1,
+                    }
+                );
+            };
+            // for PulseSync: END native pulseSyncSelectYandexStationSpeaker helper
+            // for PulseSync: BEGIN native pulseSyncIsYandexStationCastEnabled helper
+            const pulseSyncIsYandexStationCastEnabled = () => {
+                try {
+                    return window.__pulseSyncYandexStationCastEnabled ?? window.ENABLE_YANDEX_STATION_CAST?.() ?? !0;
+                } catch (e) {
+                    return !0;
+                }
+            };
+            // for PulseSync: END native pulseSyncIsYandexStationCastEnabled helper
+            // for PulseSync: BEGIN native pulseSyncApplyYandexStationState helper
+            const pulseSyncApplyYandexStationState = (e, t) => {
+                const a = Array.isArray(e?.accountSpeakers) ? e.accountSpeakers : [],
+                    i = Array.isArray(e?.localSpeakers) ? e.localSpeakers : [];
+                t.setActiveSpeakerId(e?.activeSpeaker?.accountSpeaker?.id ?? window.pulseSyncYandexStationCast?.activeSpeakerId ?? null);
+                t.setDeviceRows([
+                    {
+                        isThisDevice: !0,
+                    },
+                    ...pulseSyncBuildCastDeviceRows(a, i),
+                ]);
+                t.setDevicesLoaded(Boolean(e?.firstFlowCompleted));
+                t.setDevicesLoading(Boolean(e?.refreshing));
+            };
+            // for PulseSync: END native pulseSyncApplyYandexStationState helper
+            // for PulseSync: BEGIN native pulseSyncGetCastPopoverShift helper
+            const pulseSyncGetCastPopoverShift = (e) => {
+                const t = e?.getBoundingClientRect?.();
+                if (!t) return 0;
+                const a = 320,
+                    i = 12,
+                    n = window.innerWidth || document.documentElement?.clientWidth || a,
+                    r = t.left + t.width / 2,
+                    l = r - a / 2,
+                    s = r + a / 2;
+                if (l < i) return i - l;
+                if (s > n - i) return n - i - s;
+                return 0;
+            };
+            // for PulseSync: END native pulseSyncGetCastPopoverShift helper
+            // for PulseSync: BEGIN native pulseSyncYandexStationCastControl helper
+            const pulseSyncYandexStationCastControl = (0, h.PA)((e) => {
+                let { buttonClassName: t, disabled: a } = e,
+                    { formatMessage: i } = (0, pulseSyncPlayerIntl.A)(),
+                    [r, l] = (0, pulseSyncPlayerReact.useState)(!1),
+                    [s, d] = (0, pulseSyncPlayerReact.useState)(!1),
+                    [_, m] = (0, pulseSyncPlayerReact.useState)(0),
+                    [v, y] = (0, pulseSyncPlayerReact.useState)([]),
+                    [g, b] = (0, pulseSyncPlayerReact.useState)(window.pulseSyncYandexStationCast?.activeSpeakerId ?? null),
+                    [x, A] = (0, pulseSyncPlayerReact.useState)(null),
+                    [f, C] = (0, pulseSyncPlayerReact.useState)(null),
+                    [k, P] = (0, pulseSyncPlayerReact.useState)(!1),
+                    [j, S] = (0, pulseSyncPlayerReact.useState)(!1),
+                    [castHoveredDeviceKey, setCastHoveredDeviceKey] = (0, pulseSyncPlayerReact.useState)(null),
+                    [castEnabled, setCastEnabled] = (0, pulseSyncPlayerReact.useState)(pulseSyncIsYandexStationCastEnabled()),
+                    I = (0, pulseSyncPlayerReact.useRef)(null),
+                    w = (0, pulseSyncPlayerReact.useRef)(null),
+                    L = (0, pulseSyncPlayerReact.useCallback)(async () => {
+                        if (!castEnabled) {
+                            y([]);
+                            S(!1);
+                            P(!1);
+                            return;
+                        }
+                        try {
+                            P(!0);
+                            const e = await (window.musicDesktop?.pulsesync.station.getState?.() ?? Promise.resolve(null));
+                            pulseSyncApplyYandexStationState(e, {
+                                setActiveSpeakerId: b,
+                                setDeviceRows: y,
+                                setDevicesLoaded: S,
+                                setDevicesLoading: P,
+                            });
+                        } catch (e) {
+                            (console.warn('Failed to load Yandex Station cast devices', e), y([]), S(!1), P(!1));
+                        }
+                    }, [castEnabled]),
+                    M = (0, pulseSyncPlayerReact.useCallback)(() => {
+                        l(!1);
+                        clearTimeout(w.current);
+                        w.current = setTimeout(() => {
+                            d(!1);
+                            setCastHoveredDeviceKey(null);
+                        }, 160);
+                    }, []),
+                    B = (0, pulseSyncPlayerReact.useCallback)(() => {
+                        m(pulseSyncGetCastPopoverShift(I.current));
+                    }, []),
+                    O = (0, pulseSyncPlayerReact.useCallback)(() => {
+                        clearTimeout(w.current);
+                        d(!0);
+                        requestAnimationFrame(() => {
+                            B();
+                            l(!0);
+                        });
+                    }, [B]),
+                    V = (0, pulseSyncPlayerReact.useCallback)(() => {
+                        r ? M() : O();
+                    }, [r, M, O]);
+                (0, pulseSyncPlayerReact.useEffect)(() => {
+                    void L();
+                }, [L]);
+                (0, pulseSyncPlayerReact.useEffect)(() => {
+                    const e = (t) => {
+                        pulseSyncApplyYandexStationState(t, {
+                            setActiveSpeakerId: b,
+                            setDeviceRows: y,
+                            setDevicesLoaded: S,
+                            setDevicesLoading: P,
+                        });
+                    };
+                    return window.musicDesktop?.pulsesync.station.onState?.(e);
+                }, []);
+                (0, pulseSyncPlayerReact.useEffect)(() => {
+                    const e = (e) => {
+                        b(e.detail?.activeSpeakerId ?? null);
+                    };
+                    return (
+                        window.addEventListener('pulse-sync-yandex-station-cast-change', e),
+                        () => {
+                            window.removeEventListener('pulse-sync-yandex-station-cast-change', e);
+                        }
+                    );
+                }, []);
+                (0, pulseSyncPlayerReact.useEffect)(() => {
+                    const e = (e) => {
+                        const t = e.detail?.enabled ?? pulseSyncIsYandexStationCastEnabled();
+                        setCastEnabled(t);
+                        t ? (S(!1), void L()) : (M(), y([]), b(null), S(!1), P(!1));
+                    };
+                    return (
+                        window.addEventListener('pulse-sync-yandex-station-cast-setting-change', e),
+                        () => {
+                            window.removeEventListener('pulse-sync-yandex-station-cast-setting-change', e);
+                        }
+                    );
+                }, [M, L]);
+                (0, pulseSyncPlayerReact.useEffect)(() => () => clearTimeout(w.current), []);
+                (0, pulseSyncPlayerReact.useEffect)(() => {
+                    if (!s) return;
+                    const e = (e) => {
+                        I.current?.contains?.(e.target) || M();
+                    };
+                    return (
+                        document.addEventListener('pointerdown', e, !0),
+                        () => {
+                            document.removeEventListener('pointerdown', e, !0);
+                        }
+                    );
+                }, [s, M]);
+                (0, pulseSyncPlayerReact.useEffect)(() => {
+                    if (!s) return;
+                    const e = () => B();
+                    return (
+                        B(),
+                        window.addEventListener('resize', e),
+                        () => {
+                            window.removeEventListener('resize', e);
+                        }
+                    );
+                }, [s, B]);
+                return a || !castEnabled
+                    ? null
+                    : (0, pulseSyncPlayerJsx.jsxs)('div', {
+                          ref: I,
+                          style: {
+                              position: 'relative',
+                              display: 'flex',
+                              alignItems: 'center',
+                          },
+                          children: [
+                              (0, pulseSyncPlayerJsx.jsx)(pulseSyncPlayerButton.$, {
+                                  className: t,
+                                  radius: 'round',
+                                  size: 'xxxs',
+                                  variant: 'text',
+                                  withRipple: !1,
+                                  'aria-label': i({
+                                      id: 'player-actions.cast',
+                                  }),
+                                  icon: g
+                                      ? pulseSyncRenderCastDeviceIcon(pulseSyncGetActiveCastDeviceRow(v, g), 'PulseSync_castPlayerButtonIcon')
+                                      : (0, pulseSyncPlayerJsx.jsx)(pulseSyncPlayerIcon.I, {
+                                            variant: 'cast',
+                                            size: 'xs',
+                                        }),
+                                  onClick: V,
+                                  style: g
+                                      ? {
+                                            color: 'var(--ym-controls-color-primary-text-hovered)',
+                                        }
+                                      : void 0,
+                              }),
+                              s &&
+                                  (0, pulseSyncPlayerJsx.jsx)('div', {
+                                      className: 'PulseSync_castPopover',
+                                      style: {
+                                          opacity: r ? 1 : 0,
+                                          transform: 'translateX('.concat(_, 'px) ').concat(r ? 'translateY(0)' : 'translateY(10px)'),
+                                          pointerEvents: r ? 'auto' : 'none',
+                                      },
+                                      children: !j
+                                          ? (0, pulseSyncPlayerJsx.jsx)('div', {
+                                                className: 'PulseSync_castPopoverStatus PulseSync_castPopoverStatus_shimmer',
+                                                children: 'Поиск устройств...',
+                                            })
+                                          : (0, pulseSyncPlayerJsx.jsxs)(
+                                                'div',
+                                                {
+                                                    className: 'PulseSync_castPopoverContent',
+                                                    children: [
+                                                        (0, pulseSyncPlayerJsx.jsx)(
+                                                            'div',
+                                                            {
+                                                                className: 'PulseSync_castPopoverStatus PulseSync_castPopoverStatus_refreshing'.concat(
+                                                                    k ? ' PulseSync_castPopoverStatus_visible' : '',
+                                                                ),
+                                                                children: 'Обновляем список устройств...',
+                                                            },
+                                                            'cast-refreshing',
+                                                        ),
+                                                        v.length
+                                                            ? v.map((e) => {
+                                                                  const t = !e.isThisDevice && !e.canUseLocal,
+                                                                      a = e.isThisDevice ? void 0 : (e.accountSpeaker?.roomName ?? e.accountSpeaker?.householdName),
+                                                                      r = e.accountSpeaker?.id,
+                                                                      isConnecting = !e.isThisDevice && x === r && g !== r,
+                                                                      hasConnectionError = !e.isThisDevice && f === r && g !== r,
+                                                                      isDisabled = t || !!x,
+                                                                      isConnected = (e.isThisDevice && !g) || (!e.isThisDevice && g === r),
+                                                                      i = e.isThisDevice
+                                                                          ? g
+                                                                              ? 'Отключить колонку'
+                                                                              : 'Сейчас выбрано'
+                                                                          : isConnecting
+                                                                            ? 'Подключение...'
+                                                                            : hasConnectionError
+                                                                              ? 'Ошибка подключения'
+                                                                              : g === r
+                                                                                ? 'Подключено'
+                                                                                : e.canUseLocal
+                                                                                  ? 'В сети'
+                                                                                  : 'Вне локальной сети',
+                                                                      n = e.isThisDevice
+                                                                          ? 'pulse-sync-this-device'
+                                                                          : (e.accountSpeaker?.id ?? e.accountSpeaker?.name ?? e.localSpeaker?.deviceId);
+                                                                  return (0, pulseSyncPlayerJsx.jsxs)('button', {
+                                                                      key: n,
+                                                                      type: 'button',
+                                                                      className: 'PulseSync_castPopoverItem'.concat(
+                                                                          isConnected || (!isDisabled && castHoveredDeviceKey === n)
+                                                                              ? ' PulseSync_castPopoverItem_active'
+                                                                              : '',
+                                                                      ),
+                                                                      disabled: isDisabled,
+                                                                      onClick: isDisabled
+                                                                          ? void 0
+                                                                          : async () => {
+                                                                                if (e.isThisDevice) {
+                                                                                    window.pulseSyncYandexStationCast?.clear
+                                                                                        ? await window.pulseSyncYandexStationCast.clear()
+                                                                                        : await window.musicDesktop?.pulsesync.station.clearSpeaker?.();
+                                                                                    b(null);
+                                                                                    A(null);
+                                                                                    C(null);
+                                                                                    M();
+                                                                                    return;
+                                                                                }
+                                                                                const t = e.accountSpeaker?.id;
+                                                                                if (!t) return;
+                                                                                A(t);
+                                                                                C(null);
+                                                                                try {
+                                                                                    const e = await pulseSyncSelectYandexStationSpeaker(t);
+                                                                                    e?.ok
+                                                                                        ? (b(t), C(null), M())
+                                                                                        : (C(t), console.warn('Failed to select Yandex Station cast device', e));
+                                                                                } catch (e) {
+                                                                                    C(t);
+                                                                                    console.warn('Failed to select Yandex Station cast device', e);
+                                                                                } finally {
+                                                                                    A(null);
+                                                                                }
+                                                                            },
+                                                                      onMouseEnter: isDisabled ? void 0 : () => setCastHoveredDeviceKey(n),
+                                                                      onMouseLeave: isDisabled ? void 0 : () => setCastHoveredDeviceKey(null),
+                                                                      children: [
+                                                                          pulseSyncRenderCastDeviceIcon(e),
+                                                                          (0, pulseSyncPlayerJsx.jsx)('div', {
+                                                                              style: {
+                                                                                  display: 'flex',
+                                                                                  alignItems: 'flex-start',
+                                                                                  flexDirection: 'column',
+                                                                                  minWidth: 0,
+                                                                                  flex: '1 1 auto',
+                                                                              },
+                                                                              children: [
+                                                                                  (0, pulseSyncPlayerJsx.jsx)('span', {
+                                                                                      style: {
+                                                                                          display: 'flex',
+                                                                                          gap: '5px',
+                                                                                          alignItems: 'baseline',
+                                                                                          minWidth: 0,
+                                                                                          maxWidth: '100%',
+                                                                                      },
+                                                                                      children: [
+                                                                                          (0, pulseSyncPlayerJsx.jsx)('span', {
+                                                                                              className: 'PulseSync_castPopoverItemTitle',
+                                                                                              children: e.isThisDevice
+                                                                                                  ? 'Это устройство'
+                                                                                                  : (e.accountSpeaker?.name ?? e.accountSpeaker?.id ?? 'Yandex Station'),
+                                                                                          }),
+                                                                                          a &&
+                                                                                              (0, pulseSyncPlayerJsx.jsx)('span', {
+                                                                                                  className: 'PulseSync_castPopoverItemMeta PulseSync_castPopoverItemRoom',
+                                                                                                  children: (0, pulseSyncPlayerJsx.jsx)('span', {
+                                                                                                      className: 'PulseSync_castPopoverItemRoomText',
+                                                                                                      children: a,
+                                                                                                  }),
+                                                                                              }),
+                                                                                      ],
+                                                                                  }),
+                                                                                  (0, pulseSyncPlayerJsx.jsx)('span', {
+                                                                                      className: 'PulseSync_castPopoverItemMeta'
+                                                                                          .concat(isConnecting ? ' PulseSync_castPopoverItemMeta_shimmer' : '')
+                                                                                          .concat(hasConnectionError ? ' PulseSync_castPopoverItemMeta_error' : ''),
+                                                                                      children: i,
+                                                                                  }),
+                                                                              ],
+                                                                          }),
+                                                                          isConnected &&
+                                                                              (0, pulseSyncPlayerJsx.jsx)('span', {
+                                                                                  children: (0, pulseSyncPlayerJsx.jsx)('svg', {
+                                                                                      width: '16',
+                                                                                      height: '16',
+                                                                                      fill: 'currentColor',
+                                                                                      xmlns: 'http://www.w3.org/2000/svg',
+                                                                                      children: (0, pulseSyncPlayerJsx.jsx)('path', {
+                                                                                          d: 'M6.5 11.5l-3.5-3.5 1.4-1.4L6.5 8.7l5.1-5.1 1.4 1.4z',
+                                                                                      }),
+                                                                                  }),
+                                                                              }),
+                                                                      ],
+                                                                  });
+                                                              })
+                                                            : (0, pulseSyncPlayerJsx.jsx)(
+                                                                  'div',
+                                                                  {
+                                                                      className: 'PulseSync_castPopoverStatus',
+                                                                      children: 'Устройства не найдены',
+                                                                  },
+                                                                  'cast-empty',
+                                                              ),
+                                                    ],
+                                                },
+                                                'cast-content',
+                                            ),
+                                  }),
+                          ],
+                      });
             });
+            // for PulseSync: END native pulseSyncYandexStationCastControl helper
+            // for PulseSync: BEGIN native pulseSyncPlayerBarRefreshers helper
+            const pulseSyncPlayerBarRefreshers = new Set();
+            // for PulseSync: END native pulseSyncPlayerBarRefreshers helper
+            // for PulseSync: BEGIN native pulseSyncRefreshPlayerBars helper
+            const pulseSyncRefreshPlayerBars = () => pulseSyncPlayerBarRefreshers.forEach((refresh) => refresh());
+            // for PulseSync: END native pulseSyncRefreshPlayerBars helper
+            let // for PulseSync: BEGIN ported tF behavior
+                tF = (0, h.PA)((e) => {
+                    var t;
+                    // for PulseSync: BEGIN register player-bar rerender callbacks for live mod preferences
+                    const [, forcePlayerBarRerender] = (0, f.useReducer)((revision) => revision + 1, 0);
+                    (0, f.useEffect)(() => {
+                        pulseSyncPlayerBarRefreshers.add(forcePlayerBarRerender);
+                        window.forcePlayerBarRerender = pulseSyncRefreshPlayerBars;
+                        window.addEventListener('pulse-sync-yandex-station-cast-setting-change', forcePlayerBarRerender);
+                        return () => {
+                            window.removeEventListener('pulse-sync-yandex-station-cast-setting-change', forcePlayerBarRerender);
+                            pulseSyncPlayerBarRefreshers.delete(forcePlayerBarRerender);
+                            if (!pulseSyncPlayerBarRefreshers.size && window.forcePlayerBarRerender === pulseSyncRefreshPlayerBars) delete window.forcePlayerBarRerender;
+                        };
+                    }, [forcePlayerBarRerender]);
+                    // for PulseSync: END register player-bar rerender callbacks for live mod preferences
+                    let {
+                            className: a,
+                            entityMeta: i,
+                            isLiked: n,
+                            isDisliked: r,
+                            onLikeClick: o,
+                            onDislikeClick: s,
+                            renderSonataControls: l,
+                            withLike: d,
+                            withDislike: c,
+                            withExtraControls: u,
+                            withFullscreen: _,
+                            withContextMenu: h = !0,
+                            withTrackAndArtistLinks: v = !0,
+                            sonataPlaybackId: x,
+                            sonataVolume: g,
+                        } = e,
+                        {
+                            user: A,
+                            sonataState: N,
+                            fullscreenPlayer: C,
+                            settings: { isMobileLandscapeHeight: E },
+                            advert: j,
+                            track: R,
+                            experiments: D,
+                        } = (0, O.g)(),
+                        [M, F] = (0, f.useState)(!1),
+                        [U, z] = (0, f.useState)(!1),
+                        // for PulseSync: BEGIN player download filename, progress state and desktop download action
+                        [downloadProgress, setDownloadProgress] = (0, f.useState)(0),
+                        trackDownloadName = (0, f.useMemo)(() => {
+                            const artists = (i?.artists ?? [])
+                                .map((artist) => artist.name)
+                                .filter(Boolean)
+                                .join(', ');
+                            return [artists, i?.title].filter(Boolean).join(' — ');
+                        }, [i]),
+                        onDownloadClick = (0, f.useCallback)(() => {
+                            i?.id && window.musicDesktop?.pulsesync.downloads.track?.(i.id, trackDownloadName);
+                        }, [i, trackDownloadName]),
+                        // for PulseSync: END player download filename, progress state and desktop download action
+                        { formatMessage: W } = (0, y.A)(),
+                        K = _ && !N.isGenerativeContext,
+                        V = N.canSpeed && (null == i ? void 0 : i.isNonMusic),
+                        H = (null == i ? void 0 : i.isTrackPodcast) || (null == i || null == (t = i.mainAlbum) ? void 0 : t.isPodcast),
+                        Y = null == i ? void 0 : i.isTrackAudiobook,
+                        G = (0, tb.d)(),
+                        q = (0, tP.K)(i),
+                        Z = (0, S.c)(() => {
+                            R.open({ trackId: null == i ? void 0 : i.id, albumId: null == i ? void 0 : i.albumId });
+                        }),
+                        X = (0, S.c)((e) => {
+                            e.stopPropagation();
+                        }),
+                        Q = (0, S.c)(async (e) => {
+                            await G(N, e, x);
+                        }),
+                        J = (0, S.c)((e) => {
+                            let t = e.target,
+                                a = t instanceof Element && ['DIV', 'SECTION', 'SPAN'].includes(t.tagName);
+                            i && K && a && !j.isAdvertShown && C.showFullscreenPlayerModal();
+                        }),
+                        ee = (0, S.c)((e) => {
+                            if (!N.isGenerativeContext && i) {
+                                if (((0, I.P)(e, tM().ripple), 2 === e.detail)) {
+                                    (R.close(), J(e));
+                                    return;
+                                }
+                                _ && 1 === e.detail && (null == i ? void 0 : i.hasTrackLink) && !C.isOpened && Z();
+                            }
+                        }),
+                        // for PulseSync: BEGIN load, prefetch and restore fallback synchronized lyrics in the player bar
+                        sonataRuntimeState = (0, tt.e)(),
+                        lrclibSyncLyricsEffect =
+                            ((0, f.useEffect)(() => {
+                                const trackId = null == i ? void 0 : i.id;
+                                const nativeAvailable =
+                                    (null == i ? void 0 : i.isSyncLyricsAvailable) ||
+                                    (null == i ? void 0 : i.isSyncLyricsAvailableWithOfflineFeature) ||
+                                    (null == i ? void 0 : i.hasSyncLyrics);
+                                let lrclibEnabled = !0;
+                                try {
+                                    lrclibEnabled = window.nativeSettings?.get('modSettings.lrclib.useText') !== !1;
+                                } catch (_error) {}
+                                if (
+                                    trackId &&
+                                    !(null == i ? void 0 : i.isNonMusic) &&
+                                    C.syncLyrics.currentTrackId !== trackId &&
+                                    (nativeAvailable || lrclibEnabled || i.trackSource === 'UGC')
+                                ) {
+                                    C.syncLyrics.getData(trackId);
+                                }
+                                C.syncLyrics.prefetchNextTrack(sonataRuntimeState);
+                            }, [
+                                null == i ? void 0 : i.id,
+                                null == i ? void 0 : i.isSyncLyricsAvailable,
+                                null == i ? void 0 : i.isSyncLyricsAvailableWithOfflineFeature,
+                                null == i ? void 0 : i.hasSyncLyrics,
+                                null == i ? void 0 : i.isNonMusic,
+                                null == i ? void 0 : i.trackSource,
+                                C.syncLyrics.currentTrackId,
+                                C.syncLyrics,
+                                sonataRuntimeState,
+                            ]),
+                            null),
+                        restoreSyncLyricsEffect =
+                            ((0, f.useEffect)(() => {
+                                const trackId = null == i ? void 0 : i.id;
+                                if (!trackId || String(C.syncLyrics.currentTrackId) !== String(trackId) || C.syncLyrics.isLoadingForTrack(trackId)) return;
+                                if (C.syncLyrics.isRejected || C.syncLyrics.hasInvalidLyrics) {
+                                    C.autoHideSyncLyrics(trackId);
+                                    return;
+                                }
+                                if (trackId && C.syncLyrics.hasLyricsForTrack(trackId)) C.restoreSyncLyricsForTrack(trackId);
+                            }, [
+                                null == i ? void 0 : i.id,
+                                C.syncLyrics.currentTrackId,
+                                C.syncLyrics.lines,
+                                C.syncLyrics.isLoading,
+                                C.syncLyrics.isRejected,
+                                C.syncLyrics.hasInvalidLyrics,
+                                C.syncLyrics.isResolved,
+                                C.syncLyrics,
+                                C.autoHideSyncLyrics,
+                                C.restoreSyncLyricsForTrack,
+                            ]),
+                            null),
+                        syncLyricsAvailable =
+                            !!(null == i ? void 0 : i.isSyncLyricsAvailable) ||
+                            !!(null == i ? void 0 : i.isSyncLyricsAvailableWithOfflineFeature) ||
+                            !!(null == i ? void 0 : i.hasSyncLyrics) ||
+                            (!!(null == i ? void 0 : i.id) &&
+                                'function' == typeof (null == C.syncLyrics ? void 0 : C.syncLyrics.hasLyricsForTrack) &&
+                                C.syncLyrics.hasLyricsForTrack(i.id)),
+                        // for PulseSync: END load, prefetch and restore fallback synchronized lyrics in the player bar
+                        et = (0, f.useCallback)(
+                            (e) => {
+                                let { isPopoverEnabled: t } = e,
+                                    a = ''.concat(W({ id: 'interface-actions.open-sync-lyrics' }), ' ').concat(W({ id: 'warning-messages.can-break-accessibility' })),
+                                    n = t ? void 0 : C.showSyncLyrics;
+                                return (0, m.jsx)(w.$, {
+                                    radius: 'round',
+                                    size: 'xxxs',
+                                    variant: 'text',
+                                    // for PulseSync: BEGIN enable and expose the player-bar lyrics button for fallback results
+                                    disabled: !syncLyricsAvailable || E,
+                                    'aria-hidden': !syncLyricsAvailable,
+                                    // for PulseSync: END enable and expose the player-bar lyrics button for fallback results
+                                    withRipple: !1,
+                                    'aria-label': a,
+                                    icon: (0, m.jsx)(P.I, { variant: 'syncLyrics', size: 'xs' }),
+                                    onClick: n,
+                                    'data-test-id': B.e8.player.PLAYERBAR_DESKTOP_SYNC_LYRICS_BUTTON,
+                                });
+                            },
+                            // for PulseSync: BEGIN refresh player-bar lyrics controls when fallback availability changes
+                            [W, C.showSyncLyrics, syncLyricsAvailable, E],
+                            // for PulseSync: END refresh player-bar lyrics controls when fallback availability changes
+                        ),
+                        ea = (0, f.useMemo)(
+                            () =>
+                                (null == i ? void 0 : i.isNonMusic) || j.isAdvertShown
+                                    ? null
+                                    : A.isAuthorized && !A.hasPlus
+                                      ? (0, m.jsx)(tC.S, { placement: 'top', textVariant: 'sync-lyrics', renderChildren: et })
+                                      : (0, m.jsx)(tB.Z, { isEnabled: !A.isAuthorized, placement: 'top', textVariant: 'sync-lyrics', renderChildren: et }),
+                            [null == i ? void 0 : i.isNonMusic, j.isAdvertShown, A.isAuthorized, et, A.hasPlus],
+                        ),
+                        ei = (0, f.useCallback)(
+                            (e) => {
+                                let { isPopoverEnabled: t } = e,
+                                    a = t ? void 0 : C.showPlayQueue;
+                                return (0, m.jsx)(w.$, {
+                                    radius: 'round',
+                                    size: 'xxxs',
+                                    variant: 'text',
+                                    disabled: !i,
+                                    withRipple: !1,
+                                    'aria-label': W({ id: 'play-queue.title' }),
+                                    icon: (0, m.jsx)(P.I, { variant: 'playQueue', size: 'xs' }),
+                                    onClick: a,
+                                    'data-test-id': B.e8.player.PLAYERBAR_DESKTOP_PLAY_QUEUE_BUTTON,
+                                });
+                            },
+                            [i, C.showPlayQueue, W],
+                        ),
+                        en = (0, f.useMemo)(
+                            () => (j.isAdvertShown ? null : (0, m.jsx)(tB.Z, { isEnabled: !A.isAuthorized, placement: 'top', textVariant: 'openQueue', renderChildren: ei })),
+                            [j.isAdvertShown, A.isAuthorized, ei],
+                        ),
+                        er = (0, f.useMemo)(() => {
+                            if (h && i && !N.isGenerativeContext && !j.isAdvertShown)
+                                return (0, m.jsx)('div', {
+                                    onDoubleClick: X,
+                                    children: (0, m.jsx)(tN._, {
+                                        track: i,
+                                        placement: 'top',
+                                        className: tM().trackContextMenuIcon,
+                                        open: M,
+                                        onOpenChange: F,
+                                        icon: (0, m.jsx)(P.I, { size: 'xxs', variant: 'more' }),
+                                        size: 'xs',
+                                        'data-test-id': B.e8.player.PLAYERBAR_DESKTOP_CONTEXT_MENU_BUTTON,
+                                    }),
+                                });
+                        }, [j.isAdvertShown, i, X, M, N.isGenerativeContext, h]),
+                        eo = (0, f.useMemo)(
+                            () =>
+                                i
+                                    ? Y
+                                        ? (0, m.jsx)(tf.Z, {
+                                              afterTitle: er,
+                                              explicitSize: 'xxxs',
+                                              track: i,
+                                              withAuthor: !0,
+                                              withSecondaryColor: !0,
+                                              withArtistLink: v,
+                                              withContextMenuArtists: !0,
+                                          })
+                                        : H
+                                          ? (0, m.jsx)(tg.w, {
+                                                afterTitle: er,
+                                                explicitSize: 'xxxs',
+                                                track: i,
+                                                withDate: !1,
+                                                withSecondaryColor: !0,
+                                                withPodcastName: !0,
+                                                withAlbumTitleLink: v,
+                                            })
+                                          : (0, m.jsx)(tA.j, {
+                                                afterTitle: er,
+                                                track: i,
+                                                withSecondaryColor: !0,
+                                                withAlbumLink: !1,
+                                                withTrackLink: v && !N.isGenerativeContext,
+                                                withArtistLink: v,
+                                                withContextMenuArtists: !0,
+                                            })
+                                    : null,
+                            [er, i, Y, H, N.isGenerativeContext, v],
+                        ),
+                        es = (0, b.L)(() =>
+                            l
+                                ? l({ isMobile: !1, entityMeta: i })
+                                : (0, m.jsx)(tx.$, {
+                                      className: (0, p.$)(tM().sonataControls, tM().important),
+                                      withRepeat: !0,
+                                      withShuffle: !0,
+                                      isMobile: !1,
+                                      entityMeta: i,
+                                  }),
+                        ),
+                        // for PulseSync WebHost: BEGIN player button layout, addon slots, download progress and audio quality state
+                        el = window.CHANGE_DISLIKE_BUTTON_POS?.() ?? true;
+                    const pulseSyncInjectPlayerBarButtons = (items) =>
+                        window.pulsesyncApi?.injectNativeSlotItems?.('playerBarButtons', items, {
+                            eventDetail: null,
+                            renderItem: ({ key, payload, activate }) => {
+                                const label = String(payload?.label ?? '').trim(),
+                                    description = String(payload?.description ?? '').trim(),
+                                    icon = String(payload?.icon ?? '').trim();
+                                if (!label || !icon) return null;
+                                return (0, m.jsx)(
+                                    pulseSyncPlayerTooltip.k,
+                                    {
+                                        title: label,
+                                        ...(description
+                                            ? {
+                                                  description,
+                                              }
+                                            : {}),
+                                        children: (0, m.jsx)(w.$, {
+                                            className: tM().settingsButton,
+                                            radius: 'round',
+                                            size: 'xxxs',
+                                            variant: 'text',
+                                            withRipple: !1,
+                                            'aria-label': label,
+                                            icon: (0, m.jsx)(P.I, {
+                                                variant: icon,
+                                                size: 'xs',
+                                            }),
+                                            onClick: activate,
+                                            'data-pulsesync-addon-player-button': '',
+                                        }),
+                                    },
+                                    key,
+                                );
+                            },
+                        }) ?? items;
+                    (0, f.useEffect)(() => {
+                        setDownloadProgress(0);
+                        const unsubscribe = window.musicDesktop?.pulsesync.downloads.onProgress?.((progressId, progress) => {
+                            if (i?.id && progressId === `trackDownload|${i.id}`) setDownloadProgress(progress);
+                        });
+                        return () => {
+                            if (typeof unsubscribe === 'function') unsubscribe();
+                        };
+                    }, [i?.id]);
+                    // for PulseSync: BEGIN subscribe to the current track quality
+                    const qualityPlayer = (0, tt.e)(),
+                        [qualitySnapshot, setQualitySnapshot] = (0, f.useState)(null),
+                        parsedTrackQualityInfo = i?.id != null && qualitySnapshot?.trackId === i.id ? qualitySnapshot.info : null,
+                        trackQualityMark = window?.SHOW_CODEC_INSTEAD_OF_QUALITY_MARK?.() ? parsedTrackQualityInfo?.codec : parsedTrackQualityInfo?.quality;
+                    (0, f.useEffect)(
+                        () => window.PulseSyncTrackQuality?.subscribeToCurrentTrack(qualityPlayer, (info, trackId) => setQualitySnapshot({ info, trackId })),
+                        [qualityPlayer],
+                    );
+                    // for PulseSync: END subscribe to the current track quality
+                    // for PulseSync WebHost: END player button layout, addon slots, download progress and audio quality state
+                    return (0, m.jsx)('section', {
+                        style: j.isAdvertShown ? void 0 : q,
+                        className: (0, p.$)(tM().root, tM().important, a, { [tM().root_interactive]: _ }),
+                        'data-test-id': B.e8.player.PLAYERBAR_DESKTOP,
+                        'aria-labelledby': tw,
+                        children: (0, m.jsxs)('div', {
+                            className: tM().playerBar,
+                            children: [
+                                !N.isGenerativeContext &&
+                                    (0, m.jsx)(tp, {
+                                        sliderClassName: tM().slider,
+                                        progressbarClassName: tM().progressBar,
+                                        thumbClassName: tM().thumb,
+                                        disabled: !i,
+                                        isMobile: !1,
+                                        withTimecode: !0,
+                                        sonataPlaybackId: x,
+                                    }),
+                                (0, m.jsxs)('div', {
+                                    className: (0, p.$)(tM().player, { [tM().player_disabled]: !i }),
+                                    children: [
+                                        _ && (0, m.jsx)('div', { onClick: ee, className: tM().triggerModal }),
+                                        (0, m.jsx)(eG.q, { children: (0, m.jsx)(L.DZ, { variant: 'h3', id: tw, children: (0, m.jsx)(T.A, { id: 'a11y-regions.player' }) }) }),
+                                        (0, m.jsx)('div', {
+                                            className: tM().info,
+                                            children: (0, m.jsx)('div', {
+                                                className: tM().infoCard,
+                                                children:
+                                                    i &&
+                                                    !j.isAdvertShown &&
+                                                    (0, m.jsxs)(m.Fragment, {
+                                                        children: [
+                                                            (0, m.jsxs)(eY.t, {
+                                                                radius: 's',
+                                                                className: tM().coverContainer,
+                                                                'data-test-id': B.e8.player.PLAYERBAR_DESKTOP_COVER_CONTAINER,
+                                                                children: [
+                                                                    (0, m.jsx)(tT.B, {
+                                                                        className: tM().cover,
+                                                                        src: i.coverUri,
+                                                                        size: 100,
+                                                                        fit: 'cover',
+                                                                        withAvatarReplace: !0,
+                                                                    }),
+                                                                    K &&
+                                                                        (0, m.jsxs)(k.m_, {
+                                                                            placement: 'top',
+                                                                            offsetOptions: 4,
+                                                                            children: [
+                                                                                (0, m.jsx)(tR, {
+                                                                                    ariaLabel: W({ id: 'player-actions.fullscreen-button' }),
+                                                                                    onClick: C.showFullscreenPlayerModal,
+                                                                                }),
+                                                                                (0, m.jsx)(k.ZI, { children: (0, m.jsx)(T.A, { id: 'player-actions.fullscreen' }) }),
+                                                                            ],
+                                                                        }),
+                                                                ],
+                                                            }),
+                                                            (0, m.jsx)('div', { className: tM().description, children: eo }),
+                                                        ],
+                                                    }),
+                                            }),
+                                        }),
+                                        (0, m.jsxs)('div', {
+                                            className: (0, p.$)(tM().sonata, { [tM().sonata_withReversedControls]: el }),
+                                            children: [
+                                                d &&
+                                                    (0, m.jsx)(tI.WithOffline, {
+                                                        fallback: (0, m.jsx)(tE.c, { disabled: !i || j.isAdvertShown, isLiked: n, onClick: o, iconSize: 'xs' }),
+                                                    }),
+                                                es,
+                                                c &&
+                                                    (0, m.jsx)(tI.WithOffline, {
+                                                        fallback: (0, m.jsx)(ty._, { disabled: !i || j.isAdvertShown, isDisliked: r, onClick: s, iconSize: 'xs' }),
+                                                    }),
+                                            ],
+                                        }),
+                                        (0, m.jsxs)('div', {
+                                            className: tM().meta,
+                                            children: [
+                                                u &&
+                                                    !N.isGenerativeContext &&
+                                                    !j.isAdvertShown &&
+                                                    (0, m.jsxs)(m.Fragment, {
+                                                        // for PulseSync WebHost: BEGIN inject native addon items into the player-bar button group
+                                                        children: pulseSyncInjectPlayerBarButtons([
+                                                            V && (0, m.jsx)(tS.i, { iconSize: 'l' }),
+                                                            ea,
+                                                            // for PulseSync: BEGIN player-bar cast, download and audio quality controls
+                                                            (0, m.jsx)(pulseSyncYandexStationCastControl, {
+                                                                buttonClassName: tM().settingsButton,
+                                                                disabled: j.isAdvertShown,
+                                                            }),
+                                                            en,
+                                                            (0, m.jsx)(pulseSyncPlayerTooltip.k, {
+                                                                title: 'Скачать трек в файл',
+                                                                description: (null == i ? void 0 : i.id)
+                                                                    ? 'Скачать трек в читаемый файл на вашем ПК'
+                                                                    : 'Не удалось получить данные о треке',
+                                                                children: (0, m.jsxs)('button', {
+                                                                    disabled: !(null == i ? void 0 : i.id),
+                                                                    className: 'cpeagBA1_PblpJn8Xgtv UDMYhpDjiAFT3xUx268O '.concat(
+                                                                        (null == i ? void 0 : i.id) ? 'HbaqudSqu7Q3mv3zMPGr' : '',
+                                                                        ' qU2apWBO1yyEK0lZ3lPO',
+                                                                    ),
+                                                                    style: {
+                                                                        display: 'flex',
+                                                                        flexDirection: 'column',
+                                                                        gap: '2px',
+                                                                        alignSelf: 'center',
+                                                                        paddingTop: '5px',
+                                                                        paddingInline: '2px',
+                                                                    },
+                                                                    children: [
+                                                                        (0, m.jsx)('span', {
+                                                                            className: 'JjlbHZ4FaP9EAcR_1DxF',
+                                                                            children: (0, m.jsx)(P.I, {
+                                                                                variant: 'download',
+                                                                                size: 'xxs',
+                                                                                style: {
+                                                                                    width: '24px',
+                                                                                    height: '24px',
+                                                                                },
+                                                                            }),
+                                                                        }),
+                                                                        (0, m.jsx)('div', {
+                                                                            style: {
+                                                                                backgroundColor: 'var(--ym-controls-color-secondary-text-enabled)',
+                                                                                width: ''.concat(-100 === downloadProgress ? 0 : downloadProgress, '%'),
+                                                                                transition:
+                                                                                    downloadProgress >= 0 && downloadProgress < 100
+                                                                                        ? 'width 0.3s'
+                                                                                        : 'width 0.3s, opacity 0.3s linear 0.5s',
+                                                                                opacity: downloadProgress >= 0 && downloadProgress < 100 ? '1' : '0',
+                                                                                height: '2px',
+                                                                                borderRadius: '10px',
+                                                                            },
+                                                                        }),
+                                                                    ],
+                                                                    onClick: onDownloadClick,
+                                                                }),
+                                                            }),
+                                                            (0, m.jsx)(pulseSyncPlayerTooltip.k, {
+                                                                title: 'Качество трека',
+                                                                description:
+                                                                    (null == parsedTrackQualityInfo ? void 0 : parsedTrackQualityInfo.label) ??
+                                                                    'Не удалось получить качество трека',
+                                                                children: (0, m.jsx)('div', {
+                                                                    className: 'cpeagBA1_PblpJn8Xgtv HbaqudSqu7Q3mv3zMPGr',
+                                                                    children: (0, m.jsx)(tD.p$, {
+                                                                        placement: 'bottom',
+                                                                        open: U,
+                                                                        onOpenChange: z,
+                                                                        // for PulseSync: BEGIN display the configured codec or quality mark in player settings
+                                                                        icon: trackQualityMark
+                                                                            ? (0, m.jsx)('span', {
+                                                                                  className: tM().settingsButton,
+                                                                                  style: {
+                                                                                      width: 'auto',
+                                                                                      height: 'auto',
+                                                                                      'align-content': 'center',
+                                                                                  },
+                                                                                  children: trackQualityMark,
+                                                                              })
+                                                                            : (0, m.jsx)(P.I, {
+                                                                                  variant: 'settings',
+                                                                                  size: 'xs',
+                                                                              }),
+                                                                        // for PulseSync: END display the configured codec or quality mark in player settings
+                                                                        size: 'xxxs',
+                                                                        referenceClassName: tM().settingsButton,
+                                                                    }),
+                                                                }),
+                                                            }),
+                                                            // for PulseSync: END player-bar cast, download and audio quality controls
+                                                        ]),
+                                                        // for PulseSync WebHost: END inject native addon items into the player-bar button group
+                                                    }),
+                                                (0, m.jsx)(tv.r, { variant: th.q.VERTICAL, sonataVolume: null != g ? g : N.volume, onVolumeClick: Q, playbackId: x }),
+                                            ],
+                                        }),
+                                    ],
+                                }),
+                            ],
+                        }),
+                    });
+                });
+            // for PulseSync: END ported tF behavior
             var tU = a(19994),
                 tz = a(5866),
                 tW = a(69547),
@@ -3654,10 +4443,7 @@
                                             : (0, m.jsx)(tA.j, { withArtistLink: !1, track: i, withSecondaryColor: !0, withAlbumLink: !1 })
                                       : (0, m.jsxs)('div', {
                                             className: tK().shimmerMeta,
-                                            children: [
-                                                (0, m.jsx)(tU.W, { className: tK().shimmerMetaTitle }),
-                                                (0, m.jsx)(tU.W, { className: tK().shimmerMetaDescription }),
-                                            ],
+                                            children: [(0, m.jsx)(tU.W, { className: tK().shimmerMetaTitle }), (0, m.jsx)(tU.W, { className: tK().shimmerMetaDescription })],
                                         }),
                             [h.isAdvertShown, i, g, x],
                         ),
@@ -4485,9 +5271,7 @@
                     }, [s]),
                     N = (0, f.useMemo)(
                         () =>
-                            b
-                                ? (0, m.jsx)(az, { className: (0, p.$)(aK().banner, { [aK().banner_canShow]: a }), onFocus: x, onBlur: g, onAdvertChange: A, ref: c })
-                                : null,
+                            b ? (0, m.jsx)(az, { className: (0, p.$)(aK().banner, { [aK().banner_canShow]: a }), onFocus: x, onBlur: g, onAdvertChange: A, ref: c }) : null,
                         [b, a, x, g, A],
                     ),
                     C = (0, f.useCallback)(() => (_ ? window.scrollY : null == d ? void 0 : d.scrollTop), [d, _]),
@@ -4560,8 +5344,103 @@
                 });
             var aZ = a(26071),
                 aX = a.n(aZ);
+            // for PulseSync: BEGIN native NativeAddonNotification helper
+            const NativeAddonNotification = ({ notification, iconProps, closeToast }) => {
+                const { message, kind, coverUrl, link, isActive } = notification;
+                if (kind === 'error' && !iconProps && !coverUrl && !link)
+                    return (0, m.jsx)(a(66943).h, {
+                        error: message,
+                        closeToast,
+                    });
+                const caption = (0, m.jsxs)(a(29504).HL, {
+                    className: kind === 'error' ? a(49397).message : undefined,
+                    variant: 'div',
+                    type: 'controls',
+                    size: 'm',
+                    role: kind === 'error' ? 'alert' : 'status',
+                    children: [
+                        message,
+                        link && ' ',
+                        link &&
+                            (0, m.jsx)(a(91292).N, {
+                                href: link.href,
+                                className: a(95641).link,
+                                onClick: (event) => {
+                                    if (!isActive()) return event.preventDefault();
+                                    closeToast?.();
+                                },
+                                children: (0, m.jsx)(a(29504).HL, {
+                                    className: a(95641).title,
+                                    variant: 'span',
+                                    type: 'controls',
+                                    size: 'm',
+                                    children: link.label,
+                                }),
+                            }),
+                    ],
+                });
+                return (0, m.jsx)(a(59304).$, {
+                    className: kind === 'error' ? a(49397).root : undefined,
+                    message: caption,
+                    cover: coverUrl
+                        ? (0, m.jsx)(a(90688)._V, {
+                              src: coverUrl,
+                              size: 100,
+                              fit: 'cover',
+                              className: a(95641).image,
+                              'aria-hidden': true,
+                          })
+                        : iconProps
+                          ? (0, m.jsx)(a(52300).I, iconProps)
+                          : undefined,
+                    coverRadius: 's',
+                    closeToast,
+                });
+            };
+            // for PulseSync: END native NativeAddonNotification helper
             let aQ = [{ id: aE.u.INFO }, { id: aE.u.ERROR, limit: 1 }, { id: aE.u.PRODUCT_WITHOUT_RECOMMENDATION }],
+                // for PulseSync: BEGIN ported aJ behavior
                 aJ = () => {
+                    // for PulseSync WebHost: BEGIN register native addon notifications
+                    const { notify, dismiss } = (0, aB.l)();
+                    (0, f.useEffect)(() => {
+                        let unregister;
+                        const register = () => {
+                            const api = window.pulsesyncApi;
+                            if (unregister || !api?.registerNativeNotifications) return;
+                            unregister = api.registerNativeNotifications({
+                                show: (notification) => {
+                                    const { id, icon, kind, durationMs, onClose } = notification;
+                                    const iconProps = icon ? a(52300).resolveIcon(icon) : undefined;
+                                    if (icon && !iconProps) throw new TypeError('Notification icon is not in the native catalog');
+                                    const content = (0, m.jsx)(NativeAddonNotification, {
+                                        notification,
+                                        iconProps,
+                                    });
+                                    notify(content, {
+                                        containerId: kind === 'error' ? aE.u.ERROR : aE.u.INFO,
+                                        toastId: id,
+                                        autoClose: durationMs,
+                                        single: false,
+                                        onClose,
+                                    });
+                                },
+                                dismiss: (id) =>
+                                    dismiss({
+                                        notificationId: id,
+                                        forceClose: true,
+                                    }),
+                            });
+                        };
+                        document.addEventListener('pulsesync:runtime-ready', register);
+                        register();
+                        return () => {
+                            document.removeEventListener('pulsesync:runtime-ready', register);
+                            unregister?.();
+                        };
+                    }, [notify, dismiss]);
+                    // for PulseSync WebHost: END register native addon notifications
+
                     let e = (0, f.useRef)(null);
                     return (
                         (0, f.useEffect)(() => {
@@ -4576,12 +5455,12 @@
                                 r = () => {
                                     (n.disconnect(), t.querySelectorAll(a).forEach((e) => n.observe(e)), i());
                                 },
-                                o = new MutationObserver(r);
+                                s = new MutationObserver(r);
                             return (
-                                o.observe(t, { childList: !0, subtree: !0 }),
+                                s.observe(t, { childList: !0, subtree: !0 }),
                                 r(),
                                 () => {
-                                    (o.disconnect(), n.disconnect());
+                                    (s.disconnect(), n.disconnect());
                                 }
                             );
                         }, []),
@@ -4608,6 +5487,7 @@
                         })
                     );
                 },
+                // for PulseSync: END ported aJ behavior
                 a0 = a(6087).default.default(
                     () =>
                         Promise.all([
@@ -4728,8 +5608,7 @@
                         var a = Symbol.for('react.transitional.element');
                         function i(e, t, i) {
                             var n = null;
-                            if ((void 0 !== i && (n = '' + i), void 0 !== t.key && (n = '' + t.key), 'key' in t))
-                                for (var r in ((i = {}), t)) 'key' !== r && (i[r] = t[r]);
+                            if ((void 0 !== i && (n = '' + i), void 0 !== t.key && (n = '' + t.key), 'key' in t)) for (var r in ((i = {}), t)) 'key' !== r && (i[r] = t[r]);
                             else i = t;
                             return { $$typeof: a, type: e, key: n, ref: void 0 !== (t = i.ref) ? t : null, props: i };
                         }
@@ -5635,6 +6514,7 @@
                 ir = it.Dx;
             it.X$;
             var io = a(53643),
+                // for PulseSync: BEGIN ported is behavior
                 is = (function (e) {
                     return (
                         (e.SEARCH = 'SEARCH'),
@@ -5646,181 +6526,206 @@
                         (e.COLLECTION = 'COLLECTION'),
                         (e.PLUS = 'PLUS'),
                         (e.MUZMARKET = 'MUZMARKET'),
+                        // for PulseSync: BEGIN settings sidebar navigation item ID
+                        (e.SETTINGS = 'SETTINGS'),
+                        // for PulseSync: END settings sidebar navigation item ID
                         e
                     );
                 })({}),
+                // for PulseSync: END ported is behavior
                 il = a(77356),
                 id = a(46312);
-            let ic = () => {
-                let { user: e, experiments: t, location: a, slam: i, settings: n } = (0, O.g)(),
-                    { formatMessage: r } = (0, y.A)(),
-                    o = ((e) => {
-                        let {
-                                checkExperiment: t,
-                                formatMessage: a,
-                                hasPlus: i,
-                                isAuthorized: n,
-                                isChildModeEnabled: r,
-                                isMobile: o,
-                                isOfflineModeEnabled: s,
-                                isWebApplication: l,
-                                tld: d,
-                            } = e,
-                            c = [],
-                            u = t($.z.WebNextNewWaveTab, 'on') || t($.z.WebNextNewWaveTab, 'on1');
-                        if (
-                            (t($.z.WebNextDisableSearch, 'on') ||
-                                c.push({ id: is.SEARCH, path: W.Z.search.href, availablePaths: [W.Z.search.href], title: a({ id: 'navigation.search' }), isEnabled: !s }),
-                            c.push({
-                                id: is.HOME,
-                                path: W.Z.main.href,
-                                availablePaths: [W.Z.main.href],
-                                title: a(u ? { id: 'navigation.page-my-vibe' } : { id: 'navigation.page-main' }),
-                                isEnabled: !s,
-                            }),
-                            u)
-                        ) {
-                            let e = n ? id.p.MAIN : id.p.MAIN_NOLOGIN,
-                                t = (0, ak.u)('/landing/:skeleton', { params: { skeleton: e } }).href;
-                            c.push({ id: is.FOR_YOU_AND_TRENDS, path: t, availablePaths: [t], title: a({ id: 'navigation.page-for-you-and-trends' }), isEnabled: !s });
-                        }
-                        return (
-                            t($.z.WebNextConcertsTab, 'on') &&
-                                !t($.z.WebNextDisableConcertsTab, 'on') &&
-                                i &&
+            let // for PulseSync: BEGIN ported ic behavior
+                ic = () => {
+                    let { user: e, experiments: t, location: a, slam: i, settings: n } = (0, O.g)(),
+                        { formatMessage: r } = (0, y.A)(),
+                        o = ((e) => {
+                            let {
+                                    checkExperiment: t,
+                                    formatMessage: a,
+                                    hasPlus: i,
+                                    isAuthorized: n,
+                                    isChildModeEnabled: r,
+                                    isMobile: o,
+                                    isOfflineModeEnabled: s,
+                                    isWebApplication: l,
+                                    tld: d,
+                                } = e,
+                                c = [],
+                                u = t($.z.WebNextNewWaveTab, 'on') || t($.z.WebNextNewWaveTab, 'on1');
+                            if (
+                                (t($.z.WebNextDisableSearch, 'on') ||
+                                    c.push({ id: is.SEARCH, path: W.Z.search.href, availablePaths: [W.Z.search.href], title: a({ id: 'navigation.search' }), isEnabled: !s }),
                                 c.push({
-                                    id: is.CONCERTS,
-                                    path: W.Z.concerts.href,
-                                    availablePaths: [W.Z.concerts.href],
-                                    title: a({ id: 'entity-names.concerts' }),
+                                    id: is.HOME,
+                                    path: W.Z.main.href,
+                                    availablePaths: [W.Z.main.href],
+                                    title: a(u ? { id: 'navigation.page-my-vibe' } : { id: 'navigation.page-main' }),
                                     isEnabled: !s,
                                 }),
-                            t($.z.WebNextDisableNonMusic, 'on') ||
-                                c.push({
-                                    id: is.NON_MUSIC,
-                                    path: '/non-music',
-                                    availablePaths: ['/non-music'],
-                                    title: a({ id: 'entity-names.podcasts-and-books' }),
-                                    isEnabled: !s,
-                                }),
-                            !t($.z.WebNextDisableKids, 'on') &&
-                                r &&
-                                c.push({ id: is.KIDS, path: W.Z.kids.href, availablePaths: [W.Z.kids.href], title: a({ id: 'kids.for-kids' }), isEnabled: !s }),
-                            !t($.z.WebNextDisableCollection, 'on') &&
+                                u)
+                            ) {
+                                let e = n ? id.p.MAIN : id.p.MAIN_NOLOGIN,
+                                    t = (0, ak.u)('/landing/:skeleton', { params: { skeleton: e } }).href;
+                                c.push({ id: is.FOR_YOU_AND_TRENDS, path: t, availablePaths: [t], title: a({ id: 'navigation.page-for-you-and-trends' }), isEnabled: !s });
+                            }
+                            return (
+                                t($.z.WebNextConcertsTab, 'on') &&
+                                    !t($.z.WebNextDisableConcertsTab, 'on') &&
+                                    i &&
+                                    c.push({
+                                        id: is.CONCERTS,
+                                        path: W.Z.concerts.href,
+                                        availablePaths: [W.Z.concerts.href],
+                                        title: a({ id: 'entity-names.concerts' }),
+                                        isEnabled: !s,
+                                    }),
+                                t($.z.WebNextDisableNonMusic, 'on') ||
+                                    c.push({
+                                        id: is.NON_MUSIC,
+                                        path: '/non-music',
+                                        availablePaths: ['/non-music'],
+                                        title: a({ id: 'entity-names.podcasts-and-books' }),
+                                        isEnabled: !s,
+                                    }),
+                                !t($.z.WebNextDisableKids, 'on') &&
+                                    r &&
+                                    c.push({ id: is.KIDS, path: W.Z.kids.href, availablePaths: [W.Z.kids.href], title: a({ id: 'kids.for-kids' }), isEnabled: !s }),
+                                !t($.z.WebNextDisableCollection, 'on') &&
+                                    n &&
+                                    c.push({
+                                        id: is.COLLECTION,
+                                        path: W.Z.collection.href,
+                                        availablePaths: [W.Z.collection.href, W.Z.mymusic.href],
+                                        title: a({ id: 'navigation.page-collection' }),
+                                        isEnabled: !0,
+                                    }),
+                                // for PulseSync: BEGIN add the desktop settings sidebar navigation item
                                 n &&
-                                c.push({
-                                    id: is.COLLECTION,
-                                    path: W.Z.collection.href,
-                                    availablePaths: [W.Z.collection.href, W.Z.mymusic.href],
-                                    title: a({ id: 'navigation.page-collection' }),
-                                    isEnabled: !0,
-                                }),
-                            !t($.z.WebNextDisablePlus, 'on') &&
-                                t($.z.WebNextPlusOptionsMarketplace, 'on') &&
-                                l &&
-                                !o &&
-                                i &&
-                                c.push({ id: is.PLUS, path: '/plus', availablePaths: ['/plus'], title: a({ id: 'navigation.page-plus' }), isEnabled: !0 }),
-                            t($.z.WebNextMarketLanding, 'on') &&
-                                'ru' === d &&
-                                !o &&
-                                n &&
-                                c.push({
-                                    id: is.MUZMARKET,
-                                    path: W.Z.muzmarket.href,
-                                    availablePaths: [W.Z.muzmarket.href],
-                                    title: a({ id: 'navigation.page-muzmarket' }),
-                                    isEnabled: !s,
-                                }),
-                            c
-                        );
-                    })({
-                        checkExperiment: (e, a) => t.checkExperiment(e, a),
-                        formatMessage: r,
-                        hasPlus: e.hasPlus,
-                        isAuthorized: e.isAuthorized,
-                        isChildModeEnabled: e.settings.isChildModeEnabled,
-                        isMobile: !!n.isMobile,
-                        isOfflineModeEnabled: !!i.isOfflineModeEnabled,
-                        isWebApplication: e8.$3,
-                        tld: a.tld,
-                    }),
-                    s = t.checkExperiment($.z.WebNextNewWaveTab, 'on') || t.checkExperiment($.z.WebNextNewWaveTab, 'on1'),
-                    l = {
-                        [is.SEARCH]: () => ({
-                            icon: 'search',
-                            iconSelected: 'search_selected',
-                            iconNewVersion: 'navigationSearch',
-                            iconNewVersionSelected: 'navigationSearch',
-                            analyticsParams: { to: X.AppScreen.SearchScreen, entityType: X.EntityTypes.Search },
+                                    c.push({
+                                        id: is.SETTINGS,
+                                        path: W.Z.settings.href,
+                                        availablePaths: [W.Z.settings.href],
+                                        title: a({ id: 'page.settings' }),
+                                        isEnabled: !0,
+                                    }),
+                                // for PulseSync: END add the desktop settings sidebar navigation item
+                                !t($.z.WebNextDisablePlus, 'on') &&
+                                    t($.z.WebNextPlusOptionsMarketplace, 'on') &&
+                                    l &&
+                                    !o &&
+                                    i &&
+                                    c.push({ id: is.PLUS, path: '/plus', availablePaths: ['/plus'], title: a({ id: 'navigation.page-plus' }), isEnabled: !0 }),
+                                t($.z.WebNextMarketLanding, 'on') &&
+                                    'ru' === d &&
+                                    !o &&
+                                    n &&
+                                    c.push({
+                                        id: is.MUZMARKET,
+                                        path: W.Z.muzmarket.href,
+                                        availablePaths: [W.Z.muzmarket.href],
+                                        title: a({ id: 'navigation.page-muzmarket' }),
+                                        isEnabled: !s,
+                                    }),
+                                c
+                            );
+                        })({
+                            checkExperiment: (e, a) => t.checkExperiment(e, a),
+                            formatMessage: r,
+                            hasPlus: e.hasPlus,
+                            isAuthorized: e.isAuthorized,
+                            isChildModeEnabled: e.settings.isChildModeEnabled,
+                            isMobile: !!n.isMobile,
+                            isOfflineModeEnabled: !!i.isOfflineModeEnabled,
+                            isWebApplication: e8.$3,
+                            tld: a.tld,
                         }),
-                        [is.HOME]: () => {
-                            let e = s && t.checkExperiment($.z.WebNextNdaLabelOnWaveTab, 'on') ? 'navigationMyVibeNDA' : 'navigationMyVibe';
-                            return {
+                        s = t.checkExperiment($.z.WebNextNewWaveTab, 'on') || t.checkExperiment($.z.WebNextNewWaveTab, 'on1'),
+                        l = {
+                            [is.SEARCH]: () => ({
+                                icon: 'search',
+                                iconSelected: 'search_selected',
+                                iconNewVersion: 'navigationSearch',
+                                iconNewVersionSelected: 'navigationSearch',
+                                analyticsParams: { to: X.AppScreen.SearchScreen, entityType: X.EntityTypes.Search },
+                            }),
+                            [is.HOME]: () => {
+                                let e = s && t.checkExperiment($.z.WebNextNdaLabelOnWaveTab, 'on') ? 'navigationMyVibeNDA' : 'navigationMyVibe';
+                                return {
+                                    icon: 'home',
+                                    iconSelected: 'home_selected',
+                                    iconNewVersion: s ? e : 'navigationForYouAndTrends',
+                                    iconNewVersionSelected: s ? e : 'navigationForYouAndTrends_selected',
+                                    analyticsParams: { to: s ? X.AppScreen.WaveLandingScreen : X.AppScreen.MainScreen, entityType: X.EntityTypes.Home },
+                                };
+                            },
+                            [is.FOR_YOU_AND_TRENDS]: () => ({
                                 icon: 'home',
                                 iconSelected: 'home_selected',
-                                iconNewVersion: s ? e : 'navigationForYouAndTrends',
-                                iconNewVersionSelected: s ? e : 'navigationForYouAndTrends_selected',
-                                analyticsParams: { to: s ? X.AppScreen.WaveLandingScreen : X.AppScreen.MainScreen, entityType: X.EntityTypes.Home },
-                            };
-                        },
-                        [is.FOR_YOU_AND_TRENDS]: () => ({
-                            icon: 'home',
-                            iconSelected: 'home_selected',
-                            iconNewVersion: 'navigationForYouAndTrends',
-                            iconNewVersionSelected: 'navigationForYouAndTrends_selected',
-                            analyticsParams: { to: X.AppScreen.ForYouScreen, entityType: X.EntityTypes.Home },
-                        }),
-                        [is.CONCERTS]: () => ({
-                            icon: 'ticket',
-                            iconSelected: 'ticket_selected',
-                            iconNewVersion: 'navigationConcerts',
-                            iconNewVersionSelected: 'navigationConcerts_selected',
-                            analyticsParams: { to: X.AppScreen.ConcertsLandingScreen, entityType: X.EntityTypes.Concerts },
-                            onboardingConfig: {
-                                id: il.h.CONCERTS_TAB,
-                                text: r({ id: 'concerts.onboarding' }, { nbsp: '\xa0' }),
-                                isEnabled: t.checkExperiment($.z.WebNextConcertTabOnboarding, 'on'),
-                            },
-                        }),
-                        [is.NON_MUSIC]: () => ({
-                            icon: 'non_music',
-                            iconSelected: 'non_music_selected',
-                            iconNewVersion: 'navigationNonMusic',
-                            iconNewVersionSelected: 'navigationNonMusic_selected',
-                            analyticsParams: { to: X.AppScreen.NonmusicLandingScreen, entityType: X.EntityTypes.NonMusic },
-                        }),
-                        [is.KIDS]: () => ({
-                            icon: 'kids',
-                            iconSelected: 'kids_selected',
-                            iconNewVersion: 'navigationKids',
-                            iconNewVersionSelected: 'navigationKids_selected',
-                            analyticsParams: { to: X.AppScreen.KidsLandingScreen, entityType: X.EntityTypes.Kids },
-                        }),
-                        [is.COLLECTION]: () => ({
-                            icon: 'collections',
-                            iconSelected: 'collections_selected',
-                            iconNewVersion: 'navigationCollection',
-                            iconNewVersionSelected: 'navigationCollection_selected',
-                            analyticsParams: { to: X.AppScreen.CollectionLandingScreen, entityType: X.EntityTypes.Collection },
-                        }),
-                        [is.PLUS]: () => ({
-                            icon: 'plusOutlined',
-                            iconSelected: 'plusOutlined',
-                            iconNewVersion: 'navigationPlus',
-                            iconNewVersionSelected: 'navigationPlus',
-                            analyticsParams: { to: X.AppScreen.PlusScreen, entityType: X.EntityTypes.Plus },
-                        }),
-                        [is.MUZMARKET]: () => ({
-                            icon: 'navigationMuzmarket',
-                            iconSelected: 'navigationMuzmarket',
-                            iconNewVersion: 'navigationMuzmarket',
-                            iconNewVersionSelected: 'navigationMuzmarket',
-                            analyticsParams: { to: X.AppScreen.MuzmarketScreen, entityType: X.EntityTypes.Muzmarket },
-                        }),
-                    };
-                return o.map((e) => ({ ...e, ...l[e.id]() }));
-            };
+                                iconNewVersion: 'navigationForYouAndTrends',
+                                iconNewVersionSelected: 'navigationForYouAndTrends_selected',
+                                analyticsParams: { to: X.AppScreen.ForYouScreen, entityType: X.EntityTypes.Home },
+                            }),
+                            [is.CONCERTS]: () => ({
+                                icon: 'ticket',
+                                iconSelected: 'ticket_selected',
+                                iconNewVersion: 'navigationConcerts',
+                                iconNewVersionSelected: 'navigationConcerts_selected',
+                                analyticsParams: { to: X.AppScreen.ConcertsLandingScreen, entityType: X.EntityTypes.Concerts },
+                                onboardingConfig: {
+                                    id: il.h.CONCERTS_TAB,
+                                    text: r({ id: 'concerts.onboarding' }, { nbsp: '\xa0' }),
+                                    isEnabled: t.checkExperiment($.z.WebNextConcertTabOnboarding, 'on'),
+                                },
+                            }),
+                            [is.NON_MUSIC]: () => ({
+                                icon: 'non_music',
+                                iconSelected: 'non_music_selected',
+                                iconNewVersion: 'navigationNonMusic',
+                                iconNewVersionSelected: 'navigationNonMusic_selected',
+                                analyticsParams: { to: X.AppScreen.NonmusicLandingScreen, entityType: X.EntityTypes.NonMusic },
+                            }),
+                            [is.KIDS]: () => ({
+                                icon: 'kids',
+                                iconSelected: 'kids_selected',
+                                iconNewVersion: 'navigationKids',
+                                iconNewVersionSelected: 'navigationKids_selected',
+                                analyticsParams: { to: X.AppScreen.KidsLandingScreen, entityType: X.EntityTypes.Kids },
+                            }),
+                            [is.COLLECTION]: () => ({
+                                icon: 'collections',
+                                iconSelected: 'collections_selected',
+                                iconNewVersion: 'navigationCollection',
+                                iconNewVersionSelected: 'navigationCollection_selected',
+                                analyticsParams: { to: X.AppScreen.CollectionLandingScreen, entityType: X.EntityTypes.Collection },
+                            }),
+                            // for PulseSync: BEGIN settings sidebar icon and analytics metadata
+                            [is.SETTINGS]: () => ({
+                                icon: 'settingsGear',
+                                iconSelected: 'settingsGear',
+                                iconNewVersion: 'settingsGear',
+                                iconNewVersionSelected: 'settingsGear',
+                                analyticsParams: { to: X.AppScreen.SettingsScreen, entityType: X.EntityTypes.Profile },
+                            }),
+                            // for PulseSync: END settings sidebar icon and analytics metadata
+                            [is.PLUS]: () => ({
+                                icon: 'plusOutlined',
+                                iconSelected: 'plusOutlined',
+                                iconNewVersion: 'navigationPlus',
+                                iconNewVersionSelected: 'navigationPlus',
+                                analyticsParams: { to: X.AppScreen.PlusScreen, entityType: X.EntityTypes.Plus },
+                            }),
+                            [is.MUZMARKET]: () => ({
+                                icon: 'navigationMuzmarket',
+                                iconSelected: 'navigationMuzmarket',
+                                iconNewVersion: 'navigationMuzmarket',
+                                iconNewVersionSelected: 'navigationMuzmarket',
+                                analyticsParams: { to: X.AppScreen.MuzmarketScreen, entityType: X.EntityTypes.Muzmarket },
+                            }),
+                        };
+                    return o.map((e) => ({ ...e, ...l[e.id]() }));
+                };
+            // for PulseSync: END ported ic behavior
             var iu = a(92192);
             let i_ = () => {
                     let e = (0, iu.D)(),
@@ -6337,10 +7242,7 @@
                                     u(!1);
                                 }));
                         }),
-                        P = (0, f.useMemo)(
-                            () => (0, m.jsx)(L.HL, { id: o, variant: 'span', type: 'controls', size: 's', lineClamp: 1, children: i.title }),
-                            [o, i.title],
-                        ),
+                        P = (0, f.useMemo)(() => (0, m.jsx)(L.HL, { id: o, variant: 'span', type: 'controls', size: 's', lineClamp: 1, children: i.title }), [o, i.title]),
                         j = (0, b.L)(() => {
                             var e;
                             return i.shouldShowAgent && i.agent
@@ -6872,26 +7774,14 @@
                                 f.createElement('stop', { offset: 0.4, stopColor: '#EB469F' }),
                                 f.createElement('stop', { offset: 1, stopColor: '#8341EF' }),
                             ),
-                            f.createElement(
-                                'clipPath',
-                                { id: 'clip0_2521_25547' },
-                                f.createElement('rect', { x: 33.5005, width: 24, height: 24, rx: 12, fill: 'white' }),
-                            ),
-                            f.createElement(
-                                'clipPath',
-                                { id: 'clip1_2521_25547' },
-                                f.createElement('rect', { x: 33.5005, width: 24, height: 24, rx: 12, fill: 'white' }),
-                            ),
+                            f.createElement('clipPath', { id: 'clip0_2521_25547' }, f.createElement('rect', { x: 33.5005, width: 24, height: 24, rx: 12, fill: 'white' })),
+                            f.createElement('clipPath', { id: 'clip1_2521_25547' }, f.createElement('rect', { x: 33.5005, width: 24, height: 24, rx: 12, fill: 'white' })),
                             f.createElement(
                                 'clipPath',
                                 { id: 'clip2_2521_25547' },
                                 f.createElement('rect', { width: 24, height: 24, fill: 'white', transform: 'translate(33.5005)' }),
                             ),
-                            f.createElement(
-                                'clipPath',
-                                { id: 'clip3_2521_25547' },
-                                f.createElement('rect', { x: 17.0005, width: 24, height: 24, rx: 12, fill: 'white' }),
-                            ),
+                            f.createElement('clipPath', { id: 'clip3_2521_25547' }, f.createElement('rect', { x: 17.0005, width: 24, height: 24, rx: 12, fill: 'white' })),
                         )),
                 );
             };
@@ -6947,9 +7837,7 @@
                         ],
                     });
                 },
-                nJ = (0, f.forwardRef)((e, t) =>
-                    (0, m.jsx)(tX.r, { page: tQ.l.SIDEBAR, places: [tJ.R.SIDEBAR_BANNER], children: (0, m.jsx)(nQ, { forwardRef: t, ...e }) }),
-                );
+                nJ = (0, f.forwardRef)((e, t) => (0, m.jsx)(tX.r, { page: tQ.l.SIDEBAR, places: [tJ.R.SIDEBAR_BANNER], children: (0, m.jsx)(nQ, { forwardRef: t, ...e }) }));
             var n0 = a(9995),
                 n1 = a.n(n0);
             let n2 = (0, h.PA)((e) => {
@@ -7060,257 +7948,269 @@
                       });
             });
             n7.displayName = 'NavbarDesktopUserWidget';
-            let re = (0, h.PA)((e) => {
-                var t, a, i, n, r;
-                let { className: o, isCollapsed: s, shownAnimation: l, handleClick: d } = e,
-                    c = eN(),
-                    u = i_(),
-                    { formatMessage: _ } = (0, y.A)(),
-                    h = (0, io.j)(),
-                    {
-                        user: v,
-                        experiments: b,
-                        settings: x,
-                        location: g,
-                        modals: { bestRecommedationModal: A },
-                        advertBanners: {
-                            banners: { brandedEntityAxeBanner: N },
-                        },
-                    } = (0, O.g)(),
-                    C = ic(),
-                    E = (0, t3.N)().get(t9.oo),
-                    B = (0, a4.l)(),
-                    { hash: I } = (0, a8.g)(),
-                    R = ((e) => {
-                        let t = (0, t3.N)().get(t9.oo),
-                            a = eN(),
-                            [i, n] = (0, f.useState)(!1);
-                        return (
-                            (0, f.useEffect)(() => {
-                                !0 !== t.get(aw.c.NavbarCollapsed) && (((e || a) && !1 !== t.get(aw.c.NavbarCollapsed)) || n(!0));
-                            }, [e, a, t]),
-                            i
-                        );
-                    })(s),
-                    D = v.isAuthorized && !v.hasPlus,
-                    M = (0, ah.Q)(),
-                    F = N.isVisible && N.type === es.h.BRANDING && M.isEnabled ? (null == (t = M.data) ? void 0 : t.style) : void 0,
-                    U = b.checkExperiment($.z.WebNextPromoVeryBestRecommendations, 'on'),
-                    z = b.checkExperiment($.z.WebNextNavbarExplicit, 'on'),
-                    W = !s && z;
-                null == (a = x.browserInfo) || a.isTouch;
-                let K = E.get(aw.c.NavbarDownloadBarIsHidden),
-                    V = b.checkExperiment($.z.WebNextNewWaveTab, 'on') || b.checkExperiment($.z.WebNextNewWaveTab, 'on1'),
-                    H =
-                        !(null == (i = x.browserInfo) ? void 0 : i.isTouch) &&
-                        v.isAuthorized &&
-                        !v.hasPlus &&
-                        (null == (r = b.getExperiment($.z.WebNextDesktopWebFreemium)) || null == (n = r.value) ? void 0 : n.closeCollection) === 'on',
-                    [Y, G] = (0, f.useState)(!1),
-                    [q, Z] = (0, f.useState)(null),
-                    X = (0, f.useMemo)(() => C.some((e) => e.id === is.COLLECTION && e.isEnabled), [C]),
-                    Q = H && X;
-                (0, f.useEffect)(() => {
-                    H || G(!1);
-                }, [H]);
-                let J = (0, S.c)(() => (0, m.jsx)('span', { 'aria-hidden': !0 })),
-                    ee = !K && e8.$3 && 0,
-                    et = (0, f.useMemo)(() => (s ? _({ id: 'sidebar.uncollapse' }) : _({ id: 'sidebar.collapse' })), [s, _]),
-                    ea = (0, f.useCallback)(
-                        (e, t) =>
-                            e.id === is.CONCERTS && b.checkExperiment($.z.WebNextConcertsTicketIcon, 'on')
-                                ? (0, m.jsx)(ny, { isSelected: t })
-                                : V
-                                  ? (0, m.jsx)(P.I, { variant: t ? e.iconNewVersionSelected : e.iconNewVersion, size: 'xs' })
-                                  : (0, m.jsx)(P.I, { variant: t ? e.iconSelected : e.icon, size: 'm' }),
-                        [b, V],
-                    ),
-                    ei = (0, S.c)(() => {
-                        W && A.open();
-                    }),
-                    en = (0, S.c)((e) => {
-                        I && void 0 !== e.to && (g.isNotFound || void 0 !== e.entityType) && B(ih(e, g.isNotFound));
-                    }),
-                    er = (0, f.useMemo)(
-                        () =>
-                            (0, m.jsx)(
-                                ii,
-                                {
-                                    className: (0, p.$)({ [nE().navigationGroup]: V }),
-                                    children: C.map((e) => {
-                                        let t = u(e.availablePaths),
-                                            a = ((e) => (e.id === is.MUZMARKET ? (0, m.jsx)(iA, { children: e.title }) : e.title))(e),
-                                            i = e.id === is.COLLECTION && !!H && e.isEnabled,
-                                            n = () => en(e.analyticsParams),
-                                            r = !i && e.isEnabled && !t;
-                                        return (0, m.jsx)(
-                                            iL,
-                                            {
-                                                route: e,
-                                                selected: t,
-                                                shownAnimation: l,
-                                                variant: 'main',
-                                                isNewVisualVersion: V,
-                                                withRipple: V && e.isEnabled && !t,
-                                                children: (0, m.jsxs)(t0.N, {
-                                                    ref: i ? Z : void 0,
-                                                    href: r ? e.path : void 0,
-                                                    role: 'link',
-                                                    'aria-disabled': !e.isEnabled,
-                                                    tabIndex: e.isEnabled ? 0 : -1,
-                                                    className: (0, p.$)({ [nE().disabledNavigationItem]: !e.isEnabled }),
-                                                    onClick: i
-                                                        ? (e) => {
-                                                              (e.preventDefault(), n(), G((e) => !e));
-                                                          }
-                                                        : n,
-                                                    'data-test-id': im[e.id],
-                                                    children: [
-                                                        (0, m.jsxs)(k.m_, {
-                                                            ...ib,
-                                                            enabled: s,
-                                                            children: [
-                                                                ea(e, t),
-                                                                (0, m.jsx)(k.ZI, {
-                                                                    children: (0, m.jsx)(L.HL, {
-                                                                        variant: 'span',
-                                                                        type: 'text',
-                                                                        size: 's',
-                                                                        weight: 'medium',
-                                                                        children: a,
+            let // for PulseSync: BEGIN ported re behavior
+                re = (0, h.PA)((e) => {
+                    var t, a, i, n, r;
+                    let { className: o, isCollapsed: s, shownAnimation: l, handleClick: d } = e,
+                        c = eN(),
+                        u = i_(),
+                        { formatMessage: _ } = (0, y.A)(),
+                        h = (0, io.j)(),
+                        {
+                            user: v,
+                            experiments: b,
+                            settings: x,
+                            location: g,
+                            modals: { bestRecommedationModal: A },
+                            advertBanners: {
+                                banners: { brandedEntityAxeBanner: N },
+                            },
+                        } = (0, O.g)(),
+                        C = ic(),
+                        E = (0, t3.N)().get(t9.oo),
+                        B = (0, a4.l)(),
+                        { hash: I } = (0, a8.g)(),
+                        R = ((e) => {
+                            let t = (0, t3.N)().get(t9.oo),
+                                a = eN(),
+                                [i, n] = (0, f.useState)(!1);
+                            return (
+                                (0, f.useEffect)(() => {
+                                    !0 !== t.get(aw.c.NavbarCollapsed) && (((e || a) && !1 !== t.get(aw.c.NavbarCollapsed)) || n(!0));
+                                }, [e, a, t]),
+                                i
+                            );
+                        })(s),
+                        D = v.isAuthorized && !v.hasPlus,
+                        M = (0, ah.Q)(),
+                        F = N.isVisible && N.type === es.h.BRANDING && M.isEnabled ? (null == (t = M.data) ? void 0 : t.style) : void 0,
+                        U = b.checkExperiment($.z.WebNextPromoVeryBestRecommendations, 'on'),
+                        z = b.checkExperiment($.z.WebNextNavbarExplicit, 'on'),
+                        W = !s && z;
+                    null == (a = x.browserInfo) || a.isTouch;
+                    let K = E.get(aw.c.NavbarDownloadBarIsHidden),
+                        V = b.checkExperiment($.z.WebNextNewWaveTab, 'on') || b.checkExperiment($.z.WebNextNewWaveTab, 'on1'),
+                        H =
+                            !(null == (i = x.browserInfo) ? void 0 : i.isTouch) &&
+                            v.isAuthorized &&
+                            !v.hasPlus &&
+                            (null == (r = b.getExperiment($.z.WebNextDesktopWebFreemium)) || null == (n = r.value) ? void 0 : n.closeCollection) === 'on',
+                        [Y, G] = (0, f.useState)(!1),
+                        [q, Z] = (0, f.useState)(null),
+                        X = (0, f.useMemo)(() => C.some((e) => e.id === is.COLLECTION && e.isEnabled), [C]),
+                        Q = H && X;
+                    (0, f.useEffect)(() => {
+                        H || G(!1);
+                    }, [H]);
+                    let J = (0, S.c)(() => (0, m.jsx)('span', { 'aria-hidden': !0 })),
+                        ee = !K && e8.$3 && 0,
+                        et = (0, f.useMemo)(() => (s ? _({ id: 'sidebar.uncollapse' }) : _({ id: 'sidebar.collapse' })), [s, _]),
+                        ea = (0, f.useCallback)(
+                            (e, t) =>
+                                e.id === is.SETTINGS
+                                    ? (0, m.jsx)(P.I, { variant: 'settingsGear', size: 'xs' })
+                                    : e.id === is.CONCERTS && b.checkExperiment($.z.WebNextConcertsTicketIcon, 'on')
+                                      ? (0, m.jsx)(ny, { isSelected: t })
+                                      : V
+                                        ? (0, m.jsx)(P.I, { variant: t ? e.iconNewVersionSelected : e.iconNewVersion, size: 'xs' })
+                                        : (0, m.jsx)(P.I, { variant: t ? e.iconSelected : e.icon, size: 'm' }),
+                            [b, V],
+                        ),
+                        ei = (0, S.c)(() => {
+                            W && A.open();
+                        }),
+                        en = (0, S.c)((e) => {
+                            I && void 0 !== e.to && (g.isNotFound || void 0 !== e.entityType) && B(ih(e, g.isNotFound));
+                        }),
+                        er = (0, f.useCallback)(
+                            (items) =>
+                                (0, m.jsx)(
+                                    ii,
+                                    {
+                                        className: (0, p.$)({ [nE().navigationGroup]: V }),
+                                        children: items.map((e) => {
+                                            let t = u(e.availablePaths),
+                                                a = ((e) => (e.id === is.MUZMARKET ? (0, m.jsx)(iA, { children: e.title }) : e.title))(e),
+                                                i = e.id === is.COLLECTION && !!H && e.isEnabled,
+                                                n = () => en(e.analyticsParams),
+                                                r = !i && e.isEnabled && !t;
+                                            return (0, m.jsx)(
+                                                iL,
+                                                {
+                                                    route: e,
+                                                    selected: t,
+                                                    shownAnimation: l,
+                                                    variant: 'main',
+                                                    isNewVisualVersion: V,
+                                                    withRipple: V && e.isEnabled && !t,
+                                                    children: (0, m.jsxs)(t0.N, {
+                                                        ref: i ? Z : void 0,
+                                                        href: r ? e.path : void 0,
+                                                        role: 'link',
+                                                        'aria-disabled': !e.isEnabled,
+                                                        tabIndex: e.isEnabled ? 0 : -1,
+                                                        className: (0, p.$)({ [nE().disabledNavigationItem]: !e.isEnabled }),
+                                                        onClick: i
+                                                            ? (e) => {
+                                                                  (e.preventDefault(), n(), G((e) => !e));
+                                                              }
+                                                            : n,
+                                                        'data-test-id': im[e.id],
+                                                        children: [
+                                                            (0, m.jsxs)(k.m_, {
+                                                                ...ib,
+                                                                enabled: s,
+                                                                children: [
+                                                                    ea(e, t),
+                                                                    (0, m.jsx)(k.ZI, {
+                                                                        children: (0, m.jsx)(L.HL, {
+                                                                            variant: 'span',
+                                                                            type: 'text',
+                                                                            size: 's',
+                                                                            weight: 'medium',
+                                                                            children: a,
+                                                                        }),
                                                                     }),
-                                                                }),
-                                                            ],
-                                                        }),
-                                                        (0, m.jsx)(L.HL, {
-                                                            variant: 'span',
-                                                            type: 'controls',
-                                                            size: 'm',
-                                                            weight: 'medium',
-                                                            lineClamp: 1,
-                                                            className: (0, p.$)({ [nE().title_animate]: l, [nE().title_collapsed]: s }),
-                                                            children: a,
-                                                        }),
-                                                    ],
-                                                }),
-                                            },
-                                            e.id,
-                                        );
+                                                                ],
+                                                            }),
+                                                            (0, m.jsx)(L.HL, {
+                                                                variant: 'span',
+                                                                type: 'controls',
+                                                                size: 'm',
+                                                                weight: 'medium',
+                                                                lineClamp: 1,
+                                                                className: (0, p.$)({ [nE().title_animate]: l, [nE().title_collapsed]: s }),
+                                                                children: a,
+                                                            }),
+                                                        ],
+                                                    }),
+                                                },
+                                                e.id,
+                                            );
+                                        }),
+                                    },
+                                    'main',
+                                ),
+                            [u, s, b, b.loadingState, l, C, en, ea, H, G],
+                        ),
+                        eo = (0, f.useMemo)(
+                            () =>
+                                c
+                                    ? null
+                                    : (0, f.createElement)(k.m_, {
+                                          ...ib,
+                                          key: 'collapseTooltip',
+                                          enabled: s,
+                                          isFocusEnabled: !1,
+                                          children: [
+                                              (0, m.jsx)(w.$, {
+                                                  className: nE().collapseButton,
+                                                  'aria-label': et,
+                                                  radius: 'round',
+                                                  color: 'secondary',
+                                                  size: 'xs',
+                                                  icon: (0, m.jsx)(P.I, { variant: s ? 'arrowRight' : 'arrowLeft', size: 'xxs' }),
+                                                  onClick: d,
+                                              }),
+                                              (0, m.jsx)(k.ZI, { className: (0, p.$)({ [nE().collapseButtonTooltip_hidden]: !s }), children: et }),
+                                          ],
+                                      }),
+                            [s, et, d, c],
+                        );
+                    return (0, m.jsxs)('div', {
+                        className: (0, p.$)(nE().root, o),
+                        style: F,
+                        children: [
+                            (0, m.jsxs)('div', {
+                                className: nE().logoWrapper,
+                                children: [
+                                    (0, m.jsx)(t0.N, {
+                                        href: '/',
+                                        className: nE().logoLink,
+                                        'aria-label': _({ id: 'navigation.page-main' }),
+                                        children: (0, m.jsx)(a9.gu, { className: nE().logo, collapsed: s, shownAnimation: l, lang: h }),
                                     }),
-                                },
-                                'main',
-                            ),
-                        [u, s, b, b.loadingState, l, C, en, ea, H, G],
-                    ),
-                    eo = (0, f.useMemo)(
-                        () =>
-                            c
-                                ? null
-                                : (0, f.createElement)(k.m_, {
-                                      ...ib,
-                                      key: 'collapseTooltip',
-                                      enabled: s,
-                                      isFocusEnabled: !1,
-                                      children: [
-                                          (0, m.jsx)(w.$, {
-                                              className: nE().collapseButton,
-                                              'aria-label': et,
-                                              radius: 'round',
-                                              color: 'secondary',
-                                              size: 'xs',
-                                              icon: (0, m.jsx)(P.I, { variant: s ? 'arrowRight' : 'arrowLeft', size: 'xxs' }),
-                                              onClick: d,
-                                          }),
-                                          (0, m.jsx)(k.ZI, { className: (0, p.$)({ [nE().collapseButtonTooltip_hidden]: !s }), children: et }),
-                                      ],
-                                  }),
-                        [s, et, d, c],
-                    );
-                return (0, m.jsxs)('div', {
-                    className: (0, p.$)(nE().root, o),
-                    style: F,
-                    children: [
-                        (0, m.jsxs)('div', {
-                            className: nE().logoWrapper,
-                            children: [
-                                (0, m.jsx)(t0.N, {
-                                    href: '/',
-                                    className: nE().logoLink,
-                                    'aria-label': _({ id: 'navigation.page-main' }),
-                                    children: (0, m.jsx)(a9.gu, { className: nE().logo, collapsed: s, shownAnimation: l, lang: h }),
+                                    eo,
+                                ],
+                            }),
+                            U &&
+                                (0, m.jsx)(L.HL, {
+                                    variant: 'div',
+                                    type: 'text',
+                                    size: 'xs',
+                                    weight: 'medium',
+                                    className: (0, p.$)(nE().subTitle, { [nE().title_animate]: l, [nE().title_collapsed]: s, [nE().subTitle_withCursorPointer]: W }),
+                                    onClick: ei,
+                                    children: (0, m.jsx)(T.A, { id: 'navigation.best-recommendations' }),
                                 }),
-                                eo,
-                            ],
-                        }),
-                        U &&
-                            (0, m.jsx)(L.HL, {
-                                variant: 'div',
-                                type: 'text',
-                                size: 'xs',
-                                weight: 'medium',
-                                className: (0, p.$)(nE().subTitle, { [nE().title_animate]: l, [nE().title_collapsed]: s, [nE().subTitle_withCursorPointer]: W }),
-                                onClick: ei,
-                                children: (0, m.jsx)(T.A, { id: 'navigation.best-recommendations' }),
+                            (0, m.jsx)('div', {
+                                className: nE().scrollableContainer,
+                                children: (0, m.jsxs)('div', {
+                                    className: nE().scrollableContent,
+                                    children: [
+                                        (0, m.jsx)(ia, {
+                                            className: (0, p.$)(nE().navigation, { [nE().navigation_new]: V, [nE().navigation_gapFill]: !1 }),
+                                            collapsed: s,
+                                            'aria-label': _({ id: 'navigation.main-menu' }),
+                                            children: er(C.filter((item) => item.id !== is.SETTINGS)),
+                                        }),
+                                        (0, m.jsx)(tI.WithOffline, {
+                                            fallback: (0, m.jsx)(nv, { style: F, isCollapsed: s, withCollapseAnimation: !!l, className: nE().pinsList }),
+                                        }),
+                                        D && (0, m.jsx)(n2, { shouldFetchOffers: R, isCollapsed: s }),
+                                        ee && (0, m.jsx)(nK, { isCollapsed: s }),
+                                    ],
+                                }),
                             }),
-                        (0, m.jsx)('div', {
-                            className: nE().scrollableContainer,
-                            children: (0, m.jsxs)('div', {
-                                className: nE().scrollableContent,
-                                children: [
-                                    (0, m.jsx)(ia, {
-                                        className: (0, p.$)(nE().navigation, { [nE().navigation_new]: V, [nE().navigation_gapFill]: !1 }),
-                                        collapsed: s,
-                                        'aria-label': _({ id: 'navigation.main-menu' }),
-                                        children: er,
-                                    }),
-                                    (0, m.jsx)(tI.WithOffline, {
-                                        fallback: (0, m.jsx)(nv, { style: F, isCollapsed: s, withCollapseAnimation: !!l, className: nE().pinsList }),
-                                    }),
-                                    D && (0, m.jsx)(n2, { shouldFetchOffers: R, isCollapsed: s }),
-                                    ee && (0, m.jsx)(nK, { isCollapsed: s }),
-                                ],
-                            }),
-                        }),
-                        (0, m.jsx)(n7, { withUserProfileAnimation: l, isCollapsed: s }),
-                        Q &&
-                            null !== q &&
-                            (0, m.jsx)(tC.S, {
-                                isOpened: Y,
-                                onOpenChange: G,
-                                placement: 'right',
-                                positionElement: q,
-                                textVariant: 'collectionFreemium',
-                                renderChildren: J,
-                            }),
-                        z &&
-                            (0, m.jsxs)(j.a, {
-                                className: nE().bestRecommendationsModal,
-                                headerClassName: nE().bestRecommendationsModalHeader,
-                                contentClassName: nE().bestRecommendationsModalContent,
-                                open: A.isOpened,
-                                onOpenChange: A.onOpenChange,
-                                onClose: A.close,
-                                size: 'fitContent',
-                                placement: 'center',
-                                overlayColor: 'full',
-                                labelClose: _({ id: 'interface-actions.close' }),
-                                children: [
-                                    (0, m.jsx)(P.I, { variant: 'musicLogo', className: nE().bestRecommendationsModalLogo }),
-                                    (0, m.jsx)(L.HL, {
-                                        className: nE().bestRecommendationsModalText,
-                                        variant: 'div',
-                                        size: 'm',
-                                        weight: 'normal',
-                                        dangerouslySetInnerHTML: { __html: _({ id: 'about-app.explicit-content' }) },
-                                    }),
-                                ],
-                            }),
-                    ],
+                            v.isAuthorized &&
+                                (0, m.jsx)(ia, {
+                                    className: (0, p.$)(nE().navigation, { [nE().navigation_new]: V }),
+                                    collapsed: s,
+                                    'aria-label': _({ id: 'page.settings' }),
+                                    children: er(C.filter((item) => item.id === is.SETTINGS)),
+                                }),
+                            (0, m.jsx)(n7, { withUserProfileAnimation: l, isCollapsed: s }),
+                            Q &&
+                                null !== q &&
+                                (0, m.jsx)(tC.S, {
+                                    isOpened: Y,
+                                    onOpenChange: G,
+                                    placement: 'right',
+                                    positionElement: q,
+                                    textVariant: 'collectionFreemium',
+                                    renderChildren: J,
+                                }),
+                            z &&
+                                (0, m.jsxs)(j.a, {
+                                    className: nE().bestRecommendationsModal,
+                                    headerClassName: nE().bestRecommendationsModalHeader,
+                                    contentClassName: nE().bestRecommendationsModalContent,
+                                    open: A.isOpened,
+                                    onOpenChange: A.onOpenChange,
+                                    onClose: A.close,
+                                    size: 'fitContent',
+                                    placement: 'center',
+                                    overlayColor: 'full',
+                                    labelClose: _({ id: 'interface-actions.close' }),
+                                    children: [
+                                        (0, m.jsx)(P.I, { variant: 'musicLogo', className: nE().bestRecommendationsModalLogo }),
+                                        (0, m.jsx)(L.HL, {
+                                            className: nE().bestRecommendationsModalText,
+                                            variant: 'div',
+                                            size: 'm',
+                                            weight: 'normal',
+                                            dangerouslySetInnerHTML: { __html: _({ id: 'about-app.explicit-content' }) },
+                                        }),
+                                    ],
+                                }),
+                        ],
+                    });
                 });
-            });
+            // for PulseSync: END ported re behavior
             var rt = a(97572),
                 ra = a.n(rt);
-            let ri = (0, h.PA)((e) => {
+            let // for PulseSync: BEGIN ported ri behavior
+                ri = (0, h.PA)((e) => {
                     let { className: t } = e,
                         { experiments: a, location: i } = (0, O.g)(),
                         n = i_(),
@@ -7341,39 +8241,41 @@
                             children: (0, m.jsx)(ii, {
                                 children: (0, m.jsxs)(m.Fragment, {
                                     children: [
-                                        o.map((e) => {
-                                            let t,
-                                                a = n(e.availablePaths);
-                                            return (0, m.jsx)(
-                                                iL,
-                                                {
-                                                    route: e,
-                                                    selected: a,
-                                                    isNewVisualVersion: c,
-                                                    children: (0, m.jsxs)(t0.N, {
-                                                        href: e.isEnabled && !a ? e.path : void 0,
-                                                        role: 'link',
-                                                        'aria-disabled': !e.isEnabled,
-                                                        tabIndex: e.isEnabled ? 0 : -1,
-                                                        className: (0, p.$)({ [ra().disabledNavigationItem]: !e.isEnabled }),
-                                                        onClick: ((t = e.analyticsParams), () => _(t)),
-                                                        'data-test-id': im[e.id],
-                                                        children: [
-                                                            u(e, a),
-                                                            (0, m.jsx)(L.HL, {
-                                                                variant: 'span',
-                                                                type: 'controls',
-                                                                size: 'm',
-                                                                weight: 'medium',
-                                                                lineClamp: 1,
-                                                                children: e.title,
-                                                            }),
-                                                        ],
-                                                    }),
-                                                },
-                                                e.id,
-                                            );
-                                        }),
+                                        o
+                                            .filter((item) => item.id !== is.SETTINGS)
+                                            .map((e) => {
+                                                let t,
+                                                    a = n(e.availablePaths);
+                                                return (0, m.jsx)(
+                                                    iL,
+                                                    {
+                                                        route: e,
+                                                        selected: a,
+                                                        isNewVisualVersion: c,
+                                                        children: (0, m.jsxs)(t0.N, {
+                                                            href: e.isEnabled && !a ? e.path : void 0,
+                                                            role: 'link',
+                                                            'aria-disabled': !e.isEnabled,
+                                                            tabIndex: e.isEnabled ? 0 : -1,
+                                                            className: (0, p.$)({ [ra().disabledNavigationItem]: !e.isEnabled }),
+                                                            onClick: ((t = e.analyticsParams), () => _(t)),
+                                                            'data-test-id': im[e.id],
+                                                            children: [
+                                                                u(e, a),
+                                                                (0, m.jsx)(L.HL, {
+                                                                    variant: 'span',
+                                                                    type: 'controls',
+                                                                    size: 'm',
+                                                                    weight: 'medium',
+                                                                    lineClamp: 1,
+                                                                    children: e.title,
+                                                                }),
+                                                            ],
+                                                        }),
+                                                    },
+                                                    e.id,
+                                                );
+                                            }),
                                         !c && (0, m.jsx)(ir, { children: (0, m.jsx)(n5.F, { className: ra().user, variant: 'mobile' }) }),
                                     ],
                                 }),
@@ -7381,6 +8283,7 @@
                         }),
                     });
                 }),
+                // for PulseSync: END ported ri behavior
                 rn = (0, h.PA)((e) => {
                     var t;
                     let { className: a, externalIsCollapsed: i, externalSetIsCollapsed: n } = e;
@@ -7549,14 +8452,16 @@
                         className: (0, p.$)({ [Z().desktopNavbarContainer]: !t, [Z().compositePlayerBar]: t, [Z().compositePlayerBar_withNewVibe]: t && a }),
                         children: [
                             t && i && (0, m.jsx)(r_, {}),
+                            // for PulseSync: BEGIN render the legacy mobile player bar on the wave page when requested
                             t &&
-                                !a &&
+                                (!a || window.SHOW_OLD_PLAYER_BAR_ON_NEW_WAVE?.()) &&
                                 (0, m.jsx)(Q.a, {
                                     shouldTrackIncomingDeeplink: !1,
                                     pageId: X.AppScreen.ExpandedPlayerScreen,
                                     pageIdForFrom: aA.b.PLAYER,
                                     children: (0, m.jsx)(tH, { className: Z().playerBar }),
                                 }),
+                            // for PulseSync: END render the legacy mobile player bar on the wave page when requested
                             (0, m.jsx)(Q.a, {
                                 shouldTrackIncomingDeeplink: !1,
                                 pageId: X.AppScreen.Sidebar,
@@ -7566,6 +8471,7 @@
                         ],
                     });
                 },
+                // for PulseSync: BEGIN ported rp behavior
                 rp = (0, h.PA)((e) => {
                     var t, a, i;
                     let { children: n, barBelow: r, isNewWaveMainTabActive: o, layoutChromeStyles: s, rootClassName: l, rootStyle: d } = e,
@@ -7646,7 +8552,10 @@
                         V = (0, m.jsx)(
                             eb,
                             {
-                                className: (0, p.$)(Z().content, { [Z().content_withPlayerBar]: b && !o, [Z().content_withAxeBanner]: I.isVisible }),
+                                className: (0, p.$)(Z().content, {
+                                    [Z().content_withPlayerBar]: b && (!o || window.SHOW_OLD_PLAYER_BAR_ON_NEW_WAVE?.()),
+                                    [Z().content_withAxeBanner]: I.isVisible,
+                                }),
                                 children: (0, m.jsxs)(aR.ErrorBoundary, { fallback: tq.SomethingWentWrong, children: [n, (0, m.jsx)(aJ, {})] }, c),
                             },
                             'content',
@@ -7666,7 +8575,7 @@
                                             b ? [V, K] : [K, V],
                                             !b &&
                                                 z &&
-                                                !o &&
+                                                (!o || window.SHOW_OLD_PLAYER_BAR_ON_NEW_WAVE?.()) &&
                                                 (0, m.jsx)(Q.a, {
                                                     shouldTrackIncomingDeeplink: !1,
                                                     pageId: X.AppScreen.ExpandedPlayerScreen,
@@ -7683,97 +8592,100 @@
                         }),
                     });
                 });
+            // for PulseSync: END ported rp behavior
             var rh = a(20855),
                 rv = a.n(rh);
-            let rb = (0, h.PA)((e) => {
-                let t,
-                    { className: a, children: i } = e,
-                    n = (0, v.usePathname)(),
-                    {
-                        settings: { isMobile: r, isWindowsApplication: o, isLinuxApplication: s },
-                        redAlert: l,
-                        communication: d,
-                        paywall: c,
-                        user: u,
-                        advertBanners: {
-                            banners: { brandedEntityAxeBanner: _ },
+            let // for PulseSync: BEGIN ported rb behavior
+                rb = (0, h.PA)((e) => {
+                    let t,
+                        { className: a, children: i } = e,
+                        n = (0, v.usePathname)(),
+                        {
+                            settings: { isMobile: r, isWindowsApplication: o, isLinuxApplication: s, isMacOSApplication: isMacOS },
+                            redAlert: l,
+                            communication: d,
+                            paywall: c,
+                            user: u,
+                            advertBanners: {
+                                banners: { brandedEntityAxeBanner: _ },
+                            },
+                            sonataState: h,
+                            experiments: g,
+                            vibe: y,
+                            words: T,
+                        } = (0, O.g)(),
+                        E = !r && u.hasPlus && n === W.Z.main.href && g.checkExperiment($.z.WebNextProductWithoutRecommendation, 'on') && c.isPassed,
+                        B = ((e) =>
+                            (0, f.useMemo)(() => {
+                                if (e)
+                                    return C.t.create({
+                                        anchorId: A.v.ON_START_BAR_BELOW,
+                                        isVisible: !0,
+                                        hasAnimationAlreadyBeenShown: !0,
+                                        hasAnimationAlreadyBeenStarted: !0,
+                                        list: [
+                                            {
+                                                anchorId: A.v.ON_START_BAR_BELOW,
+                                                screenId: 'product-without-recommendation',
+                                                feedbackToken: null,
+                                                content: { imageUrl: N.src, buttons: [] },
+                                            },
+                                        ],
+                                    });
+                            }, [e]))(E),
+                        S = (0, b.L)(() => {
+                            if (E) return B;
+                            if (!r) {
+                                var e;
+                                return null == (e = d.list) ? void 0 : e.barBelow;
+                            }
+                        }),
+                        I = n === W.Z.main.href || n === W.Z.video.href;
+                    G(K.S.Dark, I);
+                    let w = l.isVisible || ((null == S ? void 0 : S.isVisible) && S.hasAnimationAlreadyBeenStarted),
+                        P = {
+                            barBelow: rv().barBelow,
+                            navbar: rv().navbar,
+                            navbar_application_linux: rv().navbar_application_linux,
+                            navbar_application_macos: rv().navbar_application_macos,
+                            navbar_application_windows: rv().navbar_application_windows,
                         },
-                        sonataState: h,
-                        experiments: g,
-                        vibe: y,
-                        words: T,
-                    } = (0, O.g)(),
-                    E = !r && u.hasPlus && n === W.Z.main.href && g.checkExperiment($.z.WebNextProductWithoutRecommendation, 'on') && c.isPassed,
-                    B = ((e) =>
-                        (0, f.useMemo)(() => {
-                            if (e)
-                                return C.t.create({
-                                    anchorId: A.v.ON_START_BAR_BELOW,
-                                    isVisible: !0,
-                                    hasAnimationAlreadyBeenShown: !0,
-                                    hasAnimationAlreadyBeenStarted: !0,
-                                    list: [
-                                        {
-                                            anchorId: A.v.ON_START_BAR_BELOW,
-                                            screenId: 'product-without-recommendation',
-                                            feedbackToken: null,
-                                            content: { imageUrl: N.src, buttons: [] },
-                                        },
-                                    ],
-                                });
-                        }, [e]))(E),
-                    S = (0, b.L)(() => {
-                        if (E) return B;
-                        if (!r) {
-                            var e;
-                            return null == (e = d.list) ? void 0 : e.barBelow;
-                        }
-                    }),
-                    I =
-                        (n === W.Z.main.href || n === W.Z.video.href) &&
-                        (g.checkExperiment($.z.WebNextNewWaveTab, 'on') || g.checkExperiment($.z.WebNextNewWaveTab, 'on1'));
-                G(K.S.Dark, I);
-                let w = l.isVisible || ((null == S ? void 0 : S.isVisible) && S.hasAnimationAlreadyBeenStarted),
-                    P = {
-                        barBelow: rv().barBelow,
-                        navbar: rv().navbar,
-                        navbar_application_linux: rv().navbar_application_linux,
-                        navbar_application_macos: rv().navbar_application_macos,
-                        navbar_application_windows: rv().navbar_application_windows,
-                    },
-                    j = rv().root_withBarBelow,
-                    k = rv().root;
-                if (I) {
-                    var L;
-                    let e = y.isShuffleVibe && h.isVibeContext;
-                    ((t = ((e) => {
-                        let { palette: t, isPlaying: a } = e;
-                        return (a ? t.primaryStops : t.primaryDarkIdleStops).reduce((e, t, a) => ((e['--vibe-gradient-stop-'.concat(a)] = t), e), {});
-                    })({ palette: (0, x.OH)(e || null == (L = h.entityMeta) ? void 0 : L.averageColor), isPlaying: h.isPlaying && !T.bigCardPanel.isOpened })),
-                        (j = rv().rootNewVibe_withBarBelow),
-                        (k = rv().rootNewVibe));
-                }
-                let R = (0, p.$)(
-                    Z().root,
-                    k,
-                    {
-                        [rv().root_applicationPreserveTitleBar]: o || s,
-                        [rv().root_withProductWithoutRecommendation]: E,
-                        [j]: w,
-                        [rv().withRedAlert]: l.isVisible,
-                        [Z().root_withAxeBanner]: _.isVisible,
-                    },
-                    a,
-                );
-                return (0, m.jsxs)(rp, {
-                    barBelow: S,
-                    isNewWaveMainTabActive: I,
-                    layoutChromeStyles: P,
-                    rootClassName: R,
-                    rootStyle: t,
-                    children: [i, I && (0, m.jsx)(z, {})],
+                        j = rv().root_withBarBelow,
+                        k = rv().root;
+                    if (I) {
+                        var L;
+                        let e = y.isShuffleVibe && h.isVibeContext;
+                        ((t = ((e) => {
+                            let { palette: t, isPlaying: a } = e;
+                            return (a ? t.primaryStops : t.primaryDarkIdleStops).reduce((e, t, a) => ((e['--vibe-gradient-stop-'.concat(a)] = t), e), {});
+                        })({ palette: (0, x.OH)(e || null == (L = h.entityMeta) ? void 0 : L.averageColor), isPlaying: h.isPlaying && !T.bigCardPanel.isOpened })),
+                            (j = rv().rootNewVibe_withBarBelow),
+                            (k = rv().rootNewVibe));
+                    }
+                    let R = (0, p.$)(
+                        Z().root,
+                        k,
+                        {
+                            [rv().root_applicationPreserveTitleBar]: o || s || isMacOS,
+                            [rv().root_withProductWithoutRecommendation]: E,
+                            [j]: w,
+                            [rv().withRedAlert]: l.isVisible,
+                            [Z().root_withAxeBanner]: _.isVisible,
+                            modSettings_alwaysWideBar: window.ALWAYS_WIDE_BAR?.(),
+                            modSettings_showOldPlayerBarOnNewWave: window.SHOW_OLD_PLAYER_BAR_ON_NEW_WAVE?.(),
+                        },
+                        a,
+                    );
+                    return (0, m.jsxs)(rp, {
+                        barBelow: S,
+                        isNewWaveMainTabActive: I,
+                        layoutChromeStyles: P,
+                        rootClassName: R,
+                        rootStyle: t,
+                        children: [i, I && (0, m.jsx)(z, {})],
+                    });
                 });
-            });
+            // for PulseSync: END ported rb behavior
         },
         46474: (e, t, a) => {
             'use strict';
@@ -9889,6 +10801,9 @@
                 sonataButton: 'SonataFullscreenControlsDesktop_sonataButton__69FFc',
                 sonataPlayButton: 'SonataFullscreenControlsDesktop_sonataPlayButton__QXEEp',
                 playPauseButtonIcon: 'SonataFullscreenControlsDesktop_playPauseButtonIcon__IkUNX',
+                // for PulseSync: BEGIN yellow fullscreen play icon CSS class binding
+                playPauseButtonIcon_withYellowPlayButton: 'SonataFullscreenControlsDesktop_playPauseButtonIcon_withYellowPlayButton__osz8_',
+                // for PulseSync: END yellow fullscreen play icon CSS class binding
                 buttonContainer: 'SonataFullscreenControlsDesktop_buttonContainer__SpXWc',
             };
         },
@@ -10019,10 +10934,26 @@
                 o = a(17392),
                 s = a(29504),
                 l = a(6259),
-                d = a.n(l);
+                // for PulseSync: BEGIN React binding for player timestamp preferences
+                d = a.n(l),
+                pulseSyncTimestampReact = r;
+            // for PulseSync: END React binding for player timestamp preferences
             let c = (e) => {
                     let { value: t, variant: a, className: r, forwardRef: l, ...c } = e,
-                        u = 'start' === a ? o.Kq.changeTimecode.TIMECODE_TIME_START : o.Kq.changeTimecode.TIMECODE_TIME_END;
+                        // for PulseSync: BEGIN read and subscribe to the always-show-timestamps preference
+                        u = 'start' === a ? o.Kq.changeTimecode.TIMECODE_TIME_START : o.Kq.changeTimecode.TIMECODE_TIME_END,
+                        [pulseSyncShowTimestamps, setPulseSyncShowTimestamps] = (0, pulseSyncTimestampReact.useState)(() =>
+                            Boolean(window.ALWAYS_SHOW_PLAYER_TIMESTAMPS?.()),
+                        );
+                    (0, pulseSyncTimestampReact.useEffect)(() => {
+                        const unsubscribe = window.musicDesktop?.pulsesync.settings.onChange?.((key, value) => {
+                            if (key === 'modSettings.playerBarEnhancement.alwaysShowTimestamps') setPulseSyncShowTimestamps(Boolean(value));
+                        });
+                        return () => {
+                            if (typeof unsubscribe === 'function') unsubscribe();
+                        };
+                    }, []);
+                    // for PulseSync: END read and subscribe to the always-show-timestamps preference
                     return (0, i.jsx)(s.HL, {
                         ref: l,
                         tabIndex: 0,
@@ -10032,6 +10963,9 @@
                         type: 'entity',
                         weight: 'medium',
                         ...c,
+                        // for PulseSync: BEGIN keep player timestamps visible when requested
+                        style: pulseSyncShowTimestamps ? { ...c.style, opacity: 1 } : c.style,
+                        // for PulseSync: END keep player timestamps visible when requested
                         'data-test-id': u,
                         children: (0, i.jsx)('span', { 'aria-hidden': 'true', children: t }),
                     });
@@ -10059,11 +10993,13 @@
             a.d(t, { K: () => n });
             var i = a(35412);
             let n = (e) => ({
+                // for PulseSync: BEGIN ignore per-track colors when disabled in mod settings
                 '--player-average-color-background': ((e) => {
                     if (!e) return;
                     let { h: t, s: a } = (0, i.g8)(e);
                     return 'hsl('.concat(t, ', ').concat(a, '%, 20%)');
-                })(null == e ? void 0 : e.averageColor),
+                })(null == e || (window.DISABLE_PER_TRACK_COLORS?.() ?? false) ? void 0 : e.averageColor),
+                // for PulseSync: END ignore per-track colors when disabled in mod settings
             });
         },
         92847: (e, t, a) => {

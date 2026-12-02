@@ -98,6 +98,13 @@
         30956: (e, t, r) => {
             'use strict';
             (r.r(t), r.d(t, { default: () => e6 }));
+            // for PulseSync WebHost: BEGIN imports for native addon header metadata items
+            var pulseSyncHeaderReact = r(53548),
+                pulseSyncHeaderJsx = r(88800),
+                pulseSyncHeaderText = r(29504),
+                pulseSyncHeaderIcon = r(52300);
+
+            // for PulseSync WebHost: END imports for native addon header metadata items
             var a = r(88800),
                 o = r(58390),
                 s = r(84961),
@@ -223,6 +230,54 @@
                     });
                 },
                 em = (0, s.PA)((e) => {
+                    // for PulseSync WebHost: BEGIN subscribe to addon slot changes and render artist header metadata items
+                    let [pulseSyncHeaderSlotRevision, pulseSyncSetHeaderSlotRevision] = (0, pulseSyncHeaderReact.useState)(0);
+                    (0, pulseSyncHeaderReact.useEffect)(() => {
+                        const onNativeSlotChange = (e) => {
+                            if (e.detail === 'headerInfoItems') pulseSyncSetHeaderSlotRevision((e) => e + 1);
+                        };
+                        document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                        return () => document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                    }, []);
+
+                    const pulseSyncInjectHeaderArtistItems = (items) =>
+                        window.pulsesyncApi?.injectNativeSlotItems?.('headerInfoItems', items, {
+                            eventDetail: null,
+                            renderItem: ({ key, payload }) => {
+                                const text = String(payload?.text ?? '').trim(),
+                                    icon = String(payload?.icon ?? '').trim(),
+                                    label = String(payload?.label ?? text).trim();
+                                if (!text && !icon) return null;
+                                return (0, pulseSyncHeaderJsx.jsxs)(
+                                    'div',
+                                    {
+                                        className: ed().label,
+                                        ...(label
+                                            ? {
+                                                  'aria-label': label,
+                                              }
+                                            : {}),
+                                        'data-pulsesync-addon-header-item': 'meta',
+                                        children: [
+                                            icon &&
+                                                (0, pulseSyncHeaderJsx.jsx)(pulseSyncHeaderIcon.I, {
+                                                    variant: icon,
+                                                    size: 'xxxs',
+                                                }),
+                                            (0, pulseSyncHeaderJsx.jsx)(pulseSyncHeaderText.HL, {
+                                                type: 'text',
+                                                size: 'm',
+                                                weight: 'medium',
+                                                variant: 'span',
+                                                children: text,
+                                            }),
+                                        ],
+                                    },
+                                    key,
+                                );
+                            },
+                        }) ?? items;
+                    // for PulseSync WebHost: END subscribe to addon slot changes and render artist header metadata items
                     var t, r, o, s, d, c;
                     let { className: v, artistMeta: g, entitiesData: h, forwardRef: Y, onCoverClick: Q } = e,
                         { shouldShowBuySubscriptionModal: $, showBuySubscriptionModal: Z } = (0, H.q)(),
@@ -336,9 +391,7 @@
                         }, [eH, null == g ? void 0 : g.artist.isAvailable, null == g ? void 0 : g.artist.isAvailableForPlaying, eM, em, eO, ey, eP, eN]),
                         eD = (0, m.c)(() => {
                             if ($) return void Z();
-                            !e_() &&
-                                (null == g ? void 0 : g.artist.id) &&
-                                (ev.setUtmLink(ea), ev.openArtistTrailer(g.artist.id), ei(n.DomainObjectType.Artist, g.artist.id));
+                            !e_() && (null == g ? void 0 : g.artist.id) && (ev.setUtmLink(ea), ev.openArtistTrailer(g.artist.id), ei(n.DomainObjectType.Artist, g.artist.id));
                         }),
                         eU = (0, i.useMemo)(
                             () =>
@@ -496,24 +549,36 @@
                             () =>
                                 (0, a.jsx)('div', {
                                     className: ed().meta,
-                                    children:
-                                        (null == g ? void 0 : g.lastMonthListeners) &&
-                                        (0, a.jsxs)('div', {
-                                            className: ed().label,
-                                            'data-test-id': u.e8.pageHeader.ARTIST_LISTENERS_COUNT,
-                                            children: [
-                                                (0, a.jsx)(j.I, { variant: 'users', size: 'xxxs' }),
-                                                (0, a.jsx)(A.HL, {
-                                                    type: 'text',
-                                                    size: 'm',
-                                                    weight: 'medium',
-                                                    variant: 'span',
-                                                    children: (0, a.jsx)(f.A, { id: 'entity-names.listeners-per-month', values: { counter: g.lastMonthListeners } }),
+                                    // for PulseSync WebHost: BEGIN inject native addon items into artist header metadata
+                                    children: pulseSyncInjectHeaderArtistItems(
+                                        // for PulseSync WebHost: BEGIN drop empty header metadata items before addon injection
+                                        [
+                                            (null == g ? void 0 : g.lastMonthListeners) &&
+                                                (0, a.jsxs)('div', {
+                                                    className: ed().label,
+                                                    'data-test-id': u.e8.pageHeader.ARTIST_LISTENERS_COUNT,
+                                                    children: [
+                                                        (0, a.jsx)(j.I, { variant: 'users', size: 'xxxs' }),
+                                                        (0, a.jsx)(A.HL, {
+                                                            type: 'text',
+                                                            size: 'm',
+                                                            weight: 'medium',
+                                                            variant: 'span',
+                                                            children: (0, a.jsx)(f.A, {
+                                                                id: 'entity-names.listeners-per-month',
+                                                                values: { counter: g.lastMonthListeners },
+                                                            }),
+                                                        }),
+                                                    ],
                                                 }),
-                                            ],
-                                        }),
+                                        ].filter(Boolean),
+                                        // for PulseSync WebHost: END drop empty header metadata items before addon injection
+                                    ),
+                                    // for PulseSync WebHost: END inject native addon items into artist header metadata
                                 }),
-                            [null == g ? void 0 : g.lastMonthListeners],
+                            // for PulseSync WebHost: BEGIN refresh artist header metadata when addon slots change
+                            [null == g ? void 0 : g.lastMonthListeners, pulseSyncHeaderSlotRevision],
+                            // for PulseSync WebHost: END refresh artist header metadata when addon slots change
                         );
                     return (0, a.jsx)('div', {
                         className: ed().root,
