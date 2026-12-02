@@ -1,0 +1,17 @@
+.PageHeaderAlbum_plusPaywallButton__yJWCh {
+    order: 1;
+}
+@media only screen and (max-width: 767.98px) {
+    .PageHeaderAlbum_plusPaywallButton__yJWCh {
+        grid-area: play;
+        max-inline-size: 100%;
+        min-inline-size: 0;
+        order: 2;
+    }
+}
+.PageHeaderAlbum_booksLogo__f4gjV {
+    height: 0.875rem;
+    inset-block-start: -0.03125rem;
+    position: relative;
+    width: 6.25rem;
+}

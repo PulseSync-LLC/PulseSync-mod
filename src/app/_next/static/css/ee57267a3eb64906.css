@@ -1,0 +1,843 @@
+.CollectionArtistsPage_root__EH25F {
+    container-name: collection-artists-page;
+    container-type: inline-size;
+    height: 100%;
+    padding: 0;
+    position: relative;
+}
+@media only screen and (max-width: 767.98px) {
+    .CollectionArtistsPage_root__EH25F {
+        container-type: normal;
+    }
+}
+.CollectionArtistsPage_scrollContainer__tT6NQ.CollectionArtistsPage_important__MG_XV {
+    height: 100%;
+    padding-inline-start: 0;
+}
+@media only screen and (max-width: 767.98px) {
+    .CollectionArtistsPage_scrollContainer__tT6NQ.CollectionArtistsPage_important__MG_XV {
+        height: auto;
+        padding-block-start: var(--subpage-sticky-header-height);
+    }
+}
+.CollectionArtistsPage_footer__aZrx3 {
+    padding-block-end: var(--ym-spacer-size-xxl);
+    padding-block-start: var(--ym-spacer-size-xxxl);
+    padding-inline-end: var(--ym-spacer-size-s);
+    padding-inline-start: var(--ym-spacer-size-xxl);
+}
+@supports (-moz-appearance: none) {
+    .CollectionArtistsPage_footer__aZrx3 {
+        padding-inline-end: var(--ym-spacer-size-xxl);
+    }
+}
+@media only screen and (max-width: 767.98px) {
+    .CollectionArtistsPage_footer__aZrx3 {
+        padding-block-end: var(--ym-spacer-size-xxxl);
+        padding-block-start: var(--ym-spacer-size-l);
+        padding-inline-start: var(--ym-spacer-size-l);
+    }
+    @supports (-moz-appearance: none) {
+        .CollectionArtistsPage_footer__aZrx3 {
+            padding-inline-end: var(--ym-spacer-size-l);
+        }
+    }
+}
+.CollectionArtistsPage_item___cy_9 {
+    min-width: 8.75rem;
+}
+.CollectionArtistsPage_contentBlock__5QDcr {
+    container-name: artist-page-content;
+    container-type: inline-size;
+    padding-inline-end: var(--ym-spacer-size-s);
+    padding-inline-start: var(--ym-spacer-size-xxl);
+}
+.CollectionArtistsPage_contentBlock_withMarginTop__e4_VX {
+    margin-block-start: var(--subpage-sticky-header-height);
+}
+@supports (-moz-appearance: none) {
+    .CollectionArtistsPage_contentBlock__5QDcr {
+        padding-inline-end: var(--ym-spacer-size-xxl);
+    }
+}
+@media only screen and (max-width: 767.98px) {
+    .CollectionArtistsPage_contentBlock__5QDcr {
+        margin-block-start: 0;
+        padding-inline-start: var(--ym-spacer-size-l);
+    }
+    @supports (-moz-appearance: none) {
+        .CollectionArtistsPage_contentBlock__5QDcr {
+            padding-inline-end: var(--ym-spacer-size-l);
+        }
+    }
+}
+.CollectionArtistsPage_gridLayout__00brJ {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    grid-gap: var(--ym-spacer-size-m);
+    gap: var(--ym-spacer-size-m);
+}
+@media only screen and (min-width: 360px) {
+    .CollectionArtistsPage_gridLayout__00brJ {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+@media only screen and (min-width: 500px) {
+    .CollectionArtistsPage_gridLayout__00brJ {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+@media only screen and (min-width: 768px) {
+    .CollectionArtistsPage_gridLayout__00brJ {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+@media only screen and (min-width: 890px) {
+    .CollectionArtistsPage_gridLayout__00brJ {
+        grid-template-columns: repeat(4, 1fr);
+    }
+}
+@media only screen and (min-width: 960px) {
+    .CollectionArtistsPage_gridLayout__00brJ {
+        gap: calc(var(--ym-spacer-size-m)*2);
+    }
+}
+@media only screen and (min-width: 1024px) and (max-width: 1920px) {
+    .CollectionArtistsPage_gridLayout__00brJ {
+        --min-column-size: 10.75rem;
+        grid-template-columns: repeat(2, minmax(10.75rem, 1fr)) !important;
+        grid-template-columns: repeat(2, minmax(var(--min-column-size), 1fr)) !important;
+    }
+    @container collection-artists-page (width >= 618px) {
+        .CollectionArtistsPage_gridLayout__00brJ {
+            grid-template-columns: repeat(3, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container collection-artists-page (width >= 815px) {
+        .CollectionArtistsPage_gridLayout__00brJ {
+            grid-template-columns: repeat(4, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container collection-artists-page (width >= 1010px) {
+        .CollectionArtistsPage_gridLayout__00brJ {
+            grid-template-columns: repeat(5, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container collection-artists-page (width >= 1206px) {
+        .CollectionArtistsPage_gridLayout__00brJ {
+            grid-template-columns: repeat(6, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+}
+@media only screen and (min-width: 1920px) {
+    .CollectionArtistsPage_gridLayout__00brJ {
+        grid-template-columns: repeat(7, 1fr);
+    }
+}
+.CollectionArtistsPage_subTitle__My70z {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    padding-block-end: calc(var(--ym-spacer-size-m)*2);
+    padding-block-start: calc(var(--ym-spacer-size-m)*2);
+}
+.CollectionArtistsPageEmpty_root__D39tF {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    justify-content: space-between;
+}
+.CollectionArtistsPageEmpty_emptyContent__oJc6T {
+    margin-block-end: var(--ym-spacer-size-xxxl);
+    padding-block-start: 20vh;
+    padding-block-start: 20dvh;
+    text-align: center;
+}
+.CollectionArtistsPageEmpty_emptyContentIcon__uZQwm {
+    margin-block-end: var(--ym-spacer-size-xxs);
+}
+.CollectionArtistsPageEmpty_emptyContentIcon__uZQwm,
+.CollectionArtistsPageEmpty_emptyContentTitle__Vqy_Q {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+}
+.CollectionArtistsPageEmpty_emptyContentTitle__Vqy_Q {
+    text-align: center;
+}
+.CollectionArtistsPageEmpty_footer__O_8aS {
+    padding-block-end: var(--ym-spacer-size-xxl);
+    padding-block-start: var(--ym-spacer-size-xxxxl);
+    padding-inline-start: var(--ym-spacer-size-xxl);
+}
+@supports (-moz-appearance: none) {
+    .CollectionArtistsPageEmpty_footer__O_8aS {
+        padding-inline-end: var(--ym-spacer-size-l);
+    }
+}
+.HorizontalCardContainer_root__YoAAP {
+    --horizontal-card-fallback-height: 3.5rem;
+    --horizontal-card-fallback-background-color: var(--ym-surface-color-primary-enabled-list);
+    align-items: center;
+    display: flex;
+    height: 3.5rem;
+    height: var(--horizontal-card-height, var(--horizontal-card-fallback-height));
+    overflow: hidden;
+    position: relative;
+    transition: background-color var(--ym-duration-transition);
+    width: 100%;
+}
+@media only screen and (min-width: 768.02px) {
+    .HorizontalCardContainer_root__YoAAP:has(:focus-visible),
+    .HorizontalCardContainer_root__YoAAP:hover {
+        background-color: var(--horizontal-card-background-color, var(--horizontal-card-fallback-background-color));
+    }
+}
+@supports not selector(:has(*)) {
+    @media only screen and (min-width: 768.02px) {
+        .HorizontalCardContainer_root__YoAAP:focus-within,
+        .HorizontalCardContainer_root__YoAAP:hover {
+            background-color: var(--horizontal-card-background-color, var(--horizontal-card-fallback-background-color));
+        }
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .HorizontalCardContainer_root__YoAAP {
+        transition: none;
+    }
+}
+.Chart_root__ODed_ {
+    flex-direction: column;
+    gap: var(--ym-spacer-size-xxxs);
+    height: 100%;
+    width: 1.75rem;
+}
+.Chart_position__7UNY9,
+.Chart_root__ODed_ {
+    align-items: center;
+    display: flex;
+    justify-content: center;
+}
+.Chart_position__7UNY9 {
+    color: var(--ym-controls-color-primary-text-enabled);
+    transition: color var(--ym-duration-transition);
+}
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .Chart_position_disliked__HzjC7 {
+    color: var(--ym-controls-color-primary-text-disabled);
+}
+@supports not selector(:has(*)) {
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .Chart_position_disliked__HzjC7 {
+        color: var(--ym-controls-color-primary-text-disabled);
+    }
+}
+.Chart_position_disabled__poZzD {
+    color: var(--ym-controls-color-primary-text-disabled);
+}
+@media (prefers-reduced-motion: reduce) {
+    .Chart_position__7UNY9 {
+        transition: none;
+    }
+}
+.Chart_progress__sGj4s {
+    transition: color var(--ym-duration-transition);
+}
+.Chart_progress_up__y083c {
+    color: var(--ym-message-color-successful-text-enabled);
+}
+.Chart_progress_same__Cnbdb {
+    color: var(--ym-controls-color-primary-text-enabled);
+}
+.Chart_progress_down__lv_ae {
+    color: var(--ym-message-color-error-text-enabled);
+}
+.Chart_progress_crown__o__Zm,
+.Chart_progress_new__7DobI {
+    color: var(--ym-controls-color-primary-default-enabled);
+}
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .Chart_progress_disliked__maVAk {
+    color: var(--ym-controls-color-primary-text-disabled);
+}
+@supports not selector(:has(*)) {
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .Chart_progress_disliked__maVAk {
+        color: var(--ym-controls-color-primary-text-disabled);
+    }
+}
+.Chart_progress_disabled__JoFqG {
+    color: var(--ym-controls-color-primary-text-disabled);
+}
+@media (prefers-reduced-motion: reduce) {
+    .Chart_progress__sGj4s {
+        transition: none;
+    }
+}
+.Chart_positionShimmer__6Abak {
+    height: var(--ym-font-line-height-label-m);
+    width: var(--ym-spacer-size-s);
+}
+.CardLikes_icon__l95lW {
+    margin: 0;
+    transform: translate(0.125rem, -0.0625rem);
+}
+.CardLikes_icon__l95lW,
+.CardLikes_root__g8ala {
+    color: var(--ym-controls-color-primary-text-enabled);
+}
+.CardLikes_root__g8ala {
+    padding: 0;
+}
+.CardLikes_root__g8ala:not(:disabled):focus-visible,
+.CardLikes_root__g8ala:not(:disabled):hover {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+}
+.CardLikes_root__g8ala:not(:disabled):focus-visible .CardLikes_icon__l95lW,
+.CardLikes_root__g8ala:not(:disabled):hover .CardLikes_icon__l95lW {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+}
+.CardLikes_root__g8ala {
+    outline: none;
+}
+.CardLikes_root__g8ala:not(:disabled):focus-visible {
+    box-shadow: 0 0 0 var(--ym-spacer-size-xxxs) var(--ym-controls-color-secondary-default-focused_stroke);
+}
+.AlbumCard_controls__yuO40 {
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    position: absolute;
+}
+.AlbumCard_cover__zXmdl {
+    display: block;
+}
+.AlbumCard_root__vP6k4 {
+    container-name: album-card;
+    container-type: inline-size;
+    display: inline-flex;
+    min-width: 8.75rem;
+    width: 100%;
+}
+.AlbumCard_root__vP6k4:has(.AlbumCard_srTitleLink__TxBNz:focus-visible) .AlbumCard_controls__yuO40:before {
+    background-color: var(--card-controls-background);
+}
+.AlbumCard_root__vP6k4:has(.AlbumCard_srTitleLink__TxBNz:focus-visible) .AlbumCard_cover__zXmdl:not(:has(.AlbumCard_controls__yuO40)) {
+    filter: brightness(0.7);
+}
+.AlbumCard_root_withChart__J2SZv .AlbumCard_artists__phKco:empty + .AlbumCard_likeTextButton__2AQd9 {
+    margin-block-start: var(--ym-spacer-size-xxxs);
+}
+.AlbumCard_coverBlock__94ZzY {
+    cursor: pointer;
+    display: block;
+    outline: none;
+    position: relative;
+}
+.AlbumCard_image__Mm55s {
+    aspect-ratio: 1;
+    width: 100%;
+}
+.AlbumCard_titleLink__u_WLG {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    display: inline;
+}
+.AlbumCard_titleLink__u_WLG:focus-visible,
+.AlbumCard_titleLink__u_WLG:hover {
+    text-decoration: underline;
+}
+.AlbumCard_title__8YvhT {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+}
+.AlbumCard_title_withVersion__NClAp {
+    color: var(--ym-controls-color-primary-text-enabled);
+}
+.AlbumCard_title_withChart__PVOiJ {
+    line-height: var(--ym-font-line-height-label-m);
+}
+.AlbumCard_chart__gASdj {
+    justify-content: flex-start;
+    margin-inline-end: var(--ym-spacer-size-xxxs);
+}
+.AlbumCard_version__h2aJz {
+    display: inline;
+}
+.AlbumCard_artists__phKco,
+.AlbumCard_version__h2aJz {
+    color: var(--ym-controls-color-primary-text-enabled);
+}
+.AlbumCard_artists__phKco {
+    line-height: var(--ym-font-line-height-label-s);
+    max-height: var(--ym-font-line-height-label-s);
+}
+.AlbumCard_artistLink__uPR_2 {
+    color: inherit;
+}
+.AlbumCard_artistLink__uPR_2:focus-visible,
+.AlbumCard_artistLink__uPR_2:hover {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+}
+.AlbumCard_playButton__mYK9R {
+    color: var(--ym-controls-color-secondary-on_default-hovered);
+}
+.AlbumCard_playButton__mYK9R:disabled {
+    color: var(--ym-controls-color-secondary-card-disabled);
+}
+@media only screen and (max-width: 1150px) {
+    .AlbumCard_likeButton__9B9C0 {
+        display: none;
+    }
+}
+.AlbumCard_likeButton__9B9C0,
+.AlbumCard_menuButton__pxkA6,
+.AlbumCard_pinButton__Mdi_E,
+.AlbumCard_trailerButton__typHh {
+    background-color: var(--ym-controls-color-secondary-card-enabled);
+    color: var(--ym-controls-color-secondary-on_default-hovered);
+}
+.AlbumCard_likeButton__9B9C0:not(:disabled):focus-visible,
+.AlbumCard_likeButton__9B9C0:not(:disabled):hover,
+.AlbumCard_menuButton__pxkA6:not(:disabled):focus-visible,
+.AlbumCard_menuButton__pxkA6:not(:disabled):hover,
+.AlbumCard_pinButton__Mdi_E:not(:disabled):focus-visible,
+.AlbumCard_pinButton__Mdi_E:not(:disabled):hover,
+.AlbumCard_trailerButton__typHh:not(:disabled):focus-visible,
+.AlbumCard_trailerButton__typHh:not(:disabled):hover {
+    background-color: var(--ym-controls-color-secondary-card-hovered);
+}
+@container album-card (width < 172px) {
+    .AlbumCard_likeButton__9B9C0,
+    .AlbumCard_trailerButton__typHh {
+        display: none;
+    }
+}
+.AlbumCard_menuButton__pxkA6[data-open] {
+    background-color: var(--ym-controls-color-secondary-card-hovered);
+}
+.AlbumCard_control__qx7Xh {
+    backdrop-filter: none;
+}
+.AlbumCard_control__qx7Xh:focus-visible,
+.AlbumCard_control__qx7Xh:hover {
+    transform: scale(1.05);
+}
+@media (prefers-reduced-motion: reduce) {
+    .AlbumCard_control__qx7Xh {
+        transition: none;
+    }
+}
+.AlbumCard_plusBadge__i0FkP {
+    height: var(--ym-icon-size-xs);
+    inset-block-end: var(--ym-spacer-size-xs);
+    inset-inline-end: var(--ym-spacer-size-xs);
+    position: absolute;
+    width: var(--ym-icon-size-xs);
+}
+.AlbumCard_buyPlusPopover__Kb79C {
+    max-width: 16.875rem;
+}
+.EntityCard_buttonArrow__ussa7 {
+    color: var(--ym-controls-color-primary-text-enabled);
+    display: flex;
+    margin-block-end: var(--ym-spacer-size-xs);
+    margin-block-start: var(--ym-spacer-size-xs);
+    margin-inline-end: var(--ym-spacer-size-xxxs);
+    margin-inline-start: var(--ym-spacer-size-xxxs);
+}
+.EntityCard_titleLink__3ucPa,
+.EntityCard_titleText___EU9t {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    display: inline;
+}
+.EntityCard_titleLink__3ucPa:focus-visible,
+.EntityCard_titleLink__3ucPa:hover {
+    text-decoration: underline;
+}
+.EntityCard_root__HNsWx {
+    border-radius: var(--ym-radius-size-s);
+    cursor: pointer;
+    padding-inline-end: var(--ym-spacer-size-xs);
+    padding-inline-start: var(--ym-spacer-size-xs);
+}
+.EntityCard_root_disabled__qdBaH {
+    cursor: default;
+}
+.EntityCard_root_disabled__qdBaH .EntityCard_buttonArrow__ussa7,
+.EntityCard_root_disabled__qdBaH .EntityCard_titleLink__3ucPa,
+.EntityCard_root_disabled__qdBaH .EntityCard_titleText___EU9t {
+    color: var(--ym-controls-color-primary-text-disabled);
+}
+.EntityCard_root_disabled__qdBaH .EntityCard_titleLink__3ucPa:focus-visible,
+.EntityCard_root_disabled__qdBaH .EntityCard_titleLink__3ucPa:hover,
+.EntityCard_root_disabled__qdBaH .EntityCard_titleText___EU9t:focus-visible,
+.EntityCard_root_disabled__qdBaH .EntityCard_titleText___EU9t:hover {
+    color: var(--ym-controls-color-primary-text-disabled);
+    text-decoration: none;
+}
+.EntityCard_root__HNsWx .EntityCard_ripple__iMHNo {
+    animation: EntityCard_ripple__iMHNo 0.6s linear;
+    background-color: var(--ym-controls-color-secondary-default-pressed);
+    border-radius: var(--ym-radius-size-round);
+    position: absolute;
+    transform: scale(0);
+}
+@media (prefers-reduced-motion: reduce) {
+    .EntityCard_root__HNsWx .EntityCard_ripple__iMHNo {
+        animation: none;
+    }
+}
+@keyframes EntityCard_ripple__iMHNo {
+    to {
+        opacity: 0;
+        transform: scale(4);
+    }
+}
+.EntityCard_playButtonCell__AYoR5 {
+    margin-inline-end: var(--ym-spacer-size-m);
+}
+.EntityCard_controlsBarCell__GpbEX {
+    align-items: center;
+    display: flex;
+    margin-inline-start: var(--ym-spacer-size-xs);
+}
+.EntityCard_text__hChwj {
+    transition: color var(--ym-duration-transition);
+}
+@media (prefers-reduced-motion: reduce) {
+    .EntityCard_text__hChwj {
+        transition: none;
+    }
+}
+.EntityMeta_root__Zn4Th {
+    align-items: flex-start;
+    display: flex;
+    flex: 1 1;
+    flex-direction: column;
+    overflow: hidden;
+}
+.EntityMeta_root_disabled__u3DaR .EntityMeta_albumLink__vxRG7,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_artistCaption__3JqiO,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_artistLink__rMKgI,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_description__cSa2I,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_explicitMark__wOyns,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_likesCount__cw2GN,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_subtitle__yE1NK,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_titleContainer__WMe1r,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_title__6_ChR,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_version__7Z948 {
+    color: var(--ym-controls-color-primary-text-disabled);
+}
+.EntityMeta_root_disabled__u3DaR .EntityMeta_albumLink__vxRG7:focus-visible,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_albumLink__vxRG7:hover,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_artistCaption__3JqiO:focus-visible,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_artistCaption__3JqiO:hover,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_artistLink__rMKgI:focus-visible,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_artistLink__rMKgI:hover,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_description__cSa2I:focus-visible,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_description__cSa2I:hover,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_explicitMark__wOyns:focus-visible,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_explicitMark__wOyns:hover,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_likesCount__cw2GN:focus-visible,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_likesCount__cw2GN:hover,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_subtitle__yE1NK:focus-visible,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_subtitle__yE1NK:hover,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_titleContainer__WMe1r:focus-visible,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_titleContainer__WMe1r:hover,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_title__6_ChR:focus-visible,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_title__6_ChR:hover,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_version__7Z948:focus-visible,
+.EntityMeta_root_disabled__u3DaR .EntityMeta_version__7Z948:hover {
+    color: var(--ym-controls-color-primary-text-disabled);
+    text-decoration: none;
+}
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_albumLink__vxRG7,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistCaption__3JqiO,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistLink__rMKgI,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_description__cSa2I,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_explicitMark__wOyns,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_likesCount__cw2GN,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_subtitle__yE1NK,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_titleContainer__WMe1r,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_title__6_ChR,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_version__7Z948 {
+    color: var(--ym-controls-color-primary-text-disabled);
+}
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_albumLink__vxRG7:focus-visible,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_albumLink__vxRG7:hover,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistCaption__3JqiO:focus-visible,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistCaption__3JqiO:hover,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistLink__rMKgI:focus-visible,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistLink__rMKgI:hover,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_description__cSa2I:focus-visible,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_description__cSa2I:hover,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_explicitMark__wOyns:focus-visible,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_explicitMark__wOyns:hover,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_likesCount__cw2GN:focus-visible,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_likesCount__cw2GN:hover,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_subtitle__yE1NK:focus-visible,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_subtitle__yE1NK:hover,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_titleContainer__WMe1r:focus-visible,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_titleContainer__WMe1r:hover,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_title__6_ChR:focus-visible,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_title__6_ChR:hover,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_version__7Z948:focus-visible,
+.HorizontalCardContainer_root__YoAAP:not(:hover, :has(:focus-visible)) .EntityMeta_root_disliked__PhzHW .EntityMeta_version__7Z948:hover {
+    color: var(--ym-controls-color-primary-text-disabled);
+    text-decoration: none;
+}
+@supports not selector(:has(*)) {
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_albumLink__vxRG7,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistCaption__3JqiO,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistLink__rMKgI,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_description__cSa2I,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_explicitMark__wOyns,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_likesCount__cw2GN,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_subtitle__yE1NK,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_titleContainer__WMe1r,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_title__6_ChR,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_version__7Z948 {
+        color: var(--ym-controls-color-primary-text-disabled);
+    }
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_albumLink__vxRG7:focus-visible,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_albumLink__vxRG7:hover,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistCaption__3JqiO:focus-visible,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistCaption__3JqiO:hover,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistLink__rMKgI:focus-visible,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_artistLink__rMKgI:hover,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_description__cSa2I:focus-visible,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_description__cSa2I:hover,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_explicitMark__wOyns:focus-visible,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_explicitMark__wOyns:hover,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_likesCount__cw2GN:focus-visible,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_likesCount__cw2GN:hover,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_subtitle__yE1NK:focus-visible,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_subtitle__yE1NK:hover,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_titleContainer__WMe1r:focus-visible,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_titleContainer__WMe1r:hover,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_title__6_ChR:focus-visible,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_title__6_ChR:hover,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_version__7Z948:focus-visible,
+    .HorizontalCardContainer_root__YoAAP:not(:hover, :focus-within) .EntityMeta_root_disliked__PhzHW .EntityMeta_version__7Z948:hover {
+        color: var(--ym-controls-color-primary-text-disabled);
+        text-decoration: none;
+    }
+}
+.EntityMeta_titleContainer__WMe1r {
+    align-items: center;
+    display: flex;
+    overflow: hidden;
+    width: 100%;
+}
+.EntityMeta_artistCaption__3JqiO,
+.EntityMeta_artistLink__rMKgI {
+    color: var(--ym-controls-color-primary-text-enabled);
+    display: inline;
+}
+.EntityMeta_artistLink__rMKgI:focus-visible .EntityMeta_artistCaption__3JqiO,
+.EntityMeta_artistLink__rMKgI:hover .EntityMeta_artistCaption__3JqiO {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+}
+.EntityMeta_title__6_ChR {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+}
+.EntityMeta_title_withVersion__rbXWv {
+    color: var(--ym-controls-color-primary-text-enabled);
+}
+.EntityMeta_explicitMark__wOyns,
+.EntityMeta_text___lB4k {
+    transition: color var(--ym-duration-transition);
+}
+@media (prefers-reduced-motion: reduce) {
+    .EntityMeta_explicitMark__wOyns,
+    .EntityMeta_text___lB4k {
+        transition: none;
+    }
+}
+.EntityMeta_explicitMark__wOyns {
+    align-items: center;
+    display: flex;
+    flex-shrink: 0;
+}
+.EntityMeta_description__cSa2I,
+.EntityMeta_explicitMark__wOyns,
+.EntityMeta_version__7Z948 {
+    color: var(--ym-controls-color-primary-text-enabled);
+}
+.EntityMeta_description__cSa2I,
+.EntityMeta_version__7Z948 {
+    display: inline;
+}
+.EntityMeta_description__cSa2I {
+    max-inline-size: 100%;
+}
+.EntityMeta_subtitle__yE1NK {
+    align-items: center;
+    column-gap: var(--ym-spacer-size-xs);
+    display: flex;
+}
+.EntityMeta_likesCount__cw2GN {
+    white-space: nowrap;
+}
+.EntityMeta_icon__tTxs3 {
+    transform: translate(0.125rem, -0.0625rem);
+}
+.PostAlbums_root__u2a1q {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 0;
+}
+.PostAlbums_content__uMSez {
+    padding-block-end: var(--ym-spacer-size-xl);
+    padding-inline-end: var(--ym-spacer-size-s);
+    padding-inline-start: var(--ym-spacer-size-xxl);
+}
+@supports (-moz-appearance: none) {
+    .PostAlbums_content__uMSez {
+        padding-inline-end: var(--ym-spacer-size-xxl);
+    }
+}
+@media only screen and (max-width: 767.98px) {
+    .PostAlbums_content__uMSez {
+        padding-inline-start: var(--ym-spacer-size-l);
+    }
+    @supports (-moz-appearance: none) {
+        .PostAlbums_content__uMSez {
+            padding-inline-end: var(--ym-spacer-size-l);
+        }
+    }
+}
+.PostAlbums_content__uMSez {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    grid-gap: var(--ym-spacer-size-m);
+    gap: var(--ym-spacer-size-m);
+}
+@media only screen and (min-width: 360px) {
+    .PostAlbums_content__uMSez {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+@media only screen and (min-width: 500px) {
+    .PostAlbums_content__uMSez {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+@media only screen and (min-width: 768px) {
+    .PostAlbums_content__uMSez {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+@media only screen and (min-width: 890px) {
+    .PostAlbums_content__uMSez {
+        grid-template-columns: repeat(4, 1fr);
+    }
+}
+@media only screen and (min-width: 960px) {
+    .PostAlbums_content__uMSez {
+        gap: calc(var(--ym-spacer-size-m)*2);
+    }
+}
+@media only screen and (min-width: 1024px) and (max-width: 1920px) {
+    .PostAlbums_content__uMSez {
+        --min-column-size: 10.75rem;
+        grid-template-columns: repeat(2, minmax(10.75rem, 1fr)) !important;
+        grid-template-columns: repeat(2, minmax(var(--min-column-size), 1fr)) !important;
+    }
+    @container post-page (width >= 618px) {
+        .PostAlbums_content__uMSez {
+            grid-template-columns: repeat(3, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container post-page (width >= 815px) {
+        .PostAlbums_content__uMSez {
+            grid-template-columns: repeat(4, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container post-page (width >= 1010px) {
+        .PostAlbums_content__uMSez {
+            grid-template-columns: repeat(5, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container post-page (width >= 1206px) {
+        .PostAlbums_content__uMSez {
+            grid-template-columns: repeat(6, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+}
+@media only screen and (min-width: 1920px) {
+    .PostAlbums_content__uMSez {
+        grid-template-columns: repeat(7, 1fr);
+    }
+}
+.CollectionArtistsPageTopArtists_subTitle__xJdoJ {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    padding-block-end: calc(var(--ym-spacer-size-m)*2);
+}
+.CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    grid-gap: var(--ym-spacer-size-m);
+    gap: var(--ym-spacer-size-m);
+}
+@media only screen and (min-width: 360px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+@media only screen and (min-width: 500px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+@media only screen and (min-width: 768px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+@media only screen and (min-width: 890px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        grid-template-columns: repeat(4, 1fr);
+    }
+}
+@media only screen and (min-width: 960px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        gap: calc(var(--ym-spacer-size-m)*2);
+    }
+}
+@media only screen and (min-width: 1024px) and (max-width: 1920px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        --min-column-size: 10.75rem;
+        grid-template-columns: repeat(2, minmax(10.75rem, 1fr)) !important;
+        grid-template-columns: repeat(2, minmax(var(--min-column-size), 1fr)) !important;
+    }
+    @container artist-page-content (width >= 618px) {
+        .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+            grid-template-columns: repeat(3, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container artist-page-content (width >= 815px) {
+        .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+            grid-template-columns: repeat(4, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container artist-page-content (width >= 1010px) {
+        .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+            grid-template-columns: repeat(5, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container artist-page-content (width >= 1206px) {
+        .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+            grid-template-columns: repeat(6, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+}
+@media only screen and (min-width: 1920px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        grid-template-columns: repeat(7, 1fr);
+    }
+}
+.CollectionArtistsPageTopArtists_chart__inbPE {
+    flex-direction: row;
+    font-weight: var(--ym-font-weight-bold);
+    gap: 0;
+    margin-inline-end: auto;
+    margin-inline-start: auto;
+}
+.CollectionArtistsPageTopArtists_position__YDoRC {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+}
+.CollectionArtistsPageTopArtists_listenTime__NqxRf {
+    color: var(--ym-controls-color-primary-text-enabled);
+}
