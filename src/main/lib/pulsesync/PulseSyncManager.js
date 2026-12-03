@@ -559,9 +559,14 @@ class PulseSyncManager extends EventEmitter {
         this.styleKeys = {};
         this.scriptKeys = {};
 
-        await this._ensureSingleApply(async () => {
-            await this.injectThemesAndAddons();
-        });
+        try {
+            await this._ensureSingleApply(async () => {
+                await this.injectThemesAndAddons();
+            });
+        } finally {
+            // Applying addons or themes can start another renderer reload.
+            if (this.appLoaded) this.isReloading = false;
+        }
 
         if (!this.readySent && this.socket?.connected && !this.isReloading) {
             this.sendReadyEvent();
@@ -865,7 +870,7 @@ class PulseSyncManager extends EventEmitter {
             query: { v: '1', type: 'yaMusic' },
         });
 
-        this.socket.on('connect', async () => {
+        this.socket.on('connect', () => {
             this.logger.info('Socket.IO connected');
             this.emit('connected');
             this.isConnecting = false;
@@ -873,13 +878,7 @@ class PulseSyncManager extends EventEmitter {
             this.clearReconnectTimer();
             this.hasReloadedOnTheme = false;
 
-            if (this.isReloading) {
-                await this._ensureSingleApply(async () => {
-                    await this.reapplyAll();
-                });
-            }
-
-            if (this.appLoaded) {
+            if (this.appLoaded && !this.isReloading) {
                 this.sendReadyEvent();
             }
         });
@@ -1111,15 +1110,19 @@ class PulseSyncManager extends EventEmitter {
         } else {
             this.logger.warn('safeReload: socket not connected, skipping UPDATE_DATA emit');
         }
+        const wasLoaded = this.appLoaded;
+        const wasReloading = this.isReloading;
+        this.appLoaded = false;
         this.isReloading = true;
+        try {
+            this.webContents.reloadIgnoringCache();
+        } catch (error) {
+            this.appLoaded = wasLoaded;
+            this.isReloading = wasReloading;
+            throw error;
+        }
         this.styleKeys = {};
         this.scriptKeys = {};
-        this.webContents.reloadIgnoringCache();
-    }
-
-    async reapplyAll() {
-        await this.injectThemesAndAddons();
-        this.isReloading = false;
     }
 
     async handleExtensions(addons) {
