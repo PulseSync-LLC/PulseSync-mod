@@ -7247,6 +7247,7 @@
                     }
                     return {
                         spectrum,
+                        frequencies,
                         sampleRate: context.sampleRate,
                         fftSize: analyserNode.fftSize,
                     };
@@ -7328,13 +7329,16 @@
                     }
                     return ((this._prevTimeRms = l), l);
                 }
-                getRMSAlt(volumeCompensation) {
+                getRMSAlt(volumeCompensation, frequencies) {
                     if (null === this.currentGraph) return 0;
                     let { analyserNode: t } = this.currentGraph;
                     if (!t) return 0;
                     let a = t.frequencyBinCount,
+                        i = frequencies;
+                    if (i?.length !== a) {
                         i = this.frequencyDomainBuffer.length === a ? this.frequencyDomainBuffer : (this.frequencyDomainBuffer = new Float32Array(a));
-                    t.getFloatFrequencyData(i);
+                        t.getFloatFrequencyData(i);
+                    }
                     let r = 0,
                         n = volumeCompensation ?? this.getVolumeCompensation();
                     for (let e = 0; e < a; e++) {
