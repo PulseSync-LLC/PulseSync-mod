@@ -111,7 +111,7 @@
                             spectrumSnapshot,
                         );
                         let rms = S.analyser.getRMS(volumeCompensation),
-                            rmsAlt = S.analyser.getRMSAlt(volumeCompensation),
+                            rmsAlt = S.analyser.getRMSAlt(volumeCompensation, spectrumSnapshot?.frequencies),
                             measuredEnergy = 0.7 * rms + 0.3 * rmsAlt,
                             rawEnergy = Number.isFinite(measuredEnergy) ? Math.max(0, measuredEnergy) : 0,
                             useSmoothing = window.VIBE_ANIMATION_SMOOTH_DYNAMIC_ENERGY?.() ?? false,
