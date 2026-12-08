@@ -1,5 +1,6 @@
 pub struct RingBuffer {
     data: Vec<u8>,
+    capacity: usize,
     read: usize,
     write: usize,
     pub length: usize,
@@ -14,7 +15,8 @@ pub fn align_down(value: usize, alignment: usize) -> usize {
 impl RingBuffer {
     pub fn new(capacity: usize, alignment: usize) -> Self {
         Self {
-            data: vec![0; align_down(capacity, alignment)],
+            data: Vec::new(),
+            capacity: align_down(capacity, alignment),
             read: 0,
             write: 0,
             length: 0,
@@ -23,7 +25,7 @@ impl RingBuffer {
         }
     }
     pub fn capacity(&self) -> usize {
-        self.data.len()
+        self.capacity
     }
     pub fn write(&mut self, data: &[u8], alignment: usize) -> usize {
         let requested = align_down(data.len(), alignment);
@@ -37,6 +39,9 @@ impl RingBuffer {
         }
         if length == 0 {
             return 0;
+        }
+        if self.data.is_empty() {
+            self.data.resize(self.capacity, 0);
         }
         let first = length.min(self.capacity() - self.write);
         self.data[self.write..self.write + first].copy_from_slice(&data[..first]);

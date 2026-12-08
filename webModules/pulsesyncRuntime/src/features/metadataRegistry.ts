@@ -161,13 +161,15 @@ export function setMetadataOverrides(value: unknown, ownerId?: string): number {
         }
     }
 
-    registrations.delete(key);
+    const removed = registrations.delete(key);
 
     if (count) {
         registrations.set(key, next);
     }
 
-    notifyMetadataChange();
+    if (count || removed) {
+        notifyMetadataChange();
+    }
 
     return count;
 }

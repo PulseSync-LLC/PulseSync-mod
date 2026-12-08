@@ -8,6 +8,7 @@ const store_js_2 = require('../../types/store.js');
 const { Events } = require('../../types/events');
 const { setAllowedUrls } = require('../handlers/handleHeadersReceived/corsHandler.js');
 const { normalizeCanonicalSnapshot } = require('./isolatedAddonExecution.js');
+const { findThemeTimerReceivers } = require('./legacyThemeTimers.js');
 const { app: electronApp } = require('electron');
 const moduleTransportFs = require('node:fs');
 const moduleTransportPath = require('node:path');
@@ -1297,7 +1298,7 @@ class PulseSyncManager extends EventEmitter {
                 delete this._addonRecoveryState.legacy.quarantine[id];
                 recoveryChanged = true;
             }
-            scripts.push({ ...asset, code });
+            scripts.push({ ...asset, code, timerReceivers: this.scriptMetadata[id]?.timerReceivers });
         }
 
         if (recoveryChanged) this.persistAddonRecoveryState();
@@ -1458,6 +1459,7 @@ class PulseSyncManager extends EventEmitter {
         } else if (!this.scriptKeys[keyScript] || script !== oldScript) {
             this.scriptContent[keyScript] = script;
             this.scriptMetadata[keyScript] = {
+                timerReceivers: findThemeTimerReceivers(script),
                 name,
                 directoryName,
                 kind: 'theme',

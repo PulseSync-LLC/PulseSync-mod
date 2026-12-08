@@ -1,5 +1,5 @@
 import type { UnknownRecord } from '../contracts';
-import { audioState, type AudioConnection, type AudioSinkId, type MutedAudioConnection } from './state';
+import { audioState, type AudioDestinationGraph, type AudioSinkId } from './state';
 
 type RuntimeAudioContext = AudioContext & {
     sinkId?: AudioSinkId;
@@ -10,6 +10,10 @@ type RuntimeAudioContextConstructor = new (
     options?: AudioContextOptions & { sinkId?: AudioSinkId },
 ) => RuntimeAudioContext;
 type AudioMethod = (this: AudioNode, ...args: any[]) => unknown;
+
+const contextRefs = new Set<WeakRef<BaseAudioContext>>();
+const refsByContext = new WeakMap<BaseAudioContext, WeakRef<BaseAudioContext>>();
+const contextFinalizer = new FinalizationRegistry<WeakRef<BaseAudioContext>>((ref) => contextRefs.delete(ref));
 
 function getOriginalConnect() {
     return (window.__pulseSyncYandexStationOriginalAudioNodeConnect ?? window.AudioNode?.prototype.connect) as
@@ -43,9 +47,9 @@ function areSinkIdsEqual(left: unknown, right: unknown) {
     return String(left ?? '') === String(right ?? '');
 }
 
-function rememberContextSinkId(context: RuntimeAudioContext) {
+function rememberContextSinkId(context: RuntimeAudioContext, initialSinkId?: AudioSinkId) {
     if (!audioState.originalSinkIds.has(context)) {
-        audioState.originalSinkIds.set(context, cloneSinkId(context.sinkId));
+        audioState.originalSinkIds.set(context, initialSinkId ?? cloneSinkId(context.sinkId));
     }
 }
 
@@ -81,13 +85,62 @@ function reportParking(state: UnknownRecord) {
     window.nativeAudioOutput?.reportWasapiExclusiveAudioParking?.(state);
 }
 
-function registerContext(context: RuntimeAudioContext | undefined) {
-    if (!context || typeof context !== 'object') {
+function isRealtimeContext(context: BaseAudioContext): context is RuntimeAudioContext {
+    return typeof (context as AudioContext).close === 'function';
+}
+
+function forgetClosedContext(event: Event) {
+    const context = event.currentTarget as BaseAudioContext;
+
+    if (context.state === 'closed') {
+        forgetContext(context);
+    }
+}
+
+function forgetContext(context: BaseAudioContext) {
+    const ref = refsByContext.get(context);
+
+    if (ref) {
+        contextRefs.delete(ref);
+        contextFinalizer.unregister(ref);
+        refsByContext.delete(context);
+    }
+
+    audioState.destinationGraphs.delete(context);
+    context.removeEventListener('statechange', forgetClosedContext);
+}
+
+function* getLiveContexts() {
+    for (const ref of contextRefs) {
+        const context = ref.deref();
+
+        if (!context) {
+            contextRefs.delete(ref);
+        } else if (context.state === 'closed') {
+            forgetContext(context);
+        } else {
+            yield context;
+        }
+    }
+}
+
+function registerContext(context: BaseAudioContext, initialSinkId?: AudioSinkId) {
+    if (context.state === 'closed' || refsByContext.has(context)) {
         return;
     }
 
-    audioState.contexts.add(context);
-    rememberContextSinkId(context);
+    const ref = new WeakRef(context);
+
+    contextRefs.add(ref);
+    refsByContext.set(context, ref);
+    contextFinalizer.register(context, ref, ref);
+    context.addEventListener('statechange', forgetClosedContext);
+
+    if (!isRealtimeContext(context)) {
+        return;
+    }
+
+    rememberContextSinkId(context, initialSinkId);
     void applyContextSinkId(context).catch((error: unknown) => {
         console.warn('[PulseSync] Failed to park a new WebAudio context for WASAPI exclusive:', error);
 
@@ -136,11 +189,16 @@ function wrapContextConstructor(propertyName: 'AudioContext' | 'webkitAudioConte
     const PulseSyncAudioContext = function (this: unknown, ...args: any[]) {
         const options = createContextOptions(args[0]);
         let context: RuntimeAudioContext;
+        let initialSinkId: AudioSinkId | undefined;
 
         try {
             const constructorArgs = args.length ? [options, ...args.slice(1)] : options === undefined ? [] : [options];
 
             context = new OriginalAudioContext(...(constructorArgs as [AudioContextOptions]));
+
+            if (options !== args[0] && isSilentSinkId(context.sinkId)) {
+                initialSinkId = '';
+            }
         } catch (error) {
             if (options === args[0]) {
                 throw error;
@@ -149,7 +207,7 @@ function wrapContextConstructor(propertyName: 'AudioContext' | 'webkitAudioConte
             context = new OriginalAudioContext(...(args as [AudioContextOptions]));
         }
 
-        registerContext(context);
+        registerContext(context, initialSinkId);
 
         return context;
     } as unknown as RuntimeAudioContextConstructor;
@@ -168,15 +226,7 @@ function installSilentSinkMonitor() {
 async function syncWebAudioSink() {
     installSilentSinkMonitor();
 
-    const contexts = [...audioState.contexts].filter((context) => {
-        if (context.state !== 'closed') {
-            return true;
-        }
-
-        audioState.contexts.delete(context);
-
-        return false;
-    });
+    const contexts = [...getLiveContexts()].filter(isRealtimeContext);
 
     if (audioState.parkingRequested && !contexts.length) {
         throw new Error('No live AudioContext was discovered for WASAPI parking');
@@ -257,117 +307,21 @@ export function syncWasapiAudioParking(state: Record<string, any> | null) {
         });
 }
 
-function rememberConnection(source: AudioNode, args: any[]) {
-    const destination = args[0] as AudioNode | undefined;
-
-    if (!source || !destination || typeof source !== 'object' || typeof destination !== 'object') {
-        return;
-    }
-
-    registerContext(source.context as RuntimeAudioContext);
-    registerContext(destination.context as RuntimeAudioContext);
-
-    const records = audioState.graphConnections.get(source) ?? [];
-
-    records.push({ source, destination, args });
-    audioState.graphConnections.set(source, records);
-    audioState.graphNodes.add(source);
+function isGainMuted() {
+    return audioState.localMuted || audioState.wasapiOutputActive;
 }
 
-function forgetConnections(source: AudioNode, args: any[]) {
-    const records = audioState.graphConnections.get(source);
-
-    if (!records) {
-        return;
-    }
-
-    if (!args.length) {
-        return void audioState.graphConnections.set(source, []);
-    }
-
-    if (typeof args[0] === 'number') {
-        return;
-    }
-
-    audioState.graphConnections.set(
-        source,
-        records.filter((record) => record.destination !== args[0]),
-    );
+function audioIndex(value: any) {
+    return +value >>> 0;
 }
 
-function isAudioDestination(source: AudioNode, destination: unknown): destination is AudioDestinationNode {
-    return Boolean(
-        destination &&
-        typeof destination === 'object' &&
-        ((typeof AudioDestinationNode !== 'undefined' && destination instanceof AudioDestinationNode) ||
-            destination === source.context.destination),
-    );
-}
-
-function getMuteGain(context: BaseAudioContext) {
-    if (!context?.createGain) {
-        return null;
-    }
-
-    let gain = audioState.muteGainByContext.get(context);
-
-    if (gain) {
-        return gain;
-    }
-
-    gain = context.createGain();
-    gain.gain.value = 0;
-    audioState.muteGainNodes.add(gain);
-    audioState.muteGainByContext.set(context, gain);
-
-    return gain;
-}
-
-function routeThroughMute(source: AudioNode, args: any[], disconnectOriginal = true) {
-    const destination = args[0];
-
-    if (!isAudioDestination(source, destination) || audioState.muteGainNodes.has(source as GainNode)) {
+function hasAudioBrand(value: object, getter: ((this: object) => unknown) | undefined) {
+    if (!getter) {
         return false;
-    }
-
-    if (
-        audioState.mutedConnections.some(
-            (connection) => connection.source === source && connection.destination === destination,
-        )
-    ) {
-        return true;
-    }
-
-    const connect = getOriginalConnect();
-    const disconnect = getOriginalDisconnect();
-
-    if (!connect || !disconnect) {
-        return false;
-    }
-
-    const muteGain = getMuteGain(source.context);
-
-    if (!muteGain) {
-        return false;
-    }
-
-    const output = typeof args[1] === 'number' ? args[1] : 0;
-    const input = typeof args[2] === 'number' ? args[2] : 0;
-
-    if (disconnectOriginal) {
-        try {
-            disconnect.apply(source, args);
-        } catch {
-            try {
-                disconnect.call(source, destination);
-            } catch {}
-        }
     }
 
     try {
-        connect.call(source, muteGain, output, 0);
-        connect.call(muteGain, destination, 0, input);
-        audioState.mutedConnections.push({ source, destination, args, muteGain, output, input });
+        getter.call(value);
 
         return true;
     } catch {
@@ -375,92 +329,217 @@ function routeThroughMute(source: AudioNode, args: any[], disconnectOriginal = t
     }
 }
 
-function unrouteMuted(connection: MutedAudioConnection, restoreOriginal = true) {
-    const connect = getOriginalConnect();
-    const disconnect = getOriginalDisconnect();
+function createMuteGain(context: BaseAudioContext, connect: AudioMethod) {
+    const gain = context.createGain();
 
-    if (!connect || !disconnect) {
+    gain.gain.value = 0;
+    connect.call(gain, context.destination, 0, 0);
+
+    return gain;
+}
+
+function forgetConnections(
+    context: BaseAudioContext,
+    graph: AudioDestinationGraph,
+    source: AudioNode,
+    disconnect: AudioMethod,
+    output?: number,
+    input?: number,
+) {
+    const connections = graph.sources.get(source);
+
+    if (!connections) {
         return;
     }
 
-    try {
-        disconnect.call(connection.source, connection.muteGain);
-    } catch {}
+    const remaining =
+        output === undefined
+            ? []
+            : connections.filter(
+                  (connection) => connection.output !== output || (input !== undefined && connection.input !== input),
+              );
 
-    try {
-        disconnect.call(connection.muteGain, connection.destination);
-    } catch {}
+    if (remaining.length) {
+        graph.sources.set(source, remaining);
 
-    if (!restoreOriginal) {
         return;
     }
 
-    try {
-        connect.apply(connection.source, connection.args);
-        rememberConnection(connection.source, connection.args);
-    } catch {}
+    graph.sources.delete(source);
+
+    if (!graph.sources.size) {
+        audioState.destinationGraphs.delete(context);
+
+        if (graph.muteGain) {
+            disconnect.call(graph.muteGain, context.destination);
+        }
+    }
 }
 
-function removeMutedConnections(source: AudioNode, args: any[]) {
-    let removed = false;
+function moveConnections(
+    context: BaseAudioContext,
+    graph: AudioDestinationGraph,
+    muted: boolean,
+    connect: AudioMethod,
+    disconnect: AudioMethod,
+) {
+    const destination = context.destination;
+    const gain = graph.muteGain ?? createMuteGain(context, connect);
+    const from = muted ? destination : gain;
+    const to = muted ? gain : destination;
+    const moved: { source: AudioNode; output: number; input: number }[] = [];
 
-    for (let index = audioState.mutedConnections.length - 1; index >= 0; index -= 1) {
-        const connection = audioState.mutedConnections[index];
+    try {
+        for (const [source, connections] of graph.sources) {
+            for (const { output, input } of connections) {
+                connect.call(source, to, output, input);
 
-        if (connection.source !== source) {
-            continue;
+                try {
+                    disconnect.call(source, from, output, input);
+                } catch (error) {
+                    disconnect.call(source, to, output, input);
+                    throw error;
+                }
+
+                moved.push({ source, output, input });
+            }
+        }
+    } catch (error) {
+        for (const { source, output, input } of moved) {
+            connect.call(source, from, output, input);
+            disconnect.call(source, to, output, input);
         }
 
-        if (args.length && args[0] && connection.destination !== args[0] && connection.muteGain !== args[0]) {
-            continue;
+        if (muted) {
+            disconnect.call(gain, destination);
         }
 
-        audioState.mutedConnections.splice(index, 1);
-        unrouteMuted(connection, false);
-        removed = true;
+        throw error;
     }
 
-    return removed;
-}
+    graph.muteGain = muted ? gain : null;
 
-function isGainMuted() {
-    return audioState.localMuted || audioState.wasapiOutputActive;
+    if (!muted) {
+        disconnect.call(gain, destination);
+    }
 }
 
 export function installWebAudioGraphMonitor() {
-    if (!window.AudioNode?.prototype || window.__pulseSyncYandexStationAudioGraphMonitorInstalled) {
+    const prototype = window.AudioNode?.prototype;
+
+    if (!prototype || window.__pulseSyncYandexStationAudioGraphMonitorInstalled) {
         return;
     }
 
-    const originalConnect = window.AudioNode.prototype.connect as AudioMethod;
-    const originalDisconnect = window.AudioNode.prototype.disconnect as AudioMethod;
+    const originalConnect = prototype.connect as AudioMethod;
+    const originalDisconnect = prototype.disconnect as AudioMethod;
+    const contextGetter = Object.getOwnPropertyDescriptor(prototype, 'context')?.get;
+    const paramGetter =
+        window.AudioParam && Object.getOwnPropertyDescriptor(window.AudioParam.prototype, 'defaultValue')?.get;
+    const getContext = (source: AudioNode) =>
+        (contextGetter?.call(source) ?? source?.context) as BaseAudioContext | undefined;
+    const isOutputArgument = (value: unknown) => {
+        if (value == null || (typeof value !== 'object' && typeof value !== 'function')) {
+            return true;
+        }
+
+        return (
+            !(contextGetter ? hasAudioBrand(value, contextGetter) : value instanceof window.AudioNode) &&
+            !(paramGetter ? hasAudioBrand(value, paramGetter) : window.AudioParam && value instanceof window.AudioParam)
+        );
+    };
 
     window.__pulseSyncYandexStationAudioGraphMonitorInstalled = true;
     window.__pulseSyncYandexStationOriginalAudioNodeConnect = originalConnect;
     window.__pulseSyncYandexStationOriginalAudioNodeDisconnect = originalDisconnect;
-    window.AudioNode.prototype.connect = function (this: AudioNode, ...args: any[]) {
-        if (isGainMuted() && routeThroughMute(this, args, false)) {
-            rememberConnection(this, args);
+    prototype.connect = function (this: AudioNode, ...args: any[]) {
+        const context = getContext(this);
 
-            return args[0];
+        if (!context || args[0] !== context.destination) {
+            const result = originalConnect.apply(this, args);
+
+            if (context) {
+                registerContext(context);
+            }
+
+            return result;
         }
 
-        const result = originalConnect.apply(this, args);
+        // Normalize the Web IDL indices before looking up the graph. Their conversion can call user code.
+        const output = audioIndex(args[1]);
+        const input = audioIndex(args[2]);
+        const destination = context.destination;
 
-        rememberConnection(this, args);
+        if (context.state === 'closed') {
+            return originalConnect.call(this, destination, output, input);
+        }
 
-        return result;
+        let graph = audioState.destinationGraphs.get(context);
+        const newGain = !graph && isGainMuted() ? createMuteGain(context, originalConnect) : null;
+
+        try {
+            originalConnect.call(this, graph?.muteGain ?? newGain ?? destination, output, input);
+        } catch (error) {
+            if (newGain) {
+                originalDisconnect.call(newGain, destination);
+            }
+
+            throw error;
+        }
+
+        if (!graph) {
+            graph = { sources: new Map(), muteGain: newGain };
+            audioState.destinationGraphs.set(context, graph);
+        }
+
+        const connections = graph.sources.get(this) ?? [];
+
+        if (!connections.some((connection) => connection.output === output && connection.input === input)) {
+            connections.push({ output, input });
+            graph.sources.set(this, connections);
+        }
+
+        registerContext(context);
+
+        return destination;
     } as typeof AudioNode.prototype.connect;
-    window.AudioNode.prototype.disconnect = function (this: AudioNode, ...args: any[]) {
-        if (removeMutedConnections(this, args) && args.length && typeof args[0] !== 'number') {
-            forgetConnections(this, args);
 
-            return;
+    prototype.disconnect = function (this: AudioNode, ...args: any[]) {
+        const context = getContext(this);
+
+        if (!context) {
+            return originalDisconnect.apply(this, args);
+        }
+
+        let output: number | undefined;
+        let input: number | undefined;
+        const isDestination = args[0] === context.destination;
+        const isOutput = args.length === 1 && !isDestination && isOutputArgument(args[0]);
+
+        if (isDestination) {
+            if (args.length > 1) {
+                output = args[1] = audioIndex(args[1]);
+            }
+
+            if (args.length > 2) {
+                input = args[2] = audioIndex(args[2]);
+            }
+        } else if (isOutput) {
+            output = args[0] = audioIndex(args[0]);
+        }
+
+        const graph = audioState.destinationGraphs.get(context);
+
+        if (isDestination && graph?.muteGain && graph.sources.has(this)) {
+            // AudioDestinationNode and GainNode each have one input and belong to this context.
+            args[0] = graph.muteGain;
         }
 
         const result = originalDisconnect.apply(this, args);
 
-        forgetConnections(this, args);
+        if (graph && (!args.length || isDestination || isOutput)) {
+            forgetConnections(context, graph, this, originalDisconnect, output, input);
+        }
 
         return result;
     } as typeof AudioNode.prototype.disconnect;
@@ -469,19 +548,28 @@ export function installWebAudioGraphMonitor() {
 export function syncLocalAudioGainMute() {
     installWebAudioGraphMonitor();
 
-    if (!isGainMuted()) {
-        while (audioState.mutedConnections.length) {
-            unrouteMuted(audioState.mutedConnections.shift() as MutedAudioConnection, true);
-        }
+    const connect = getOriginalConnect();
+    const disconnect = getOriginalDisconnect();
 
+    if (!connect || !disconnect) {
         return;
     }
 
-    audioState.graphNodes.forEach((source) => {
-        (audioState.graphConnections.get(source) ?? []).forEach((connection: AudioConnection) =>
-            routeThroughMute(source, connection.args, true),
-        );
-    });
+    const muted = isGainMuted();
+
+    for (const context of getLiveContexts()) {
+        const graph = audioState.destinationGraphs.get(context);
+
+        if (!graph || Boolean(graph.muteGain) === muted) {
+            continue;
+        }
+
+        try {
+            moveConnections(context, graph, muted, connect, disconnect);
+        } catch (error) {
+            console.warn('[PulseSync] Failed to update WebAudio mute routing:', error);
+        }
+    }
 }
 
 export function setLocalAudioMuted(muted: boolean) {

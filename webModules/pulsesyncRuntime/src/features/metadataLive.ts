@@ -4,6 +4,8 @@ import { callWithPlayer } from './player';
 import { applyAlbum, applyArtist, applyTrack } from './metadataAdapters';
 import { hasMetadataOverrides, onMetadataOverridesChange } from './metadataRegistry';
 import {
+    hasMetadataSource,
+    hasMetadataSources,
     metadataEqual,
     metadataFields,
     restoreMetadataBaseline,
@@ -28,9 +30,14 @@ type Model = {
     applied?: MetadataSnapshot;
 };
 
+// A broader pending refresh includes the work of each narrower scope.
+const RefreshScope = { Idle: 0, CurrentTrack: 1, Queue: 2, ModelsAndQueue: 3, RegistryChange: 4 } as const;
+
+type RefreshScope = (typeof RefreshScope)[keyof typeof RefreshScope];
+
 const models = new Set<Model>();
 const queueStates = new WeakMap<object, { baseline: MetadataSnapshot; applied: MetadataSnapshot }>();
-let scheduled = false;
+let pendingRefresh: RefreshScope = RefreshScope.Idle;
 let queueCleanup: (() => void) | undefined;
 
 function applyPolicy(kind: Kind, value: MetadataSnapshot): MetadataSnapshot {
@@ -44,16 +51,51 @@ function applyPolicy(kind: Kind, value: MetadataSnapshot): MetadataSnapshot {
     );
 }
 
+function isMetadataObject(value: unknown): value is MetadataSnapshot {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function updateBaseline(baseline: MetadataSnapshot, previous: MetadataSnapshot, current: MetadataSnapshot): void {
     for (const field of new Set([...Object.keys(previous), ...Object.keys(current)])) {
         if (field === 'id' || metadataEqual(previous[field], current[field])) {
             continue;
         }
 
-        if (field in current) {
-            baseline[field] = structuredClone(current[field]);
-        } else {
+        const native = baseline[field];
+        const before = previous[field];
+        const after = current[field];
+
+        if (!(field in current)) {
             delete baseline[field];
+        } else if (
+            (field === 'artists' || field === 'albums') &&
+            Array.isArray(native) &&
+            Array.isArray(before) &&
+            Array.isArray(after) &&
+            before.length === after.length &&
+            before.every((item, index) => item?.id != null && String(item.id) === String(after[index]?.id))
+        ) {
+            // Keep the native list and merge external edits to individual artists or albums.
+            const originals = new Map(native.map((item) => [String(item.id), item]));
+
+            after.forEach((item, index) => {
+                const original = originals.get(String(item.id));
+
+                if (original) {
+                    updateBaseline(original, before[index], item);
+                }
+            });
+        } else if (
+            (field === 'substituted' || field === 'cover') &&
+            isMetadataObject(native) &&
+            isMetadataObject(before) &&
+            isMetadataObject(after) &&
+            native.id === before.id &&
+            before.id === after.id
+        ) {
+            updateBaseline(native, before, after);
+        } else {
+            baseline[field] = structuredClone(after);
         }
     }
 }
@@ -104,17 +146,7 @@ function collectPatches(current: MetadataSnapshot, desired: MetadataSnapshot, pa
     return patches;
 }
 
-function refreshModel(entry: Model): void {
-    if (!entry.baseline || !entry.adapter.isAlive(entry.target)) {
-        return;
-    }
-
-    const current = entry.adapter.getSnapshot(entry.target);
-    const desired = toNativeMetadata(
-        entry.kind,
-        applyPolicy(entry.kind, toRawMetadata(entry.kind, entry.baseline)),
-        entry.baseline,
-    );
+function applyModelChanges(entry: Model, current: MetadataSnapshot, desired: MetadataSnapshot): void {
     const patches = collectPatches(current, desired);
 
     // Native applyPatches owns the MST action; protection and audio state remain untouched.
@@ -127,13 +159,32 @@ function refreshModel(entry: Model): void {
     }
 }
 
-function refreshQueueTrack(target: unknown): void {
+function refreshModel(entry: Model): void {
+    if (!entry.baseline || !entry.adapter.isAlive(entry.target)) {
+        return;
+    }
+
+    const current = entry.adapter.getSnapshot(entry.target);
+    const desired = toNativeMetadata(
+        entry.kind,
+        applyPolicy(entry.kind, toRawMetadata(entry.kind, entry.baseline)),
+        entry.baseline,
+    );
+
+    applyModelChanges(entry, current, desired);
+}
+
+function refreshQueueTrack(target: unknown, hasOverrides: boolean): void {
     if (!target || typeof target !== 'object') {
         return;
     }
 
     const track = target as MetadataSnapshot;
     let state = queueStates.get(track);
+
+    if (!hasOverrides && !state && !hasMetadataSource('track', track)) {
+        return;
+    }
 
     if (!state) {
         state = { baseline: restoreMetadataBaseline('track', track, false), applied: structuredClone(track) };
@@ -158,12 +209,14 @@ function refreshQueueTrack(target: unknown): void {
         } catch {}
     }
 
-    state.applied = structuredClone(track);
+    if (hasOverrides) {
+        state.applied = structuredClone(track);
+    } else {
+        queueStates.delete(track);
+    }
 }
 
-function refresh(): void {
-    scheduled = false;
-
+function refreshModels(): void {
     const nested = new Set<object>();
 
     for (const entry of models) {
@@ -202,32 +255,59 @@ function refresh(): void {
             }
         }
     }
+}
 
+function refreshQueue(scope: RefreshScope): void {
     try {
         const queue = getPlayerInstance()?.state?.queueState;
+        const hasOverrides = hasMetadataOverrides();
+        const entities = scope === RefreshScope.CurrentTrack ? [] : (queue?.entityList?.value ?? []);
         const tracks = new Set<unknown>([queue?.currentEntity?.value?.entity?.entityData?.meta]);
 
-        for (const entry of (queue?.entityList?.value ?? []).slice(0, 2000)) {
-            tracks.add(entry?.entity?.entityData?.meta ?? entry?.entity?.data?.meta);
+        // On rollback a previously patched track may have moved outside the live update window.
+        const limit = scope === RefreshScope.RegistryChange ? entities.length : Math.min(entities.length, 2000);
+
+        for (let index = 0; index < limit; index++) {
+            const entry = entities[index];
+            const track = entry?.entity?.entityData?.meta ?? entry?.entity?.data?.meta;
+
+            if (track && (index < 2000 || queueStates.has(track) || hasMetadataSource('track', track))) {
+                tracks.add(track);
+            }
         }
 
         for (const track of tracks) {
             try {
-                refreshQueueTrack(track);
+                refreshQueueTrack(track, hasOverrides);
             } catch {}
         }
     } catch {}
+}
 
-    if (!hasMetadataOverrides()) {
+function refresh(): void {
+    const scope = pendingRefresh;
+
+    pendingRefresh = RefreshScope.Idle;
+
+    if (scope >= RefreshScope.ModelsAndQueue) {
+        refreshModels();
+    }
+
+    refreshQueue(scope);
+
+    if (!hasMetadataOverrides() && !hasMetadataSources()) {
         queueCleanup?.();
         queueCleanup = undefined;
     }
 }
 
-function scheduleRefresh(): void {
-    if (!scheduled) {
-        scheduled = true;
+function scheduleRefresh(scope: RefreshScope): void {
+    if (pendingRefresh === RefreshScope.Idle) {
         queueMicrotask(refresh);
+    }
+
+    if (scope > pendingRefresh) {
+        pendingRefresh = scope;
     }
 }
 
@@ -253,9 +333,12 @@ function watchQueue(): void {
                 return;
             }
 
-            for (const observable of [player.state?.queueState?.entityList, player.state?.queueState?.currentEntity]) {
-                const cleanup = (observable as { onChange?: (listener: () => void) => unknown })?.onChange?.(
-                    scheduleRefresh,
+            const queue = player.state?.queueState;
+
+            for (const observable of [queue?.entityList, queue?.currentEntity]) {
+                const scope = observable === queue?.currentEntity ? RefreshScope.CurrentTrack : RefreshScope.Queue;
+                const cleanup = (observable as { onChange?: (listener: () => void) => unknown })?.onChange?.(() =>
+                    scheduleRefresh(hasMetadataOverrides() ? RefreshScope.ModelsAndQueue : scope),
                 );
 
                 if (typeof cleanup === 'function') {
@@ -263,7 +346,7 @@ function watchQueue(): void {
                 }
             }
 
-            scheduleRefresh();
+            scheduleRefresh(hasMetadataOverrides() ? RefreshScope.ModelsAndQueue : RefreshScope.Queue);
         });
     } catch {}
 }
@@ -273,8 +356,28 @@ export function registerNativeMetadataModel(kind: Kind, target: object, adapter:
     const entry: Model = { kind, target, adapter };
 
     models.add(entry);
-    scheduleRefresh();
-    watchQueue();
+
+    if (hasMetadataOverrides()) {
+        scheduleRefresh(RefreshScope.ModelsAndQueue);
+        watchQueue();
+    } else if (pendingRefresh < RefreshScope.ModelsAndQueue && hasMetadataSource(kind, target)) {
+        // A cached resource can create a model after its addon has already been disabled.
+        queueMicrotask(() => {
+            if (pendingRefresh >= RefreshScope.ModelsAndQueue || !models.has(entry)) {
+                return;
+            }
+
+            try {
+                if (adapter.isAlive(target)) {
+                    const current = adapter.getSnapshot(target);
+
+                    applyModelChanges(entry, current, restoreMetadataBaseline(kind, current, true));
+                }
+            } catch {
+                /* A stale cached model can disappear during hydration. */
+            }
+        });
+    }
 
     return () => {
         models.delete(entry);
@@ -282,6 +385,6 @@ export function registerNativeMetadataModel(kind: Kind, target: object, adapter:
 }
 
 onMetadataOverridesChange(() => {
-    scheduleRefresh();
+    scheduleRefresh(RefreshScope.RegistryChange);
     watchQueue();
 });

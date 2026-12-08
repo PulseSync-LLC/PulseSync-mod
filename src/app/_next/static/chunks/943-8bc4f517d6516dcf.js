@@ -401,6 +401,9 @@
                 }
             }
             function k(e) {
+                // for PulseSync: BEGIN pass the queue through source metadata hydration
+                const playerQueue = e.playerQueue;
+                // for PulseSync: END pass the queue through source metadata hydration
                 let { contextEntityPairs: t, hooks: r } = e,
                     i = new Map();
                 for (let e of t) {
@@ -421,6 +424,9 @@
                                 var r = { sourceMeta: t, targetContexts: e.slice(1) };
                                 let { sourceMeta: i, targetContexts: s } = r;
                                 for (let e of s) Object.assign(e.data.meta, i);
+                                // for PulseSync: BEGIN invalidate the local snapshot after source metadata loads
+                                playerQueue.markLocalQueueChanged();
+                                // for PulseSync: END invalidate the local snapshot after source metadata loads
                             })
                             .catch((e) => {
                                 r.afterError.promise(e);
@@ -625,7 +631,9 @@
                             o = n.map((e) => e.contextEntityPair),
                             l = n.map((e) => e.index);
                         return (
-                            k({ contextEntityPairs: o, hooks: this.hooks }),
+                            // for PulseSync: BEGIN track source metadata for the playback window
+                            k({ contextEntityPairs: o, hooks: this.hooks, playerQueue: this.playerQueue }),
+                            // for PulseSync: END track source metadata for the playback window
                             this.entityProvider.loadEntities(o).then((e) => {
                                 let t = this.contextController.createEntities(e);
                                 return R({ loadedEntities: t, contextEntityPairs: r, indexes: l, factory: this.factory });
@@ -636,7 +644,10 @@
                     }
                 }
                 loadEntities(e) {
-                    return (k({ contextEntityPairs: e, hooks: this.hooks }), this.entityProvider.loadEntities(e).then((e) => this.contextController.createEntities(e)));
+                    // for PulseSync: BEGIN track source metadata for loaded entities
+                    k({ contextEntityPairs: e, hooks: this.hooks, playerQueue: this.playerQueue });
+                    return this.entityProvider.loadEntities(e).then((e) => this.contextController.createEntities(e));
+                    // for PulseSync: END track source metadata for loaded entities
                 }
                 constructor(e) {
                     ((0, v._)(this, 'playerQueue', void 0),
@@ -3545,9 +3556,17 @@
                         i = (void 0 === e.order ? this.state.order.value : e.order)[t];
                     if (void 0 !== i) return r[i];
                 }
+                // for PulseSync: BEGIN track in-place queue changes for local Ynison persistence
+                markLocalQueueChanged() {
+                    this.queueState.localQueueRevision = (this.queueState.localQueueRevision ?? 0) + 1;
+                }
+                // for PulseSync: END track in-place queue changes for local Ynison persistence
                 setEntityList(e) {
                     let t = arguments.length > 1 && void 0 !== arguments[1] && arguments[1];
                     if (t) {
+                        // for PulseSync: BEGIN track silent queue edits for local Ynison persistence
+                        this.markLocalQueueChanged();
+                        // for PulseSync: END track silent queue edits for local Ynison persistence
                         for (; 0 !== this.queueState.entityList.value.length;) this.queueState.entityList.value.shift();
                         let t = e.shift();
                         for (; void 0 !== t;) (this.queueState.entityList.value.push(t), (t = e.shift()));
@@ -3556,6 +3575,9 @@
                 setOrder(e) {
                     let t = arguments.length > 1 && void 0 !== arguments[1] && arguments[1];
                     if (t) {
+                        // for PulseSync: BEGIN track silent queue edits for local Ynison persistence
+                        this.markLocalQueueChanged();
+                        // for PulseSync: END track silent queue edits for local Ynison persistence
                         for (; 0 !== this.queueState.order.value.length;) this.queueState.order.value.pop();
                         let t = e.shift();
                         for (; void 0 !== t;) (this.queueState.order.value.push(t), (t = e.shift()));

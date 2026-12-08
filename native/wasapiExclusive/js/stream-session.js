@@ -223,8 +223,8 @@ class YaspWasapiExclusiveStreamSession {
         }
     }
 
-    emitStateChange() {
-        this.onStateChange(this.getState(), this);
+    emitStateChange(rendererState) {
+        this.onStateChange(this.getState(rendererState), this);
     }
 
     log(level, message, payload) {
@@ -439,7 +439,7 @@ class YaspWasapiExclusiveStreamSession {
         return this.pcmBasePosition + this.alignByteOffset(byteOffset) / this.getBytesPerSecond();
     }
 
-    getEstimatedOutputPosition(now = Date.now(), rendererState = null) {
+    getEstimatedOutputPosition(now = Date.now(), rendererState) {
         if (!Number.isFinite(this.syncStartPosition) || !Number.isFinite(this.syncStartedAt)) {
             return null;
         }
@@ -448,7 +448,7 @@ class YaspWasapiExclusiveStreamSession {
             return this.syncStartPosition;
         }
 
-        const currentRendererState = rendererState ?? this.renderer?.getState?.() ?? null;
+        const currentRendererState = rendererState === undefined ? (this.renderer?.getState?.() ?? null) : rendererState;
         const sampleRate = Number(currentRendererState?.sampleRate ?? this.rendererOptions.sampleRate);
         const audioClockElapsedFrames = Number(currentRendererState?.audioClockElapsedFrames);
         if (sampleRate > 0 && currentRendererState?.audioClockValid === true && Number.isFinite(audioClockElapsedFrames)) {
@@ -1279,7 +1279,7 @@ class YaspWasapiExclusiveStreamSession {
         this.publishPcmEnd();
         const rendererState = this.renderer.getState?.() ?? null;
         this.lastRendererServiceState = rendererState;
-        this.emitStateChange();
+        this.emitStateChange(rendererState);
         return true;
     }
 
@@ -1290,6 +1290,7 @@ class YaspWasapiExclusiveStreamSession {
 
         this.renderer.start?.();
         const rendererState = this.renderer.getState?.() ?? null;
+        this.lastRendererServiceState = rendererState;
         const nativeSourceStartOffset = Number(rendererState?.pcmSourceStartByteOffset);
         this.outputStartByteOffset = Number.isFinite(nativeSourceStartOffset) ? this.alignByteOffset(nativeSourceStartOffset) : this.playbackByteOffset;
         this.rendererStarted = true;
@@ -1310,7 +1311,7 @@ class YaspWasapiExclusiveStreamSession {
             rendererState,
         });
         this.startRendererHealthMonitor();
-        this.emitStateChange();
+        this.emitStateChange(rendererState);
         return true;
     }
 
@@ -1329,7 +1330,8 @@ class YaspWasapiExclusiveStreamSession {
         }
 
         try {
-            const rendererState = this.renderer.getState?.() ?? null;
+            const renderer = this.renderer;
+            const rendererState = renderer.getState?.() ?? null;
             this.lastRendererHealthAt = now;
             this.lastRendererServiceState = rendererState;
 
@@ -1344,7 +1346,7 @@ class YaspWasapiExclusiveStreamSession {
             const fallbackConsumedFrames = Number(rendererState?.renderedFrames) - Number(rendererState?.paddingFrames);
             const consumedFrames = rendererState?.audioClockValid === true && Number.isFinite(audioClockElapsedFrames) ? audioClockElapsedFrames : fallbackConsumedFrames;
             this.onRendererProgress(this, rendererState, consumedFrames);
-            if (!this.renderer || this.state === 'closed') return;
+            if (this.renderer !== renderer || this.state === 'closed') return;
 
             const underruns = Number(rendererState?.underruns) || 0;
             if (underruns > this.lastUnderruns) {
@@ -1378,7 +1380,8 @@ class YaspWasapiExclusiveStreamSession {
                 this.transitionTimings.firstWASAPIAt ??= now;
                 this.releasePlayerHoldRequest('renderer clock started', now, false);
                 this.log('info', 'YASP WASAPI startup timings', { signature: this.signature, ...this.transitionTimings });
-                this.emitStateChange();
+                this.lastRendererStateBroadcastAt = now;
+                this.emitStateChange(rendererState);
             } else if (this.waitingForFirstRenderedFrame && now - this.rendererStartedAt > RENDERER_CLOCK_START_TIMEOUT_MS) {
                 throw new Error('WASAPI hardware clock did not advance after renderer start');
             } else if (!this.waitingForFirstRenderedFrame && now - this.lastAudioClockAdvancedAt > RENDERER_CLOCK_START_TIMEOUT_MS) {
@@ -1387,7 +1390,7 @@ class YaspWasapiExclusiveStreamSession {
 
             if (now - this.lastRendererStateBroadcastAt >= RENDERER_STATE_BROADCAST_INTERVAL_MS) {
                 this.lastRendererStateBroadcastAt = now;
-                this.emitStateChange();
+                this.emitStateChange(rendererState);
             }
         } catch (error) {
             this.fail(error);
@@ -1420,9 +1423,7 @@ class YaspWasapiExclusiveStreamSession {
                 return;
             }
 
-            this.lastRendererServiceState = this.renderer.getState?.() ?? null;
             this.startRenderer();
-            this.lastRendererServiceState = this.renderer.getState?.() ?? this.lastRendererServiceState;
         } catch (error) {
             this.fail(error);
         }
@@ -1579,9 +1580,8 @@ class YaspWasapiExclusiveStreamSession {
         }
     }
 
-    getState() {
+    getState(rendererState = this.renderer?.getState?.() ?? null) {
         const now = Date.now();
-        const rendererState = this.renderer?.getState?.() ?? null;
         const trackStoreState = this.trackStore?.getState?.() ?? null;
         const pendingBytes = trackStoreState ? Math.max((Number(trackStoreState.encodedBytes) || 0) - this.decoderEncodedBytes, 0) : this.pendingBytes;
         const nativeSourceByteOffset = normalizeFiniteNumber(rendererState?.pcmSourceByteOffset);

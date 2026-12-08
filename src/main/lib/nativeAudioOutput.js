@@ -86,8 +86,8 @@ let wasapiExclusiveDefaultDeviceMonitorInitialized = false;
 let lastWasapiExclusiveDefaultDeviceId = null;
 let lastWasapiExclusiveDefaultDeviceChangedAt = null;
 
-function emitWasapiExclusiveOutputStateChanged() {
-    nativeAudioOutputEvents.emit(WASAPI_EXCLUSIVE_OUTPUT_STATE_CHANGED_EVENT, getWasapiExclusiveOutputState());
+function emitWasapiExclusiveOutputStateChanged(sessionState) {
+    nativeAudioOutputEvents.emit(WASAPI_EXCLUSIVE_OUTPUT_STATE_CHANGED_EVENT, getWasapiExclusiveOutputState(sessionState));
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -209,7 +209,7 @@ const createWasapiExclusiveOutputSession = (sessionOptions) => {
                         if (trackId) prepareNextWasapiTrack(selectYaspPreloadedStreamForPlayerTrack(current, { trackId }));
                     }
                 }
-                emitWasapiExclusiveOutputStateChanged();
+                emitWasapiExclusiveOutputStateChanged(wasapiExclusiveOutputSession === session ? sessionState : undefined);
             },
             onError: (error, session) => {
                 if (session !== wasapiExclusiveOutputSession) {
@@ -660,8 +660,9 @@ const cacheYaspPreloadedChunk = (format, chunkBuffer, options = {}) => {
         options.streamPosition ?? chunkMeta.timelineStartSeconds ?? (Number.isFinite(timelineStartMs) ? timelineStartMs / 1000 : null),
     );
     const cachedInitChunk = Buffer.isBuffer(options.initChunk) ? options.initChunk : null;
-    const cachedChunkBuffer =
-        mp4ChunkInfo.hasInitSegment === true && mp4ChunkInfo.hasMediaSegment !== true && cachedInitChunk?.byteLength ? cachedInitChunk : chunkBuffer;
+    const isInitOnly = mp4ChunkInfo.hasInitSegment === true && mp4ChunkInfo.hasMediaSegment !== true;
+    // The main process owns the IPC bytes and the decoder only reads them.
+    const cachedChunkBuffer = isInitOnly && cachedInitChunk?.byteLength ? cachedInitChunk : chunkBuffer;
     const chunkKey = `segment:${chunkMeta.segmentNumber ?? 'unknown'}:${mp4ChunkInfo.hasInitSegment === true}:${
         mp4ChunkInfo.hasMediaSegment === true
     }:${timelineStartSeconds ?? 'unknown'}:${getYaspChunkFingerprint(cachedChunkBuffer)}`;
@@ -677,11 +678,10 @@ const cacheYaspPreloadedChunk = (format, chunkBuffer, options = {}) => {
 
         entry.chunkKeys.add('cached-init');
         entry.chunks.push({
-            buffer: Buffer.from(cachedInitChunk),
+            buffer: cachedInitChunk,
             appendSequence: Number.isFinite(appendSequence) ? appendSequence - 0.5 : null,
             timelineStartSeconds: null,
-            hasInitSegment: true,
-            hasMediaSegment: false,
+            initSegmentBytes: cachedInitChunk.byteLength,
         });
         entry.bytes += cachedInitChunk.byteLength;
         entry.hasInitSegment = true;
@@ -694,11 +694,10 @@ const cacheYaspPreloadedChunk = (format, chunkBuffer, options = {}) => {
 
     entry.chunkKeys.add(chunkKey);
     entry.chunks.push({
-        buffer: Buffer.from(cachedChunkBuffer),
+        buffer: cachedChunkBuffer,
         appendSequence,
         timelineStartSeconds,
-        hasInitSegment: mp4ChunkInfo.hasInitSegment === true,
-        hasMediaSegment: mp4ChunkInfo.hasMediaSegment === true,
+        initSegmentBytes: isInitOnly ? cachedInitChunk?.byteLength || mp4ChunkInfo.initSegment?.byteLength || 0 : 0,
     });
     entry.bytes += cachedChunkBuffer.byteLength;
     const timelineEndMs = toFiniteNumber(chunkMeta.timelineEndMs);
@@ -737,8 +736,8 @@ const getYaspPreloadedDecoderChunks = (entry) =>
             return 0;
         })
         .map((chunk) => {
-            if (chunk.hasInitSegment === true && chunk.hasMediaSegment !== true) {
-                return inspectMp4Chunk(chunk.buffer).initSegment ?? chunk.buffer;
+            if (chunk.initSegmentBytes > 0) {
+                return chunk.buffer.subarray(0, chunk.initSegmentBytes);
             }
             return chunk.buffer;
         });
@@ -1039,8 +1038,8 @@ const getYaspChunkFingerprint = (buffer) => {
     return `${buffer.byteLength}:${crypto.createHash('sha256').update(buffer).digest('hex')}`;
 };
 
-const readMp4BoxHeader = (buffer, offset, end) => {
-    if (!Buffer.isBuffer(buffer) || offset + 8 > end) {
+const readMp4BoxHeader = (buffer, offset, end, allowTrimmedMedia = false) => {
+    if (!Buffer.isBuffer(buffer) || offset + 8 > Math.min(end, buffer.byteLength)) {
         return null;
     }
 
@@ -1049,7 +1048,7 @@ const readMp4BoxHeader = (buffer, offset, end) => {
     let headerSize = 8;
 
     if (size === 1) {
-        if (offset + 16 > end) {
+        if (offset + 16 > Math.min(end, buffer.byteLength)) {
             return null;
         }
         const largeSize = buffer.readBigUInt64BE(offset + 8);
@@ -1062,24 +1061,28 @@ const readMp4BoxHeader = (buffer, offset, end) => {
         size = end - offset;
     }
 
-    if (size < headerSize || offset + size > end) {
+    const boxEnd = offset + size;
+    if (size < headerSize || boxEnd > end) {
+        return null;
+    }
+    if (boxEnd > buffer.byteLength && !(allowTrimmedMedia && type === 'mdat' && boxEnd === end)) {
         return null;
     }
 
     return {
         type,
         start: offset,
-        end: offset + size,
+        end: boxEnd,
         payloadStart: offset + headerSize,
         headerSize,
         size,
     };
 };
 
-const walkMp4Boxes = (buffer, start, end, visitor) => {
+const walkMp4Boxes = (buffer, start, end, visitor, allowTrimmedMedia = false) => {
     let offset = start;
     while (offset + 8 <= end) {
-        const box = readMp4BoxHeader(buffer, offset, end);
+        const box = readMp4BoxHeader(buffer, offset, end, allowTrimmedMedia);
         if (!box) {
             break;
         }
@@ -1087,52 +1090,6 @@ const walkMp4Boxes = (buffer, start, end, visitor) => {
         visitor(box);
         offset = box.end;
     }
-};
-
-const getTopLevelMp4BoxTypes = (buffer) => {
-    const boxes = [];
-    walkMp4Boxes(buffer, 0, buffer.byteLength, (box) => {
-        if (boxes.length < 8) {
-            boxes.push(box.type);
-        }
-    });
-    return boxes;
-};
-
-const inspectMp4Chunk = (buffer) => {
-    const topLevelBoxes = [];
-    let moovEnd = null;
-    let mediaStart = null;
-    let hasMediaSegment = false;
-
-    walkMp4Boxes(buffer, 0, buffer.byteLength, (box) => {
-        if (topLevelBoxes.length < 8) {
-            topLevelBoxes.push(box.type);
-        }
-
-        if (box.type === 'moov' && moovEnd === null) {
-            moovEnd = box.end;
-        }
-
-        if (box.type === 'moof' || box.type === 'mdat') {
-            if (mediaStart === null) {
-                mediaStart = box.start;
-            }
-            hasMediaSegment = true;
-        }
-    });
-
-    const initSegment = Number.isFinite(moovEnd) ? Buffer.from(buffer.subarray(0, moovEnd)) : null;
-    const mediaSegment = Number.isFinite(mediaStart) ? buffer.subarray(mediaStart) : null;
-
-    return {
-        topLevelBoxes,
-        hasInitSegment: Buffer.isBuffer(initSegment),
-        hasMediaSegment,
-        initSegment,
-        mediaStart,
-        mediaSegment,
-    };
 };
 
 const isMp4OutputFormat = (format = {}, mp4ChunkInfo = {}) => {
@@ -1345,23 +1302,6 @@ const parseEsdsDescriptors = (buffer, start, end) => {
 
 const parseEsdsBox = (buffer, box) => parseEsdsDescriptors(buffer, box.payloadStart + 4, box.end);
 
-const parseAlacBox = (buffer, box) => {
-    const start = box.payloadStart;
-    if (start + 24 > box.end) {
-        return null;
-    }
-
-    return {
-        codec: 'alac',
-        sampleRate: normalizePositiveNumber(buffer.readUInt32BE(start + 20)),
-        channels: normalizePositiveNumber(buffer.readUInt8(start + 9)),
-        bitsPerSample: normalizePositiveNumber(buffer.readUInt8(start + 5)),
-        container: 'mp4',
-        source: 'mp4-alac-config',
-        lossless: true,
-    };
-};
-
 const parseAudioSampleEntry = (buffer, entryBox, mimeType) => {
     if (entryBox.payloadStart + 28 > entryBox.end) {
         return null;
@@ -1394,11 +1334,6 @@ const parseAudioSampleEntry = (buffer, entryBox, mimeType) => {
 
         if (childBox.type === 'esds') {
             parsedFormat = mergeAudioFormats(parsedFormat, parseEsdsBox(buffer, childBox));
-            return;
-        }
-
-        if (childBox.type === 'alac') {
-            parsedFormat = mergeAudioFormats(parsedFormat, parseAlacBox(buffer, childBox));
         }
     });
 
@@ -1428,33 +1363,52 @@ const parseStsdBox = (buffer, box, mimeType) => {
     return hasAudioFormatData(parsedFormat) ? parsedFormat : null;
 };
 
-const parseMp4AudioFormat = (chunk, meta = {}) => {
-    if (!Buffer.isBuffer(chunk) || chunk.byteLength < 16) {
-        return null;
-    }
-
-    const mimeType = meta?.audioFormat?.mimeType ?? meta?.audioTrack?.mimeType ?? meta?.mimeType ?? 'audio/mp4';
+const inspectMp4Chunk = (buffer, meta = {}, originalByteLength = buffer.byteLength) => {
+    const topLevelBoxes = [];
+    let moovEnd = null;
+    let mediaStart = null;
     let parsedFormat = null;
 
-    const walkContainer = (start, end, depth = 0) => {
-        if (depth > 8) {
-            return;
-        }
+    const walkContainer = (start, end, depth) => {
+        walkMp4Boxes(
+            buffer,
+            start,
+            end,
+            (box) => {
+                if (depth === 0) {
+                    if (topLevelBoxes.length < 8) topLevelBoxes.push(box.type);
+                    if (box.type === 'moov' && moovEnd === null) moovEnd = box.end;
+                    if (box.type === 'moof' || box.type === 'mdat') mediaStart ??= box.start;
+                }
 
-        walkMp4Boxes(chunk, start, end, (box) => {
-            if (box.type === 'stsd') {
-                parsedFormat = mergeAudioFormats(parsedFormat, parseStsdBox(chunk, box, mimeType));
-                return;
-            }
+                if (box.type === 'stsd') {
+                    const mimeType = meta?.audioFormat?.mimeType ?? meta?.audioTrack?.mimeType ?? meta?.mimeType ?? 'audio/mp4';
+                    parsedFormat = mergeAudioFormats(parsedFormat, parseStsdBox(buffer, box, mimeType));
+                    return;
+                }
 
-            if (['moov', 'trak', 'mdia', 'minf', 'stbl'].includes(box.type)) {
-                walkContainer(box.payloadStart, box.end, depth + 1);
-            }
-        });
+                if (depth < 8 && ['moov', 'trak', 'mdia', 'minf', 'stbl'].includes(box.type)) {
+                    walkContainer(box.payloadStart, box.end, depth + 1);
+                }
+            },
+            depth === 0 && originalByteLength > buffer.byteLength,
+        );
     };
 
-    walkContainer(0, chunk.byteLength);
-    return hasAudioFormatData(parsedFormat) ? parsedFormat : null;
+    walkContainer(0, originalByteLength, 0);
+    const initSegment = moovEnd === null ? null : buffer.subarray(0, moovEnd);
+    const mediaSegment = mediaStart === null ? null : buffer.subarray(mediaStart);
+
+    return {
+        topLevelBoxes,
+        hasInitSegment: initSegment !== null,
+        hasMediaSegment: mediaSegment !== null,
+        initSegment,
+        mediaStart,
+        mediaSegment,
+        mediaSegmentBytes: mediaStart === null ? 0 : originalByteLength - mediaStart,
+        audioFormat: hasAudioFormatData(parsedFormat) ? parsedFormat : null,
+    };
 };
 
 const stopWasapiExclusiveOutput = (reason = 'stopped') => {
@@ -1482,8 +1436,7 @@ const stopWasapiExclusiveOutput = (reason = 'stopped') => {
 };
 exports.stopWasapiExclusiveOutput = stopWasapiExclusiveOutput;
 
-const getWasapiExclusiveOutputState = () => {
-    const sessionState = wasapiExclusiveOutputSession?.getState?.() ?? null;
+const getWasapiExclusiveOutputState = (sessionState = wasapiExclusiveOutputSession?.getState?.() ?? null) => {
     const enabled = isWasapiExclusiveOutputEnabled();
     const unsupportedMp3 = isMp3OutputFormat({ codec: lastWasapiExclusivePlayerState?.playbackCodec }) || lastWasapiExclusiveOutputSkipReason === 'mp3 unsupported';
     return {
@@ -1736,7 +1689,7 @@ const advancePreparedWasapiTrack = (active, rendererState, consumedFrames) => {
     active.close('gapless PCM handoff');
     consumeYaspPreloadedStream(prepared.identity);
     logger.info('YASP WASAPI gapless PCM handoff', { trackId: prepared.trackId, frame: rendererState.pcmSourceTransitionRenderedFrame });
-    emitWasapiExclusiveOutputStateChanged();
+    emitWasapiExclusiveOutputStateChanged(wasapiExclusiveOutputSession === prepared.session ? prepared.session.getState(rendererState) : undefined);
 };
 
 const applyWasapiExclusiveOutputSetting = () => {
@@ -2110,18 +2063,20 @@ const configureYaspSource = (payload = {}) => {
     const source = String(payload.source ?? '');
     const sourceKey = getSourceKey(source);
     const config = payload.config && typeof payload.config === 'object' ? payload.config : {};
+    const hasAudioDecodingKey = payload.hasAudioDecodingKey ?? Boolean(config.audioDecodingKey);
+    const mirrorUrlCount = payload.mirrorUrlCount ?? (Array.isArray(config.mirrorUrls) ? config.mirrorUrls.length : 0);
     sources.set(sourceKey, {
         source,
         sourceKey,
         configuredAt: Date.now(),
-        hasAudioDecodingKey: Boolean(config.audioDecodingKey),
-        mirrorUrlCount: Array.isArray(config.mirrorUrls) ? config.mirrorUrls.length : 0,
+        hasAudioDecodingKey,
+        mirrorUrlCount,
     });
 
     logger.info('YASP native audio source configured', {
         sourceHash: hashValue(sourceKey),
-        hasAudioDecodingKey: Boolean(config.audioDecodingKey),
-        mirrorUrlCount: Array.isArray(config.mirrorUrls) ? config.mirrorUrls.length : 0,
+        hasAudioDecodingKey,
+        mirrorUrlCount,
     });
 };
 exports.configureYaspSource = configureYaspSource;
@@ -2135,6 +2090,9 @@ const receiveYaspChunk = (payload = {}, chunk) => {
         return;
     }
 
+    const isMetadataProbe =
+        payload?.meta?.tapMode === 'metadata' && Number.isSafeInteger(payload.metadataProbeOriginalBytes) && payload.metadataProbeOriginalBytes > chunkBuffer.byteLength;
+    const originalByteLength = isMetadataProbe ? payload.metadataProbeOriginalBytes : chunkBuffer.byteLength;
     const payloadSourceKey = getPayloadSourceKey(payload) || 'unknown-source';
     const statKey = getChunkStatKey(payload);
     const now = Date.now();
@@ -2147,9 +2105,8 @@ const receiveYaspChunk = (payload = {}, chunk) => {
     };
 
     stat.chunks += 1;
-    stat.bytes += chunkBuffer.byteLength;
+    stat.bytes += originalByteLength;
     stat.lastChunkAt = now;
-    stat.lastMeta = payload.meta ?? null;
     const appendSequence = normalizeNumber(payload?.meta?.appendSequence);
     if (Number.isFinite(appendSequence)) {
         if (Number.isFinite(stat.lastAppendSequence) && appendSequence <= stat.lastAppendSequence) {
@@ -2164,10 +2121,11 @@ const receiveYaspChunk = (payload = {}, chunk) => {
     }
     chunkStats.set(statKey, stat);
 
-    const mp4ChunkInfo = inspectMp4Chunk(chunkBuffer);
+    const mp4ChunkInfo = inspectMp4Chunk(chunkBuffer, payload.meta, originalByteLength);
     if (mp4ChunkInfo.hasInitSegment) {
         if (mp4ChunkInfo.initSegment.byteLength <= YASP_WASAPI_INIT_CHUNK_LIMIT_BYTES) {
-            stat.initChunk = mp4ChunkInfo.initSegment;
+            const { initSegment } = mp4ChunkInfo;
+            stat.initChunk = initSegment.byteLength === initSegment.buffer.byteLength ? initSegment : Buffer.from(initSegment);
             stat.initChunkAt = now;
             stat.initChunkTopLevelBoxes = mp4ChunkInfo.topLevelBoxes;
             stat.initChunkBytes = mp4ChunkInfo.initSegment.byteLength;
@@ -2178,34 +2136,19 @@ const receiveYaspChunk = (payload = {}, chunk) => {
     }
 
     const metadataAudioFormat = normalizeYaspAudioFormat(payload.meta);
-    const containerAudioFormat = parseMp4AudioFormat(chunkBuffer, payload.meta);
+    const containerAudioFormat = mp4ChunkInfo.audioFormat;
     const audioFormat = mergeAudioFormats(stat.audioFormat, metadataAudioFormat, containerAudioFormat);
     const streamPosition = getYaspChunkTimelinePosition(payload);
-    stat.lastParseDebug = {
-        chunkConstructor: chunk?.constructor?.name ?? null,
-        bufferByteLength: chunkBuffer.byteLength,
-        firstBytesHex: chunkBuffer.subarray(0, 16).toString('hex'),
-        topLevelBoxes: mp4ChunkInfo.topLevelBoxes,
-        hasInitSegment: mp4ChunkInfo.hasInitSegment,
-        hasMediaSegment: mp4ChunkInfo.hasMediaSegment,
-        cachedInitChunkBytes: stat.initChunkBytes ?? 0,
-        mediaStart: mp4ChunkInfo.mediaStart,
-        mediaSegmentBytes: mp4ChunkInfo.mediaSegment?.byteLength ?? 0,
-        appendSequence,
-        outOfOrderChunkCount: stat.outOfOrderChunkCount ?? 0,
-        lastOutOfOrderChunk: stat.lastOutOfOrderChunk ?? null,
-        parsedContainerSource: containerAudioFormat?.source ?? null,
-        timelineStartMs: normalizeNumber(payload?.meta?.timelineStartMs),
-        timelineEndMs: normalizeNumber(payload?.meta?.timelineEndMs),
-        segmentNumber: payload?.meta?.segmentNumber ?? null,
-        streamPosition,
-    };
     if (hasAudioFormatData(audioFormat)) {
+        if (stat.sourceKey !== payloadSourceKey) {
+            stat.sourceKey = payloadSourceKey;
+            stat.sourceHash = hashValue(payloadSourceKey);
+        }
         stat.audioFormat = audioFormat;
         const nextYaspAudioFormat = {
             ...audioFormat,
             currentTrack: payload?.meta?.currentTrack ?? null,
-            sourceHash: hashValue(payloadSourceKey),
+            sourceHash: stat.sourceHash,
             workerId: payload?.workerId || payload?.meta?.workerId || null,
             feederId: payload?.meta?.feederId ?? null,
             streamGeneration: payload?.meta?.streamGeneration ?? null,
@@ -2213,19 +2156,39 @@ const receiveYaspChunk = (payload = {}, chunk) => {
         };
 
         if (!nextYaspAudioFormat.channels || !nextYaspAudioFormat.sampleRate || !nextYaspAudioFormat.bitsPerSample) {
-            nextYaspAudioFormat.parseDebug = stat.lastParseDebug;
+            nextYaspAudioFormat.parseDebug = {
+                chunkConstructor: chunk?.constructor?.name ?? null,
+                bufferByteLength: originalByteLength,
+                firstBytesHex: chunkBuffer.subarray(0, 16).toString('hex'),
+                topLevelBoxes: mp4ChunkInfo.topLevelBoxes,
+                hasInitSegment: mp4ChunkInfo.hasInitSegment,
+                hasMediaSegment: mp4ChunkInfo.hasMediaSegment,
+                cachedInitChunkBytes: stat.initChunkBytes ?? 0,
+                mediaStart: mp4ChunkInfo.mediaStart,
+                mediaSegmentBytes: mp4ChunkInfo.mediaSegmentBytes,
+                appendSequence,
+                outOfOrderChunkCount: stat.outOfOrderChunkCount ?? 0,
+                lastOutOfOrderChunk: stat.lastOutOfOrderChunk ?? null,
+                parsedContainerSource: containerAudioFormat?.source ?? null,
+                timelineStartMs: normalizeNumber(payload?.meta?.timelineStartMs),
+                timelineEndMs: normalizeNumber(payload?.meta?.timelineEndMs),
+                segmentNumber: payload?.meta?.segmentNumber ?? null,
+                streamPosition,
+            };
         }
         const activeIdentity = getYaspStreamIdentity(wasapiExclusiveOutputSession?.format);
         if (!getYaspPreloadTarget(nextYaspAudioFormat) && (!activeIdentity || activeIdentity === getYaspStreamIdentity(nextYaspAudioFormat))) {
             setLastYaspAudioFormat(nextYaspAudioFormat);
         }
-        feedWasapiExclusiveOutput(nextYaspAudioFormat, chunkBuffer, {
-            initChunk: stat.initChunk,
-            initAvailableAt: stat.initChunkAt,
-            chunkMeta: payload.meta ?? null,
-            mp4ChunkInfo,
-            streamPosition,
-        });
+        if (!isMetadataProbe) {
+            feedWasapiExclusiveOutput(nextYaspAudioFormat, chunkBuffer, {
+                initChunk: stat.initChunk,
+                initAvailableAt: stat.initChunkAt,
+                chunkMeta: payload.meta ?? null,
+                mp4ChunkInfo,
+                streamPosition,
+            });
+        }
     }
 
     if (stat.chunks === 1 || stat.chunks % 256 === 0 || now - stat.lastLogAt > 10000) {
@@ -2234,7 +2197,7 @@ const receiveYaspChunk = (payload = {}, chunk) => {
             statHash: hashValue(statKey),
             chunks: stat.chunks,
             bytes: stat.bytes,
-            lastChunkBytes: chunkBuffer.byteLength,
+            lastChunkBytes: originalByteLength,
             mimeType: payload?.meta?.mimeType,
             audioFormat: lastYaspAudioFormat,
             lastChunkTopLevelBoxes: mp4ChunkInfo.topLevelBoxes,
@@ -2242,7 +2205,7 @@ const receiveYaspChunk = (payload = {}, chunk) => {
             initChunkBytes: stat.initChunkBytes ?? 0,
             lastInitChunkError: stat.lastInitChunkError ?? null,
             mediaStart: mp4ChunkInfo.mediaStart,
-            mediaSegmentBytes: mp4ChunkInfo.mediaSegment?.byteLength ?? 0,
+            mediaSegmentBytes: mp4ChunkInfo.mediaSegmentBytes,
             appendSequence,
             outOfOrderChunkCount: stat.outOfOrderChunkCount ?? 0,
             lastOutOfOrderChunk: stat.lastOutOfOrderChunk ?? null,

@@ -323,6 +323,13 @@ const handleApplicationEvents = (window) => {
     ipcRegistry?.dispose();
     ipcRegistry = createIpcEventRegistry(window);
     window.once('closed', ipcRegistry.dispose);
+    const updateSuspension = () => {
+        const playing = state_js_1.state.player.isPlaying;
+        (0, appSuspension_js_1.toggleAppSuspension)(playing, playing && window.isVisible() && store_js_1.get('modSettings.window.preventDisplaySleep'));
+    };
+    window.on('show', updateSuspension);
+    window.on('hide', updateSuspension);
+    window.once('closed', () => (0, appSuspension_js_1.toggleAppSuspension)(false));
     let quietPlaybackSince = null;
     const resetIdleUpdatePlayback = () => {
         quietPlaybackSince = null;
@@ -1238,7 +1245,7 @@ const handleApplicationEvents = (window) => {
             nativeAudioOutput.updateWasapiExclusivePlayerState(data);
             if (isBoolean(data.isPlaying)) {
                 state_js_1.state.player.isPlaying = data.isPlaying;
-                (0, appSuspension_js_1.toggleAppSuspension)(data.isPlaying, (store_js_1.getModSettings()?.window?.preventDisplaySleep ?? false) && window.isVisible());
+                updateSuspension();
             }
             if (isBoolean(data.canMoveBackward)) {
                 state_js_1.state.player.canMoveBackward = data.canMoveBackward;
@@ -1314,6 +1321,7 @@ const handleApplicationEvents = (window) => {
             }
         }
         store_js_1.set(key, value);
+        if (key === 'modSettings.window.preventDisplaySleep' || key === 'modSettings.window' || key === 'modSettings') updateSuspension();
         if (key === 'modSettings.r128Normalization' && value !== true) ugcLoudness.cancelPending();
         if ('string' == typeof key && ('modSettings.globalShortcuts' === key || key.startsWith('modSettings.globalShortcuts.'))) {
             updateGlobalShortcuts();

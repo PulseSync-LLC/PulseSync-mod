@@ -1310,6 +1310,7 @@
                 let localFallback = false;
                 let restoreTimer = null;
                 let saveTimer = null;
+                let savedQueue = null;
                 const getStorageKey = () => {
                     const userId = client.variables.puid ?? client.connector.connectorConfig.multiAuthUserId ?? initialUserId;
                     if ((typeof userId !== 'string' && typeof userId !== 'number') || !String(userId)) return null;
@@ -1317,9 +1318,17 @@
                     accountId ??= id;
                     return accountId === id ? `pulsesync.ynison-state.v1:${id}` : null;
                 };
+                const positionKey = () => `pulsesync.ynison-position.v1:${accountId}`;
+                const isPlaybackStatus = (status) =>
+                    typeof status?.paused === 'boolean' &&
+                    Number.isFinite(Number(status.progress_ms)) &&
+                    Number(status.progress_ms) >= 0 &&
+                    Number.isFinite(Number(status.duration_ms)) &&
+                    Number(status.duration_ms) >= 0 &&
+                    Number.isFinite(Number(status.playback_speed)) &&
+                    Number(status.playback_speed) > 0;
                 const isPlayerState = (state) => {
                     const queue = state?.player_queue;
-                    const status = state?.status;
                     return Boolean(
                         Array.isArray(queue?.playable_list) &&
                         Number.isInteger(queue.current_playable_index) &&
@@ -1329,13 +1338,7 @@
                         typeof queue.entity_id === 'string' &&
                         typeof queue.entity_type === 'string' &&
                         typeof queue.options?.repeat_mode === 'string' &&
-                        typeof status?.paused === 'boolean' &&
-                        Number.isFinite(Number(status.progress_ms)) &&
-                        Number(status.progress_ms) >= 0 &&
-                        Number.isFinite(Number(status.duration_ms)) &&
-                        Number(status.duration_ms) >= 0 &&
-                        Number.isFinite(Number(status.playback_speed)) &&
-                        Number(status.playback_speed) > 0,
+                        isPlaybackStatus(state.status),
                     );
                 };
                 const save = () => {
@@ -1343,24 +1346,66 @@
                     saveTimer = null;
                     try {
                         const key = getStorageKey();
-                        const state = client.stateController.currentState;
+                        if (!key) return;
+                        // currentState clones the entire queue. The persistence path only reads the controller's state.
+                        const state = client.stateController.state;
                         const local = client.stateController.getLocalPlaybackSnapshot?.();
-                        const playerState = local?.playerState ?? state.player_state;
-                        if (!key || !isPlayerState(playerState)) return;
-                        if (!playerState.player_queue.playable_list.length) {
-                            if (serverStateReceived || localFallback) window.localStorage.removeItem(key);
+                        const remoteQueue = state.player_state.player_queue;
+                        const version = remoteQueue.version;
+                        const inputs = local?.queueInputs ?? [
+                            version?.device_id ?? remoteQueue,
+                            version?.version,
+                            version?.timestamp_ms,
+                            remoteQueue.playable_list.length,
+                            remoteQueue.current_playable_index,
+                            state.player_state.player_queue_inject_optional,
+                        ];
+                        const sameQueue =
+                            (local?.queueInputs || !local || !('playerState' in local)) &&
+                            savedQueue?.inputs.length === inputs.length &&
+                            savedQueue.inputs.every((saved, index) =>
+                                saved instanceof WeakRef ? inputs[index] !== undefined && saved.deref() === inputs[index] : saved === inputs[index],
+                            );
+                        const playerState = sameQueue ? null : (local?.playerState ?? state.player_state);
+                        if (playerState && !isPlayerState(playerState)) return;
+                        if (playerState && !playerState.player_queue.playable_list.length) {
+                            savedQueue = null;
+                            if (serverStateReceived || localFallback) {
+                                window.localStorage.removeItem(key);
+                                window.localStorage.removeItem(positionKey());
+                            }
                             return;
                         }
+                        const status = { ...(playerState?.status ?? local?.status ?? state.player_state.status) };
+                        if (!isPlaybackStatus(status)) return;
                         const playback = window.sonataState;
                         const currentId = playback?.queueState?.currentEntity?.value?.entity?.data?.meta?.id;
-                        const savedId = playerState.player_queue.playable_list[playerState.player_queue.current_playable_index]?.playable_id;
+                        const savedId = playerState
+                            ? playerState.player_queue.playable_list[playerState.player_queue.current_playable_index]?.playable_id
+                            : savedQueue.playableId;
                         const position = playback?.playerState?.progress?.value?.position;
                         if (currentId != null && String(currentId) === String(savedId) && Number.isFinite(position) && position >= 0)
-                            playerState.status.progress_ms = Math.round(position * 1000);
+                            status.progress_ms = Math.round(position * 1000);
                         const device = state.devices.find((device) => device.info?.device_id === client.deviceConfig.info.device_id);
                         const volume = local?.volume ?? playback?.playerState?.exponentVolume?.value ?? device?.volume_info?.volume ?? client.deviceConfig.defaultVolume;
-                        window.localStorage.setItem(key, JSON.stringify({ playerState, volume }));
-                        if (!playerState.status.paused) saveTimer = setTimeout(save, 5000);
+                        const writeQueue = (fullState) => {
+                            // The base is independently restorable if the app exits before the next checkpoint.
+                            const queueId = crypto.randomUUID();
+                            window.localStorage.setItem(key, JSON.stringify({ queueId, playerState: { ...fullState, status }, volume }));
+                            const savedInputs = inputs.map((value) => (value !== null && typeof value === 'object' ? new WeakRef(value) : value));
+                            savedQueue = { queueId, inputs: savedInputs, playableId: savedId };
+                        };
+                        if (playerState) {
+                            writeQueue(playerState);
+                        } else {
+                            try {
+                                window.localStorage.setItem(positionKey(), JSON.stringify({ queueId: savedQueue.queueId, status, volume }));
+                            } catch (error) {
+                                if (error.name !== 'QuotaExceededError') throw error;
+                                writeQueue(local?.playerState ?? state.player_state);
+                            }
+                        }
+                        if (!status.paused) saveTimer = setTimeout(save, 5000);
                     } catch (error) {
                         client.logger.error('[PulseSync] Failed to save local playback state', { error: r(error) });
                     }
@@ -1378,9 +1423,20 @@
                         }
                         localFallback = true;
                         if (local.playerState?.player_queue.playable_list.length) return;
-                        if (client.stateController.currentState.player_state.player_queue.playable_list.length) return;
+                        if (client.stateController.state.player_state.player_queue.playable_list.length) return;
                         const cached = JSON.parse(window.localStorage.getItem(key));
                         if (!isPlayerState(cached?.playerState) || !cached.playerState.player_queue.playable_list.length) return;
+                        if (cached.queueId) {
+                            try {
+                                const checkpoint = JSON.parse(window.localStorage.getItem(positionKey()));
+                                if (checkpoint?.queueId === cached.queueId && isPlaybackStatus(checkpoint.status)) {
+                                    cached.playerState.status = checkpoint.status;
+                                    cached.volume = checkpoint.volume;
+                                }
+                            } catch {
+                                // A damaged checkpoint still leaves the full queue and its initial position available.
+                            }
+                        }
                         const deviceId = client.deviceConfig.info.device_id;
                         const state = M(deviceId);
                         const device = client.createOutgoingDeviceData();
@@ -1398,8 +1454,12 @@
                         client.logger.error('[PulseSync] Failed to restore local playback state', { error: r(error) });
                     }
                 };
-                client.stateController.on(a.UPDATED, () => {
+                client.stateController.on(a.UPDATED, (event) => {
+                    if (event?.diff?.player_state?.player_queue) savedQueue = null;
                     if (!saveTimer) saveTimer = setTimeout(save, 1000);
+                });
+                window.addEventListener('storage', (event) => {
+                    if (event.key === null || event.key === getStorageKey()) savedQueue = null;
                 });
                 client.connector.on(b.CONNECTION_ERROR, restore);
                 client.connector.on(b.HUB_ERROR, restore);

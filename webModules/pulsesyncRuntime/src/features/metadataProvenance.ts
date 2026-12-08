@@ -53,6 +53,14 @@ function sourceKey(kind: Kind, value: MetadataSnapshot): string {
     return `${kind}:${id}`;
 }
 
+export function hasMetadataSources(): boolean {
+    return sources.size > 0;
+}
+
+export function hasMetadataSource(kind: Kind, value: MetadataSnapshot): boolean {
+    return hasMetadataSources() && sources.has(sourceKey(kind, value));
+}
+
 function metadataOnly(kind: Kind, value: MetadataSnapshot): MetadataSnapshot {
     const result: MetadataSnapshot = { id: value.id };
 
@@ -202,6 +210,11 @@ export function toNativeMetadata(kind: Kind, raw: MetadataSnapshot, template: Me
 
     if (kind === 'track') {
         const substituted = raw.substituted;
+
+        // Native Track also exposes its first album's genre directly on the track.
+        if ('genre' in template && (template.genre ?? null) === (template.albums?.[0]?.genre ?? null)) {
+            result.genre = raw.albums?.[0]?.genre ?? null;
+        }
 
         result.title = substituted?.title ?? raw.title ?? '';
 
