@@ -9,6 +9,7 @@ export type LegacyScriptAsset = {
     id: string
     code: string
     kind: 'addon' | 'theme'
+    timerReceivers?: [number, number][]
     name?: string
     fingerprint?: string
     isSystem?: boolean

@@ -39,7 +39,7 @@ export function pulseSyncYaspWorkerBootstrap(
         }
 
         if (ArrayBuffer.isView(chunk)) {
-            return chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength);
+            return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice().buffer;
         }
 
         return null;
@@ -117,35 +117,18 @@ export function pulseSyncYaspWorkerBootstrap(
             end: normalizeNumber(segment.end),
         };
     };
-    const getAudioTrackMetadata = (track: any, mimeType: unknown) => {
+    const getAudioFormatMetadata = (track: any, mimeType: unknown) => {
         if (!track) {
             return null;
         }
 
         return {
-            id: track.id ?? null,
-            language: track.language ?? null,
-            label: track.label ?? track.name ?? null,
             mimeType: track.mimeType ?? mimeType ?? null,
             codec: track.codecs ?? track.codec ?? null,
             bitrate: normalizeNumber(track.bitrate ?? track.bandwidth),
             channels: normalizeNumber(track.channels),
             sampleRate: normalizeNumber(track.sampleRate ?? track.audioSamplingRate ?? track.samplerate),
             bitsPerSample: normalizeBitsPerSample(track.bitsPerSample ?? track.bitDepth ?? track.bit_depth),
-        };
-    };
-    const getAudioFormatMetadata = (trackMetadata: ReturnType<typeof getAudioTrackMetadata>) => {
-        if (!trackMetadata) {
-            return null;
-        }
-
-        return {
-            mimeType: trackMetadata.mimeType,
-            codec: trackMetadata.codec,
-            bitrate: trackMetadata.bitrate,
-            channels: trackMetadata.channels,
-            sampleRate: trackMetadata.sampleRate,
-            bitsPerSample: trackMetadata.bitsPerSample,
         };
     };
     const postMessage = (message: Record<string, unknown>) =>
@@ -178,32 +161,21 @@ export function pulseSyncYaspWorkerBootstrap(
             const mimeTypes = safeRead(() => feeder.timeline.getMimeTypes());
             const mediaState = feeder?.mediaState ?? {};
             const segment = getCurrentSegmentMetadata(feeder, stream);
-            const audioTrack = getAudioTrackMetadata(
-                getCurrentAudioTrack(feeder, stream),
-                mimeTypes?.audio?.[0] ?? null,
-            );
             const meta = {
-                workerId,
                 ...identity,
                 tapMode: mode,
-                type: stream.type,
                 tapStage,
                 appendSequence,
                 currentTrack: stream.currentTrack ?? null,
-                audioTrack,
-                audioFormat: getAudioFormatMetadata(audioTrack),
-                time: normalizeNumber(stream.time),
-                nextTimeToSet: normalizeNumber(stream.nextTimeToSet),
+                audioFormat: getAudioFormatMetadata(
+                    getCurrentAudioTrack(feeder, stream),
+                    mimeTypes?.audio?.[0] ?? null,
+                ),
                 timelineStartMs: segment?.start ?? normalizeNumber(stream.time),
                 timelineEndMs: segment?.end ?? normalizeNumber(stream.nextTimeToSet),
                 segmentNumber: segment?.number ?? null,
-                lastAddedSegmentNumber: stream.lastAddedSegmentNumber ?? null,
-                lastTrackTimeOffset: normalizeNumber(stream.lastTrackTimeOffset),
                 playbackTime: normalizeNumber(mediaState.currentTime),
-                paused: Boolean(mediaState.paused),
-                playbackRate: normalizeNumber(mediaState.playbackRate),
                 mimeType: mimeTypes?.audio?.[0] ?? null,
-                byteLength: copiedChunk.byteLength,
             };
 
             worker.postMessage(

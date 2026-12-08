@@ -1,8 +1,10 @@
 const zlib = require('node:zlib');
+const { createHash } = require('node:crypto');
+const { pipeline } = require('node:stream/promises');
 const exec = require('child_process').exec;
 const promisify = require('util').promisify;
-const fsPromise = require('fs').promises;
 const fs = require('original-fs');
+const fsPromise = fs.promises;
 const path = require('path');
 const semver = require('semver');
 const Logger_js_1 = require('../packages/logger/Logger.js');
@@ -14,7 +16,6 @@ const { spawn } = require('child_process');
 const spawnAsync = promisify(spawn);
 
 const execPromise = promisify(exec);
-const zstdDecompressPromise = zlib.zstdDecompress ? promisify(zlib.zstdDecompress) : undefined;
 
 exports.getModUpdater = exports.ModUpdater = void 0;
 
@@ -29,20 +30,22 @@ class ModUpdater {
     updaterId = null;
     onModUpdateListeners = [];
     logger;
-    latestUrl = undefined;
-    compressionType = null; // null | 'zstd'
+    latestUpdate = null;
     latestVersion = currentVersion;
     latestCommit;
     branch;
+    cacheCleanup;
+    activeDownload = null;
+    readyInstallPath = null;
 
     constructor() {
         this.logger = new Logger_js_1.Logger('ModUpdaterLogger');
         this.branch = config_js_1.config.modification.branch || '';
         this.latestCommit = config_js_1.config.modification.commit;
         this.logger.log('Initializing...');
-        this.clearCaches().then(() => {
-            this.logger.log('Initialized');
-        });
+        this.cacheCleanup = this.clearCaches()
+            .then(() => this.logger.log('Initialized'))
+            .catch((error) => this.logger.error('Cache cleanup failed:', error));
     }
 
     start() {
@@ -62,33 +65,37 @@ class ModUpdater {
 
     async clearCaches() {
         this.logger.log('Clearing caches');
-        await this.deleteFile(APP_ASAR_TMP_ZSTD_DOWNLOAD_PATH);
-        await this.deleteFile(APP_ASAR_TMP_DOWNLOAD_PATH);
+        for (const archivePath of [APP_ASAR_TMP_ZSTD_DOWNLOAD_PATH, APP_ASAR_TMP_DOWNLOAD_PATH]) {
+            await this.deleteFile(archivePath);
+            await this.deleteFile(`${archivePath}.part`);
+        }
         this.logger.log('Caches cleared');
     }
 
     async check(force = false) {
-        let url;
+        let update;
         try {
-            url = await this.checkForUpdates(force);
+            update = await this.checkForUpdates(force);
         } catch (error) {
             this.logger.error('Update check failed:', error);
             return;
         }
-        if (!url) return;
+        if (!update?.url) return;
 
-        this.latestUrl = url;
-        const latestVersion = this.latestVersion;
+        if (this.latestUpdate?.url !== update.url || this.latestUpdate.version !== update.version || this.latestUpdate.checksum !== update.checksum) {
+            this.latestUpdate = update;
+            this.readyInstallPath = null;
+        }
+        this.latestVersion = update.version;
+        if (update.commit) this.latestCommit = update.commit;
 
-        force
-            ? this.onModUpdateListeners.forEach((listener) => {
-                  listener(currentVersion, latestVersion);
-              })
-            : setTimeout(() => {
-                  this.onModUpdateListeners.forEach((listener) => {
-                      listener(currentVersion, latestVersion);
-                  });
-              }, 5000);
+        const latestUpdate = this.latestUpdate;
+        const notify = () => {
+            if (this.latestUpdate !== latestUpdate) return;
+            this.onModUpdateListeners.forEach((listener) => listener(currentVersion, latestUpdate.version));
+        };
+        if (force) notify();
+        else setTimeout(notify, 5000);
     }
 
     async checkForUpdates(force = false) {
@@ -99,17 +106,15 @@ class ModUpdater {
         const releaseData = await response.json();
 
         if (force || semver.lt(this.latestVersion, releaseData.mod.modVersion)) {
-            const downloadUrl = releaseData.mod.downloadUrl;
-            this.compressionType = downloadUrl && downloadUrl.endsWith('.zst') ? 'zstd' : null;
-
-            if (this.compressionType === 'zstd' && !zstdDecompressPromise) {
+            const { downloadUrl: url, checksum, checksum_v2: compressedChecksum, modVersion: version } = releaseData.mod;
+            const decompress = Boolean(url?.endsWith('.zst'));
+            if (decompress && !zlib.createZstdDecompress) {
                 this.logger.error('zstd decompression is not supported in current Node.js runtime');
                 return false;
             }
 
-            this.latestVersion = releaseData.mod.modVersion;
-            this.logger.log('New version available:', currentVersion, '->', this.latestVersion);
-            return downloadUrl;
+            this.logger.log('New version available:', currentVersion, '->', version);
+            return { url, version, decompress, checksum: decompress ? compressedChecksum : checksum };
         }
 
         return false;
@@ -136,90 +141,57 @@ class ModUpdater {
         }
         if (!force && metadata.commit === this.latestCommit) return false;
 
-        this.latestCommit = metadata.commit;
-        this.latestVersion = `${metadata.version} (${this.branch}, ${metadata.commit.slice(0, 7)})`;
-        this.compressionType = 'zstd';
-        this.logger.log('New branch build available:', this.latestVersion);
-        return archive.browser_download_url;
+        const version = `${metadata.version} (${this.branch}, ${metadata.commit.slice(0, 7)})`;
+        this.logger.log('New branch build available:', version);
+        return { url: archive.browser_download_url, version, commit: metadata.commit, checksum: archive.digest?.replace(/^sha256:/i, '') };
     }
 
-    async downloadFile(url, filePath, callback) {
+    async downloadFile({ url, decompress, checksum }, filePath, callback) {
+        const transforms = decompress ? [zlib.createZstdDecompress()] : [];
         const httpsAgent = new https.Agent({
             rejectUnauthorized: false,
             keepAlive: true,
         });
 
-        const writer = fs.createWriteStream(filePath);
-        let isFinished = false;
-        let isError = false;
-
-        const response = await axios.get(url, {
-            httpsAgent,
-            responseType: 'stream',
-        });
-
-        const totalLength = parseInt(response.headers['content-length'] || '0', 10);
-        let downloadedLength = 0;
-
-        response.data.on('data', (chunk) => {
-            if (isFinished) return;
-
-            downloadedLength += chunk.length;
-            const progress = totalLength > 0 ? downloadedLength / totalLength : 0;
-
-            callback(progress, progress);
-            writer.write(chunk);
-        });
-
-        response.data.on('end', () => {
-            if (isFinished) return;
-            isFinished = true;
-            writer.end();
-        });
-
-        response.data.on('error', async (err) => {
-            if (isFinished) return;
-            isFinished = true;
-            isError = true;
-            writer.end();
-            await this.deleteFile(filePath);
-            this.logger.error('Download error:', err.message);
-            callback(-1, -1);
-        });
-
-        writer.on('finish', async () => {
-            try {
-                if (!isFinished) return;
-                if (isError) return;
-
-                this.logger.log('Downloaded update.');
-
-                if (this.compressionType === 'zstd' && !this.branch) {
-                    await this.decompressZstdFile(APP_ASAR_TMP_ZSTD_DOWNLOAD_PATH, APP_ASAR_TMP_DOWNLOAD_PATH);
+        try {
+            const response = await axios.get(url, {
+                httpsAgent,
+                responseType: 'stream',
+            });
+            // Axios strips Content-Encoding after decoding while preserving the original Content-Length.
+            const transportDecoded = response.request?.res?.headersDistinct?.['content-encoding'] && !response.headers['content-encoding'];
+            const totalLength = transportDecoded ? 0 : parseInt(response.headers['content-length'] || '0', 10);
+            const hash = typeof checksum === 'string' && /^[a-f0-9]{64}$/i.test(checksum) ? createHash('sha256') : null;
+            async function* reportProgress(source) {
+                let downloadedLength = 0;
+                for await (const chunk of source) {
+                    downloadedLength += chunk.length;
+                    hash?.update(chunk);
+                    const progress = totalLength > 0 ? downloadedLength / totalLength : 0;
+                    callback(progress, progress);
+                    yield chunk;
                 }
-
-                callback(1.1, -1);
-                this.logger.log('Update ready to install.');
-            } catch (e) {
-                await this.deleteFile(filePath);
-                this.logger.error('Error writing file:', e);
-                callback(-1, -1);
+                if (!downloadedLength || (totalLength > 0 && downloadedLength !== totalLength)) {
+                    throw new Error('Incomplete update download');
+                }
+                if (hash && hash.digest('hex') !== checksum.toLowerCase()) {
+                    throw new Error('Update checksum mismatch');
+                }
             }
-        });
 
-        writer.on('error', async (err) => {
-            await this.deleteFile(filePath);
-            this.logger.error('Error writing file:', err);
-            callback(-1, -1);
-        });
+            await pipeline(response.data, reportProgress, ...transforms, fs.createWriteStream(filePath));
+            this.logger.log('Downloaded update.');
+        } finally {
+            httpsAgent.destroy();
+        }
     }
 
     async deleteFile(filePath) {
-        if (fs.existsSync(filePath)) {
+        try {
             await fsPromise.unlink(filePath);
             this.logger.log('Deleted: ', filePath);
-        } else {
-            this.logger.log('File not found, skipping delete: ', filePath);
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
         }
     }
 
@@ -262,16 +234,25 @@ class ModUpdater {
         child.unref();
     }
 
-    async decompressZstdFile(oldPath, newPath) {
-        if (!zstdDecompressPromise) {
-            throw new Error('zstd decompression is not supported in current Node.js runtime');
+    async prepareUpdate(update, callback) {
+        const installPath = this.branch ? APP_ASAR_TMP_ZSTD_DOWNLOAD_PATH : APP_ASAR_TMP_DOWNLOAD_PATH;
+        const partialPath = `${installPath}.part`;
+        try {
+            await this.cacheCleanup;
+            if (!update) throw new Error('No update is available');
+            await fsPromise.mkdir(TMP_PATH, { recursive: true });
+            await this.downloadFile(update, partialPath, callback);
+            if (this.latestUpdate !== update) {
+                await this.deleteFile(partialPath);
+                return null;
+            }
+            await this.renameFile(partialPath, installPath);
+            return installPath;
+        } catch (error) {
+            await this.deleteFile(partialPath).catch((cleanupError) => this.logger.error('Partial update cleanup failed:', cleanupError));
+            this.logger.error('Download error:', error);
+            return null;
         }
-
-        const compressedData = await fsPromise.readFile(oldPath);
-        const decompressedData = await zstdDecompressPromise(compressedData);
-
-        await fsPromise.writeFile(newPath, decompressedData);
-        this.logger.log('Decompressed: ', oldPath, ' to ', newPath);
     }
 
     onUpdateAvailable(listener) {
@@ -279,20 +260,39 @@ class ModUpdater {
     }
 
     async onUpdateDownload(callback) {
-        if (!fs.existsSync(TMP_PATH)) {
-            await fsPromise.mkdir(TMP_PATH);
-            this.logger.log('Created temp directory.');
+        while (this.activeDownload) {
+            const { update, promise } = this.activeDownload;
+            const installPath = await promise;
+            if (this.latestUpdate === update) {
+                callback(installPath ? 1.1 : -1, -1);
+                return;
+            }
         }
 
-        const downloadPath = this.compressionType === 'zstd' ? APP_ASAR_TMP_ZSTD_DOWNLOAD_PATH : APP_ASAR_TMP_DOWNLOAD_PATH;
-
-        await this.downloadFile(this.latestUrl, downloadPath, callback);
+        const update = this.latestUpdate;
+        this.readyInstallPath = null;
+        const promise = this.prepareUpdate(update, callback);
+        this.activeDownload = { update, promise };
+        try {
+            const installPath = await promise;
+            if (this.latestUpdate === update) {
+                this.readyInstallPath = installPath;
+                if (installPath) this.logger.log('Update ready to install.');
+                callback(installPath ? 1.1 : -1, -1);
+            }
+        } finally {
+            this.activeDownload = null;
+        }
     }
 
     async onInstallUpdate() {
+        if (!this.readyInstallPath) {
+            this.logger.error('Update is not ready to install.');
+            return;
+        }
         this.logger.log('Installing update...');
         try {
-            await this.openPatcher(this.branch ? APP_ASAR_TMP_ZSTD_DOWNLOAD_PATH : APP_ASAR_TMP_DOWNLOAD_PATH);
+            await this.openPatcher(this.readyInstallPath);
         } catch (e) {
             this.logger.error('Update install failed:', e);
         }

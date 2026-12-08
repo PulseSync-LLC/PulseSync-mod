@@ -35,10 +35,6 @@ function normalizeCodec(value: unknown) {
         return 'AAC';
     }
 
-    if (raw.includes('alac')) {
-        return 'ALAC';
-    }
-
     return raw.toUpperCase();
 }
 
@@ -69,7 +65,7 @@ function normalizeRank(format: TrackFormat, fallback: TrackFormat, bitrateKbits:
         return qualityMap[rawQuality];
     }
 
-    if (format.lossless === true || codec === 'FLAC' || codec === 'ALAC') {
+    if (format.lossless === true || codec === 'FLAC') {
         return 'HQ+';
     }
 
@@ -127,7 +123,7 @@ export function buildTrackQualityInfo(
     const bitrateKbits = normalizeBitrate(sourceFormat.bitrate ?? fallback.bitrate);
     const parsedBitsPerSample = normalizeNumber(sourceFormat.bitsPerSample);
     const sampleRate = normalizeNumber(sourceFormat.sampleRate);
-    const bitsPerSample = parsedBitsPerSample ?? (codec && !['FLAC', 'ALAC'].includes(codec) ? 16 : null);
+    const bitsPerSample = parsedBitsPerSample ?? (codec && ['MP3', 'AAC', 'HE-AAC'].includes(codec) ? 16 : null);
     const quality = normalizeRank(sourceFormat, fallback, bitrateKbits, codec);
 
     if (!quality && !codec && !bitrateKbits && !bitsPerSample && !sampleRate) {

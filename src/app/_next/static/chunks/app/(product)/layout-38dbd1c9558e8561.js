@@ -12291,6 +12291,20 @@
             function rX(e) {
                 return { phonoteka_source: e };
             }
+            // for PulseSync: BEGIN project Ynison playback status independently of the queue
+            function getYnisonPlaybackStatus(playback, fallbackPaused, deviceId) {
+                const { playerState, queueState } = playback.state;
+                const duration = rK(playback);
+                const progress = 1000 * Math.floor(playerState.progress.value.position);
+                return {
+                    duration_ms: duration,
+                    progress_ms: queueState.currentEntity.value?.context.data.type !== ea.K.Generative && progress < duration ? progress : 0,
+                    paused: rx(playback, fallbackPaused),
+                    playback_speed: playerState.speed.value,
+                    version: (0, w.fD)(deviceId),
+                };
+            }
+            // for PulseSync: END project Ynison playback status independently of the queue
             class rZ {
                 subscribeOnPlayerEvents() {
                     let e = this.playback.state.playerState.status.onChange((e) => {
@@ -12622,19 +12636,7 @@
                                     let i = a.findLast((e) => String(r.entity.data.meta.id) === e.playable_id);
                                     return i ? [i] : [];
                                 })({ playback: u, playableList: P, firstNotPlayedVibeEntity: b }),
-                                C = rx(u, m.paused),
-                                x = {
-                                    duration_ms: rK(u),
-                                    progress_ms: ((e) => {
-                                        var t;
-                                        let a = 1e3 * Math.floor(e.state.playerState.progress.value.position),
-                                            r = rK(e);
-                                        return (null == (t = e.state.queueState.currentEntity.value) ? void 0 : t.context.data.type) === ea.K.Generative ? 0 : a < r ? a : 0;
-                                    })(u),
-                                    paused: C,
-                                    playback_speed: u.state.playerState.speed.value,
-                                    version: (0, w.fD)(c),
-                                },
+                                x = getYnisonPlaybackStatus(u, m.paused, c),
                                 T = ((e) => {
                                     var t, a;
                                     let r = null == (t = e.state.queueState.currentEntity.value) ? void 0 : t.context;
@@ -12726,11 +12728,41 @@
                         (this.ynisonStateController = t),
                         (this.deviceConfig = a),
                         (this.variables = r),
-                        (this.getLocalPlaybackSnapshot = () => ({
-                            canRestore: this.variables.shouldApplyState,
-                            playerState: this.updateYnisonState({ localSnapshot: true, useWaveQueue: true, useYnisonStatus: false })?.player_state,
-                            volume: this.playback.state.playerState.exponentVolume.value,
-                        })),
+                        (this.getLocalPlaybackSnapshot = () => {
+                            const { currentContext, playerState, queueState } = this.playback.state;
+                            const current = queueState.currentEntity.value;
+                            const context = current?.context;
+                            const remote = this.ynisonStateController.state.player_state;
+                            const snapshot = { canRestore: this.variables.shouldApplyState, volume: playerState.exponentVolume.value };
+                            if (!current) return snapshot;
+                            const readPlayerState = () => this.updateYnisonState({ localSnapshot: true, useWaveQueue: true, useYnisonStatus: false })?.player_state;
+                            return {
+                                ...snapshot,
+                                queueInputs: [
+                                    queueState.localQueueRevision,
+                                    queueState.entityList.value,
+                                    queueState.entityList.value.length,
+                                    queueState.order.value,
+                                    queueState.order.value.length,
+                                    queueState.index.value,
+                                    queueState.livePlayableIndex.value,
+                                    queueState.repeat.value,
+                                    queueState.shuffle.value,
+                                    current,
+                                    current.entity?.data?.meta?.id,
+                                    currentContext.value,
+                                    currentContext.value?.from,
+                                    rB(this.playback),
+                                    context?.data?.meta?.session?.radioSessionId,
+                                    context?.data?.seeds,
+                                    remote.player_queue_inject_optional,
+                                ],
+                                status: getYnisonPlaybackStatus(this.playback, remote.status.paused, this.deviceConfig.info.device_id),
+                                get playerState() {
+                                    return readPlayerState();
+                                },
+                            };
+                        }),
                         (this.ynisonStateController.getLocalPlaybackSnapshot = this.getLocalPlaybackSnapshot),
                         this.subscribeOnPlayerEvents(),
                         this.updateYnisonState());

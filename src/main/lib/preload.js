@@ -532,6 +532,30 @@ electron_1.contextBridge.exposeInMainWorld('nativeSettings', {
     },
 });
 
+function getYaspMetadataProbeEnd(chunk) {
+    const bytes = new DataView(chunk);
+    let offset = 0;
+    while (offset + 8 <= bytes.byteLength) {
+        let size = bytes.getUint32(offset);
+        const type = bytes.getUint32(offset + 4);
+        let headerSize = 8;
+        if (size === 1) {
+            headerSize = 16;
+            if (offset + headerSize > bytes.byteLength) break;
+            size = Number(bytes.getBigUint64(offset + 8));
+        } else if (size === 0) {
+            size = bytes.byteLength - offset;
+        }
+        if (size < headerSize || size > bytes.byteLength - offset) break;
+        // A terminal mdat payload carries media samples. Keep every preceding box and the mdat header.
+        if (type === 0x6d646174 && size === bytes.byteLength - offset && size - headerSize >= 16 * 1024) {
+            return Math.max(offset + headerSize, 16);
+        }
+        offset += size;
+    }
+    return bytes.byteLength;
+}
+
 electron_1.contextBridge.exposeInMainWorld('nativeAudioOutput', {
     isYaspChunkTapEnabled() {
         return Boolean(store_js_1.get('modSettings.nativeAudioOutput.enableYaspChunkTap'));
@@ -576,7 +600,18 @@ electron_1.contextBridge.exposeInMainWorld('nativeAudioOutput', {
         if (!(chunk instanceof ArrayBuffer)) {
             return;
         }
-        electron_1.ipcRenderer.send(events_js_1.Events.NATIVE_AUDIO_OUTPUT_YASP_CHUNK, payload, Buffer.from(chunk));
+        if (payload?.meta?.tapMode === 'metadata' && chunk.byteLength > 16 * 1024 && store_js_1.get('modSettings.nativeAudioOutput.enableYaspChunkTap') !== true) {
+            const probeEnd = getYaspMetadataProbeEnd(chunk);
+            if (probeEnd < chunk.byteLength) {
+                electron_1.ipcRenderer.send(
+                    events_js_1.Events.NATIVE_AUDIO_OUTPUT_YASP_CHUNK,
+                    { ...payload, metadataProbeOriginalBytes: chunk.byteLength },
+                    chunk.slice(0, probeEnd),
+                );
+                return;
+            }
+        }
+        electron_1.ipcRenderer.send(events_js_1.Events.NATIVE_AUDIO_OUTPUT_YASP_CHUNK, payload, chunk);
     },
     resetYaspSource(payload) {
         electron_1.ipcRenderer.send(events_js_1.Events.NATIVE_AUDIO_OUTPUT_RESET_YASP_SOURCE, payload);

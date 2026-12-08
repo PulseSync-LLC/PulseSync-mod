@@ -1,8 +1,9 @@
 import { LEGACY_ADDON_RUNTIME } from '../runtimeModes'
 import type { LegacyAssetsSnapshot, LegacyScriptAsset, LegacyStyleAsset } from './contracts'
-import { wrapLegacyThemeScript } from './themeScript'
+import { attachLegacyThemeTimers, wrapLegacyThemeScript } from './themeScript'
 
 let lastAppliedRevision = -1
+const themeCleanup = new Map<string, () => void>()
 
 function getStyleRegistry() {
     return (window.__PS_STYLES__ ??= Object.create(null) as Record<string, string>)
@@ -48,6 +49,8 @@ function applyStyle(asset: LegacyStyleAsset) {
 }
 
 function removeScript(id: string) {
+    themeCleanup.get(id)?.()
+    themeCleanup.delete(id)
     document.getElementById(id)?.remove()
     delete getScriptRegistry()[id]
     console.log('PulseSync removeScript:', id)
@@ -98,7 +101,7 @@ async function applyScript(asset: LegacyScriptAsset) {
         return
     }
 
-    const code = asset.kind === 'theme' ? wrapLegacyThemeScript(asset.code) : asset.code
+    const code = asset.kind === 'theme' ? wrapLegacyThemeScript(asset.code, asset.timerReceivers) : asset.code
     const registry = getScriptRegistry()
 
     if (registry[id] === code && document.getElementById(id)) {
@@ -115,6 +118,8 @@ async function applyScript(asset: LegacyScriptAsset) {
 
     const parent = document.head || document.documentElement
 
+    themeCleanup.get(id)?.()
+    themeCleanup.delete(id)
     parent.querySelector(`script#${CSS.escape(id)}`)?.remove()
 
     const script = document.createElement('script')
@@ -122,14 +127,17 @@ async function applyScript(asset: LegacyScriptAsset) {
     script.id = id
     script.textContent = code
 
+    if (asset.kind === 'theme') {
+        themeCleanup.set(id, attachLegacyThemeTimers(script))
+    }
+
     try {
         parent.appendChild(script)
         registry[id] = code
         console.log('PulseSync applyScript:', id)
         await sendRecoveryAction('complete', asset)
     } catch (error) {
-        script.remove()
-        delete registry[id]
+        removeScript(id)
         await sendRecoveryAction('failure', asset, error instanceof Error ? error.message : String(error))
         console.error('PulseSync applyScript failed:', id, error)
     }

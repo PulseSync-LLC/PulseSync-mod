@@ -1,5 +1,4 @@
 import { NATIVE_AUDIO_CHUNK_TAP_SETTING_KEY } from '../config';
-import { cloneValue } from '../core/values';
 import { YASP_METADATA_PROBE_CHUNK_LIMIT, pulseSyncYaspWorkerBootstrap } from './yaspWorker';
 
 const TAP_OFF = 'off';
@@ -74,7 +73,11 @@ function handleWorkerMessage(event: MessageEvent<Record<string, any>>) {
 
     if (data.event === 'chunk') {
         window.nativeAudioOutput?.pushYaspChunk?.(
-            { sourceUrl: data.sourceUrl, sourceKey: currentSourceKey, workerId: data.workerId, meta: data.meta },
+            {
+                ...(currentSourceKey ? { sourceKey: currentSourceKey } : { sourceUrl: data.sourceUrl }),
+                workerId: data.workerId,
+                meta: data.meta,
+            },
             data.chunk,
         );
     } else if (data.event === 'patch-status') {
@@ -169,8 +172,8 @@ function installSourceConfigHook() {
         if (getTapMode() !== TAP_OFF) {
             window.nativeAudioOutput?.configureYaspSource?.({
                 source,
-                sourceKey: currentSourceKey,
-                config: cloneValue(config),
+                hasAudioDecodingKey: Boolean(config?.audioDecodingKey),
+                mirrorUrlCount: Array.isArray(config?.mirrorUrls) ? config.mirrorUrls.length : 0,
             });
         }
 
