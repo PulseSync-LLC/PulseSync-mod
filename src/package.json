@@ -2,7 +2,7 @@
     "private": true,
     "name": "YandexMusic",
     "packageManager": "yarn@4.18.1",
-    "version": "5.130.1",
+    "version": "5.131.0",
     "description": "Персональные рекомендации, подборки на любой случай и музыкальные новинки",
     "author": "Яндекс Музыка <music@support.yandex.ru>",
     "homepage": "https://music.yandex.ru/download/",
@@ -67,9 +67,9 @@
         ]
     },
     "buildInfo": {
-        "VERSION": "5.130.1",
-        "BRANCH": "r22391770",
-        "BUILD_TIME": "2026-12-01T15:17:27Z"
+        "VERSION": "5.131.0",
+        "BRANCH": "r22544793",
+        "BUILD_TIME": "2026-12-08T14:43:52Z"
     },
     "common": {
         "SHOW_RELEASE_NOTES": true,
@@ -83,7 +83,7 @@
         "REVOCATION_DEFENSE_ENABLED": false
     },
     "modification": {
-        "version": "2.3.2",
+        "version": "2.3.3",
         "realYMVersion": "5.130.1",
         "lastfm": {
             "apikey": "e6c5281b3221cb5d9b6684ec1a5f6f85",
