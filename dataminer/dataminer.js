@@ -48,6 +48,8 @@ const HTTP_METHODS = ['get', 'post', 'put', 'delete', 'patch', 'head', 'options'
 const MOBX_CHAIN_METHODS = new Set(['model', 'props', 'views', 'actions', 'named']);
 const APP_PAGE_FILE_EXTENSIONS = new Set(['.html', '.txt']);
 const APP_PAGE_SOURCE_ORDER = ['registry', 'html', 'txt', 'chunk'];
+const ICON_SPRITE_REFERENCE_PREFIX = '/icons/sprite.svg#';
+const SIZED_ICON_KEY = /^(.+)_(xxxs|xxs|xs|s|m|l|xl|xxl|xxxl)$/;
 
 // === experiments ===
 const experiments = new Set();
@@ -461,6 +463,33 @@ function extractIconCollectionFromObject(objNode) {
                 if (iconName) addIconToCollection(iconName, size);
             }
         }
+    }
+}
+
+function extractFlatIconCollection(objNode) {
+    const keys = [];
+    let hasSpriteReference = false;
+
+    for (const prop of objNode.properties) {
+        if (prop.type !== 'ObjectProperty' || prop.computed) return;
+        const key = getPropertyKeyName(prop);
+        if (!key || !/^[a-z0-9_-]+$/i.test(key)) return;
+
+        if (getStaticStringValue(prop.value) === `${ICON_SPRITE_REFERENCE_PREFIX}${key}`) {
+            hasSpriteReference = true;
+        } else {
+            const callee = prop.value.callee;
+            const target = callee?.type === 'SequenceExpression' ? callee.expressions.at(-1) : callee;
+            if (getMemberPropertyName(target) !== 'forwardRef' && target?.name !== 'forwardRef') return;
+        }
+
+        keys.push(key);
+    }
+
+    if (!hasSpriteReference) return;
+    for (const key of keys) {
+        const match = key.match(SIZED_ICON_KEY);
+        addIconToCollection(match?.[1] ?? key, match?.[2]);
     }
 }
 
@@ -1190,6 +1219,7 @@ function createOutputJson(data, fileName) {
 
         try {
             const mayContainRussianCatalogMap = code.includes('./ru.json');
+            const mayContainFlatIconCollection = code.includes(ICON_SPRITE_REFERENCE_PREFIX);
             traverse(ast, {
                 CallExpression(callPath) {
                     if (isHttpMethodCallee(callPath.node.callee) && isDirectlyAwaited(callPath)) {
@@ -1253,6 +1283,7 @@ function createOutputJson(data, fileName) {
 
                 ObjectExpression(objectPath) {
                     if (mayContainRussianCatalogMap) collectRussianCatalogModules(objectPath.node, russianCatalogModules);
+                    if (mayContainFlatIconCollection) extractFlatIconCollection(objectPath.node);
                     const registryPages = extractAppPageRegistryFromObject(objectPath.node, relPath);
                     if (!registryPages) return;
 

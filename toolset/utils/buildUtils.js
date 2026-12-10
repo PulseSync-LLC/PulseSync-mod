@@ -453,18 +453,6 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
     const buildRuntime = (force = false) => buildRendererWebModule(rendererWebModules.runtime, force);
     const installRuntimeBuild = (sourcePath, info) => installRendererWebModuleBuild(rendererWebModules.runtime, sourcePath, info);
 
-    function deriveOutputDir(srcPath, extractedSuffix) {
-        const baseName = path.basename(srcPath);
-        const parentDir = path.dirname(srcPath);
-
-        if (baseName.endsWith('@pure')) {
-            return path.join(parentDir, `${baseName.slice(0, -'@pure'.length)}${extractedSuffix}`);
-        }
-
-        const fallbackSuffix = extractedSuffix.startsWith('@') ? `-${extractedSuffix.slice(1)}` : extractedSuffix;
-        return path.join(parentDir, `${baseName}${fallbackSuffix}`);
-    }
-
     async function resolveBuildSource(srcPath = SRC_PATH) {
         const workPath = await extractUtils.resolvePathShortcut(srcPath);
 
@@ -815,7 +803,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
             return undefined;
         }
 
-        const resolvedDest = destDir ?? deriveOutputDir(resolvedSrc, '@pretty');
+        const resolvedDest = destDir ?? path.join(path.dirname(resolvedSrc), `${path.basename(resolvedSrc, '@pure')}@pretty`);
         console.log('Форматирование через Oxfmt');
         console.time('Форматирование завершено');
 
