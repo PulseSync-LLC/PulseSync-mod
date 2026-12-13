@@ -4,6 +4,8 @@ const { isDeepStrictEqual } = require('node:util');
 
 const PACKAGE_BUILD_FIELDS = ['version', 'dependencies', 'devDependencies', 'optionalDependencies', 'resolutions', 'engines', 'packageManager'];
 const BUILD_CONFIG_FILES = new Set(['yarn.lock', '.npmrc', '.yarnrc', '.yarnrc.yml', '.gitattributes']);
+const PACKAGING_CODE =
+    /^toolset(?:\.js|\/(?:core|commands\/build|utils\/(?:buildUtils|commandTasks|incrementalAsar|packageUtils|runtime|options|zstdUtils|integrityUtils))\.js)$/;
 
 function shouldBuildBranch(changedFiles, previousPackage, currentPackage) {
     if (changedFiles.some((file) => /^(src|webModules|native)\//.test(file) || BUILD_CONFIG_FILES.has(file))) return true;
@@ -16,6 +18,7 @@ function resolveBranchBuild({ eventName, beforeSha, git = (args) => execFileSync
     if (eventName === 'workflow_dispatch' || !/^[a-f0-9]{40,64}$/i.test(beforeSha ?? '') || /^0+$/.test(beforeSha)) return true;
     try {
         const changedFiles = git(['diff', '--name-only', '-z', beforeSha, 'HEAD', '--']).split('\0').filter(Boolean);
+        if (changedFiles.some((file) => PACKAGING_CODE.test(file))) return true;
         if (!changedFiles.includes('package.json')) return shouldBuildBranch(changedFiles);
         return shouldBuildBranch(changedFiles, JSON.parse(git(['show', `${beforeSha}:package.json`])), JSON.parse(git(['show', 'HEAD:package.json'])));
     } catch (error) {
@@ -24,10 +27,14 @@ function resolveBranchBuild({ eventName, beforeSha, git = (args) => execFileSync
     }
 }
 
-if (require.main === module) {
-    const build = resolveBranchBuild({ eventName: process.env.GITHUB_EVENT_NAME, beforeSha: process.env.BEFORE_SHA });
+async function main() {
+    const eventName = process.env.GITHUB_EVENT_NAME;
+    const beforeSha = eventName === 'push' ? await require('../ci/branchRelease.js').publishedBase() : null;
+    const build = resolveBranchBuild({ eventName, beforeSha });
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `build=${build}\n`);
     console.log(`Development artifact build: ${build ? 'enabled' : 'skipped'}`);
 }
+
+if (require.main === module) main();
 
 module.exports = { shouldBuildBranch, resolveBranchBuild };

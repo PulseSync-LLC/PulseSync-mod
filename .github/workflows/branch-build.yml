@@ -13,7 +13,7 @@ on:
 
 concurrency:
     group: branch-build-${{ inputs.ref && 'dev' || github.ref_name }}
-    cancel-in-progress: true
+    cancel-in-progress: false
 
 permissions:
     contents: write
@@ -44,7 +44,7 @@ jobs:
             - name: Resolve development build scope
               id: changes
               env:
-                  BEFORE_SHA: ${{ github.event.before }}
+                  GH_TOKEN: ${{ github.token }}
                   SPOOF_REF: ${{ inputs.ref }}
               run: |
                   if [ -n "$SPOOF_REF" ]; then
@@ -60,7 +60,6 @@ jobs:
         runs-on: windows-2025
         timeout-minutes: 60
         env:
-            GH_TOKEN: ${{ github.token }}
             NO_COLOR: 1
             BUILD_SHA: ${{ inputs.ref || github.sha }}
             BUILD_BRANCH: dev
@@ -70,6 +69,7 @@ jobs:
               uses: actions/checkout@v7.0.1
               with:
                   ref: ${{ inputs.ref || github.sha }}
+                  persist-credentials: false
 
             - name: Set up Node.js
               id: node
@@ -148,8 +148,11 @@ jobs:
               shell: pwsh
               run: |
                   corepack enable
+                  if ($LASTEXITCODE -ne 0) { throw 'Corepack setup failed.' }
                   yarn install --immutable
+                  if ($LASTEXITCODE -ne 0) { throw 'Toolset dependency installation failed.' }
                   yarn --cwd src install --immutable
+                  if ($LASTEXITCODE -ne 0) { throw 'Application dependency installation failed.' }
 
             - name: Create build metadata
               shell: pwsh
@@ -157,8 +160,8 @@ jobs:
                   $metadata = [ordered]@{
                     branch = $env:BUILD_BRANCH
                     commit = $env:BUILD_SHA
-                    version = node -p "require('./package.json').version"
-                    yandexMusicVersion = node -p "require('./src/package.json').version"
+                    version = (Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json).version
+                    yandexMusicVersion = (Get-Content -Raw -LiteralPath src/package.json | ConvertFrom-Json).version
                     builtAt = [DateTimeOffset]::UtcNow.ToString('o')
                   }
                   $metadata | ConvertTo-Json | Set-Content -LiteralPath build.json -Encoding utf8NoBOM
@@ -171,23 +174,6 @@ jobs:
               run: node -e "const path = require('path'); require('7zip-min').pack(path.resolve('builds/latest/app.asar.unpacked'), path.resolve('builds/latest/app.asar.unpacked.zip')).catch(error => { console.error(error); process.exit(1) })"
 
             - name: Publish rolling prerelease
-              shell: pwsh
-              run: |
-                  $remoteDev = git ls-remote origin refs/heads/dev
-                  if ($LASTEXITCODE -ne 0) { throw 'Failed to resolve dev branch.' }
-                  if (($remoteDev -split '\s+')[0] -ne $env:BUILD_SHA) {
-                    Write-Host 'Skipping publication because dev has moved to a newer commit.'
-                    exit 0
-                  }
-                  $tag = "branch-$env:BUILD_BRANCH"
-                  $releaseName = $env:BUILD_BRANCH
-
-                  if (gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null) {
-                    git tag --force $tag $env:BUILD_SHA
-                    git push origin "refs/tags/$tag" --force
-                    gh release edit $tag --repo $env:GITHUB_REPOSITORY --title $releaseName --prerelease
-                  } else {
-                    gh release create $tag --repo $env:GITHUB_REPOSITORY --target $env:BUILD_SHA --title $releaseName --prerelease
-                  }
-
-                  gh release upload $tag builds/latest/app.asar.zst builds/latest/app.asar.unpacked.zip build.json --repo $env:GITHUB_REPOSITORY --clobber
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: node toolset/ci/branchRelease.js
