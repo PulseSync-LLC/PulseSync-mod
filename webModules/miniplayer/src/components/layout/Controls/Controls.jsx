@@ -30,6 +30,7 @@ export default function Controls() {
     return (
         <div className="Controls_container">
             <ProgressBar
+                key={playerState.track?.id}
                 duration={playerState.track?.durationMs}
                 initialProgress={progress}
                 initialTimestamp={playerState.timestamp}

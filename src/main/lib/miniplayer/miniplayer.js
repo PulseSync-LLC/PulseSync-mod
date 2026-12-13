@@ -4,6 +4,7 @@ const fs = require('fs');
 const store_js_1 = require('../store.js');
 const pulsesyncDevConfig_js_1 = require('../pulsesyncDevConfig.js');
 const hex2hsl = require('./hex2hsl.js');
+const { getMiniPlayerBounds } = require('./windowBounds.js');
 const isMacOS = process.platform === 'darwin';
 
 class MiniPlayer {
@@ -50,39 +51,13 @@ class MiniPlayer {
             return this.window;
         }
 
-        const dimensions = (this.lastSettingsState?.miniplayer?.saveDimensions ?? true) ? this.lastSettingsState?.miniplayer?.window : undefined;
-        let position = this.lastSettingsState?.miniplayer?.savePosition ? this.lastSettingsState?.miniplayer?.window : undefined;
-
-        const isWithinDisplayBounds = (pos, display) => {
-            const area = display.workArea;
-            return pos.x >= area.x && pos.y >= area.y && pos.x < area.x + area.width && pos.y < area.y + area.height;
-        };
-
-        let scaleFactor = 1;
-        if (Number.isFinite(position?.x) && Number.isFinite(position?.y)) {
-            const primaryDisplay = electron.screen.getPrimaryDisplay(),
-                nearestDisplay = electron.screen.getDisplayNearestPoint(position) ?? primaryDisplay;
-
-            if (!isMacOS) scaleFactor = 1 / (nearestDisplay.scaleFactor ?? primaryDisplay.scaleFactor);
-
-            if (!isWithinDisplayBounds(position, nearestDisplay)) {
-                position = undefined;
-            }
-        } else {
-            position = undefined;
-        }
-
         const allowedTrackColors = !this.lastSettingsState?.playerBarEnhancement?.disablePerTrackColors;
         const trackColor = this.lastPlayerState?.track?.derivedColors?.average;
 
         const backgroundColor = trackColor && allowedTrackColors ? hex2hsl(trackColor, 20).css : '#141414';
 
         const miniPlayerWindow = new electron.BrowserWindow({
-            width: (dimensions?.width ?? 380) * scaleFactor,
-            height: (dimensions?.height ?? 590) * scaleFactor,
-            minWidth: 275,
-            minHeight: 200,
-            ...(position ? { x: position.x, y: position.y } : { center: true }),
+            ...getMiniPlayerBounds(this.lastSettingsState?.miniplayer, electron.screen),
             backgroundColor: backgroundColor,
             frame: isMacOS,
             resizable: true,
@@ -109,42 +84,28 @@ class MiniPlayer {
 
         if (isMacOS) miniPlayerWindow.setWindowButtonVisibility(true);
 
-        let resizeTimer = null;
-        let moveTimer = null;
-        const saveWindowSize = () => {
+        let saveTimer;
+        const saveBounds = () => {
+            clearTimeout(saveTimer);
             if (miniPlayerWindow.isDestroyed()) return;
-            const bounds = isMacOS ? miniPlayerWindow.getNormalBounds() : null;
-            const size = bounds ? [bounds.width, bounds.height] : miniPlayerWindow.getSize();
-            store_js_1.set('modSettings.miniplayer.window.width', size[0]);
-            store_js_1.set('modSettings.miniplayer.window.height', size[1]);
+            const settings = this.lastSettingsState?.miniplayer;
+            if (!settings?.saveDimensions && !settings?.savePosition) return;
+            const { x, y, width, height } = miniPlayerWindow.getNormalBounds();
+            const changes = {
+                ...(settings.saveDimensions ? { width, height } : {}),
+                ...(settings.savePosition ? { x, y } : {}),
+            };
+            for (const [key, value] of Object.entries(changes)) {
+                if (settings.window?.[key] !== value) store_js_1.set(`modSettings.miniplayer.window.${key}`, value);
+            }
         };
-        const saveWindowPosition = () => {
-            if (miniPlayerWindow.isDestroyed()) return;
-            const bounds = isMacOS ? miniPlayerWindow.getNormalBounds() : null;
-            const position = bounds ? [bounds.x, bounds.y] : miniPlayerWindow.getPosition();
-            store_js_1.set('modSettings.miniplayer.window.x', position[0]);
-            store_js_1.set('modSettings.miniplayer.window.y', position[1]);
+        const scheduleSave = () => {
+            clearTimeout(saveTimer);
+            saveTimer = setTimeout(saveBounds, 150);
         };
-
-        if (isMacOS) {
-            miniPlayerWindow.on('resize', () => {
-                clearTimeout(resizeTimer);
-                resizeTimer = setTimeout(saveWindowSize, 150);
-            });
-            miniPlayerWindow.on('move', () => {
-                clearTimeout(moveTimer);
-                moveTimer = setTimeout(saveWindowPosition, 150);
-            });
-            miniPlayerWindow.on('close', () => {
-                clearTimeout(resizeTimer);
-                clearTimeout(moveTimer);
-                saveWindowSize();
-                saveWindowPosition();
-            });
-        } else {
-            miniPlayerWindow.on('resized', saveWindowSize);
-            miniPlayerWindow.on('moved', saveWindowPosition);
-        }
+        miniPlayerWindow.on('resize', scheduleSave);
+        miniPlayerWindow.on('move', scheduleSave);
+        miniPlayerWindow.on('close', saveBounds);
 
         miniPlayerWindow.once('ready-to-show', () => {
             if (miniPlayerWindow.isDestroyed() || this.window !== miniPlayerWindow) return;
@@ -158,8 +119,7 @@ class MiniPlayer {
         });
 
         miniPlayerWindow.on('closed', () => {
-            clearTimeout(resizeTimer);
-            clearTimeout(moveTimer);
+            clearTimeout(saveTimer);
             if (this.window === miniPlayerWindow) {
                 this.window = null;
                 this.appliedMacPinState = null;

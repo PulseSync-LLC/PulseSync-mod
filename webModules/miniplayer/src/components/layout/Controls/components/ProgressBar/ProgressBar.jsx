@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import Slider from '../../../../ui/Slider/Slider.jsx'
 
@@ -14,32 +14,55 @@ export default function ProgressBar({
     alwaysShowTimestamp = false,
     style = undefined,
 }) {
-    const [progress, setProgress] = useState(initialProgress)
-    const [previousInput, setPreviousInput] = useState({ initialProgress, initialTimestamp })
-    const [isSeeking, setIsSeeking] = useState(false)
-    const trackBeganAt = initialTimestamp - initialProgress * 1000
+    const pointer = useRef(null)
+    const [draft, setDraft] = useState(null)
+    const [pending, setPending] = useState(null)
+    const [now, setNow] = useState(() => Date.now())
+    const durationSeconds = Number.isFinite(duration) ? Math.max(0, duration / 1000) : 0
+    const elapsed = isPlaying ? Math.max(0, now - initialTimestamp) / 1000 : 0
+    const playback = (initialProgress || 0) + (elapsed || 0)
+    const progress = Math.min(durationSeconds, Math.max(0, draft ?? pending?.value ?? playback))
 
-    if (
-        !Object.is(previousInput.initialProgress, initialProgress) ||
-        !Object.is(previousInput.initialTimestamp, initialTimestamp)
-    ) {
-        setPreviousInput({ initialProgress, initialTimestamp })
-        setProgress(initialProgress)
+    // An unrelated player update can precede the seek acknowledgement.
+    if (pending && initialTimestamp >= pending.sentAt) {
+        const advance = isPlaying ? (initialTimestamp - pending.sentAt) / 1000 : 0
+
+        if (initialProgress >= pending.value - 0.5 && initialProgress <= pending.value + advance + 0.5) {
+            setPending(null)
+        }
     }
 
     useEffect(() => {
-        const handle = () => {
-            const now = Date.now()
-            const newProgress = (now - trackBeganAt) / 1000
-
-            if (isPlaying && !isSeeking) {
-                setProgress(newProgress)
-            }
+        if (!isPlaying) {
+            return
         }
-        const intervalId = setInterval(handle, 250)
+
+        const intervalId = setInterval(() => setNow(Date.now()), 250)
 
         return () => clearInterval(intervalId)
-    }, [trackBeganAt, isPlaying, isSeeking])
+    }, [isPlaying])
+
+    useEffect(() => {
+        if (!pending) {
+            return
+        }
+
+        const timeout = setTimeout(() => setPending(null), 2000)
+
+        return () => clearTimeout(timeout)
+    }, [pending])
+
+    const seek = value => {
+        setPending({ value, sentAt: Date.now() })
+        onSeeked?.(value)
+    }
+
+    const cancelDrag = event => {
+        if (pointer.current === event.pointerId) {
+            pointer.current = null
+            setDraft(null)
+        }
+    }
 
     return (
         <div className="ProgressBar_container" style={style}>
@@ -51,24 +74,39 @@ export default function ProgressBar({
                 className="ProgressBar_slider"
                 value={progress}
                 min={0}
-                max={(duration || Infinity) / 1000}
+                aria-label="Позиция трека"
+                max={durationSeconds}
+                disabled={!durationSeconds}
                 step={1}
                 onChange={value => {
-                    setProgress(value)
+                    if (pointer.current === null) {
+                        seek(value)
+                    } else {
+                        setDraft(value)
+                    }
                 }}
-                onMouseDown={() => {
-                    setIsSeeking(true)
-                }}
-                onMouseUp={() => {
-                    if (typeof onSeeked === 'function') {
-                        onSeeked(progress)
+                onPointerDown={event => {
+                    if (event.button !== 0 || pointer.current !== null) {
+                        return
                     }
 
-                    setIsSeeking(false)
+                    event.currentTarget.setPointerCapture(event.pointerId)
+                    pointer.current = event.pointerId
+                    setDraft(progress)
                 }}
+                onPointerUp={event => {
+                    if (pointer.current !== event.pointerId) {
+                        return
+                    }
+
+                    cancelDrag(event)
+                    seek(event.currentTarget.valueAsNumber)
+                }}
+                onPointerCancel={cancelDrag}
+                onLostPointerCapture={cancelDrag}
             />
             <TimeStamp
-                seconds={(duration || 0) / 1000}
+                seconds={durationSeconds}
                 className={!alwaysShowTimestamp ? 'ProgressBar_timestamp_hover' : undefined}
             />
         </div>
