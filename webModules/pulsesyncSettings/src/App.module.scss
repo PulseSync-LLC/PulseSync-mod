@@ -346,14 +346,21 @@
     &[data-searching='true'] {
         gap: 24px;
     }
+}
 
-    &[data-searching='true']:not(:has([data-pulsesync-setting-id]))::after {
-        display: grid;
-        place-items: center;
-        min-height: 160px;
+.results {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+
+    h3 {
+        margin: 0;
+        font-size: 18px;
+    }
+
+    span {
         color: var(--ym-controls-color-secondary-text-enabled, #a0a0a0);
         font-size: 14px;
-        content: 'Настройки не найдены';
     }
 }
 
@@ -362,10 +369,6 @@
 
     &:empty,
     &:not(:has([data-pulsesync-setting-id])) {
-        display: none;
-    }
-
-    &[hidden] {
         display: none;
     }
 }
@@ -452,7 +455,7 @@
     .navigationButton,
     .search,
     .search input::placeholder,
-    .content[data-searching='true']:not(:has([data-pulsesync-setting-id]))::after {
+    .results span {
         color: var(--ym-controls-color-primary-text-enabled, #666);
     }
 

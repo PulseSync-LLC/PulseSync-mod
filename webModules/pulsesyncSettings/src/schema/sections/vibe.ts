@@ -110,7 +110,18 @@ export const vibeAppearanceSchema = defineSettingsSection({
             },
             disabledWhen: animationDisabled,
         },
-        { type: 'custom', id: VIBE_SHADER_SOURCE_KEY, component: CustomShaderSetting },
+        {
+            type: 'custom',
+            id: VIBE_SHADER_SOURCE_KEY,
+            component: CustomShaderSetting,
+            searchText: [
+                'Пользовательский шейдер',
+                'Фрагментный шейдер GLSL ES 1.00 (.frag или .glsl).',
+                'Шейдер загружен.',
+                'Импортировать шейдер',
+                'Обновить или удалить шейдер',
+            ],
+        },
         {
             type: 'toggle',
             key: `${PREFIX}useVibeWidgetColors`,

@@ -42,7 +42,7 @@ const loadReleaseNotes_js_1 = require('./lib/loadReleaseNotes.js');
 const deviceInfo_js_1 = require('./lib/deviceInfo.js');
 const pulsesyncDevConfig_js_1 = require('./lib/pulsesyncDevConfig.js');
 
-const isAccelerator = require('electron-is-accelerator');
+const { registerShortcuts } = require('./lib/globalShortcuts/registration.js');
 const windowsHotkeys = require('./lib/globalShortcuts/windowsHelper.js');
 const modUpdater_js_1 = require('./lib/modUpdater.js');
 
@@ -255,64 +255,14 @@ const buildFeaturesPatch = (path, value) => {
     return patch;
 };
 
-const updateGlobalShortcuts = () => {
-    eventsLogger.info('(GlobalShortcuts) Update triggered.');
-    electron_1.globalShortcut.unregisterAll();
-
-    const settings = store_js_1.getModSettings()?.globalShortcuts;
-    if (!settings?.enable) {
-        windowsHotkeys.stop();
-        return;
-    }
-    if (isGlobalShortcutsRecordingActive) {
-        windowsHotkeys.pause();
-        return;
-    }
-
-    const entries = [];
-    for (const [commands, accelerator] of Object.entries(settings)) {
-        if (commands === 'enable') continue;
-        if (typeof accelerator !== 'string' || !isAccelerator(accelerator)) {
-            eventsLogger.warn(`(GlobalShortcuts) ${commands} is not registered. Invalid accelerator: ${accelerator}`);
-            continue;
-        }
-        entries.push({
-            accelerator,
-            callback: () => {
-                for (const command of commands.split(' ')) {
-                    const [actionName, value] = command.split('|');
-                    const action = playerActions_js_1.PlayerActions[actionName];
-                    const isVolumePercentAction = [
-                        playerActions_js_1.PlayerActions.SET_VOLUME,
-                        playerActions_js_1.PlayerActions.INCREASE_VOLUME,
-                        playerActions_js_1.PlayerActions.DECREASE_VOLUME,
-                    ].includes(action);
-                    if (isVolumePercentAction && !Number.isFinite(Number(value))) {
-                        eventsLogger.warn(`(GlobalShortcuts) ${command} is skipped. Invalid volume value: ${value}`);
-                        continue;
-                    }
-                    const normalizedValue = isVolumePercentAction ? Math.min(Math.max(Number(value), 0), 100) / 100 : value;
-                    sendPlayerAction(mainWindow, action, normalizedValue);
-                }
-            },
-        });
-    }
-    const registerElectron = (shortcuts = entries) => {
-        for (const { accelerator, callback } of shortcuts) {
-            try {
-                if (!electron_1.globalShortcut.register(accelerator, callback)) eventsLogger.warn('(GlobalShortcuts) Registration failed:', accelerator);
-            } catch (error) {
-                eventsLogger.warn('(GlobalShortcuts) Registration failed:', accelerator, error.message);
-            }
-        }
-    };
-    const registerRemaining = (shortcuts) => {
-        electron_1.globalShortcut.unregisterAll();
-        registerElectron(shortcuts);
-    };
-    const remaining = windowsHotkeys.setBindings(entries, { onReady: registerRemaining, onFallback: () => registerRemaining(entries) });
-    registerElectron(remaining);
-};
+const updateGlobalShortcuts = (settings = store_js_1.getModSettings()?.globalShortcuts) =>
+    registerShortcuts(settings, {
+        globalShortcut: electron_1.globalShortcut,
+        windowsHotkeys,
+        sendAction: (action, value) => sendPlayerAction(mainWindow, action, value),
+        logger: eventsLogger,
+        recording: isGlobalShortcutsRecordingActive,
+    });
 
 const restartApplication = () => {
     electron_1.app.relaunch();
@@ -1228,8 +1178,10 @@ const handleApplicationEvents = (window) => {
             timings: data.timings,
         });
     });
+    let lastReportedPlayback;
     ipcRegistry.on(IpcChannel.PLAYER_STATE, (event, data) => {
-        if (data.isPlaying === false && (data.status === 'paused' || data.status === 'idle')) {
+        const terminal = data.status === 'ended' || data.status === 'idle';
+        if (data.isPlaying === false && (data.status === 'paused' || terminal)) {
             quietPlaybackSince ??= performance.now();
         } else {
             resetIdleUpdatePlayback();
@@ -1265,7 +1217,18 @@ const handleApplicationEvents = (window) => {
             MiniPlayer.updatePlayerState(structuredClone(data));
             (0, taskBarExtension_js_1.onPlayerStateChange)(window, data);
 
+            if (terminal && lastReportedPlayback) {
+                // During auto-advance the queue can already point at the next track.
+                const stopped = { ...lastReportedPlayback, status: 'ended', isPlaying: false };
+                lastReportedPlayback = undefined;
+                (0, scrobbleManager_js_1.handlePlayingStateEvent)(structuredClone(stopped));
+                if (data.status === 'ended' && stopped.progress?.duration) stopped.progress = { ...stopped.progress, position: stopped.progress.duration };
+                (0, pulseSyncManager_js_1.updatePlayerState)({ ...structuredClone(stopped), status: 'paused' });
+                (0, discordRichPresence_js_1.discordRichPresence)(stopped);
+                return;
+            }
             if (isPlayable) {
+                if (data.track) lastReportedPlayback = data;
                 (0, scrobbleManager_js_1.handlePlayingStateEvent)(structuredClone(data));
                 (0, pulseSyncManager_js_1.updatePlayerState)(structuredClone(data));
                 (0, discordRichPresence_js_1.discordRichPresence)(structuredClone(data));
@@ -1320,10 +1283,22 @@ const handleApplicationEvents = (window) => {
                 value = false;
             }
         }
-        store_js_1.set(key, value);
+        if (key === 'modSettings.globalShortcuts') {
+            try {
+                if (isGlobalShortcutsRecordingActive) throw new Error('Сначала завершите запись сочетания клавиш.');
+                const failure = updateGlobalShortcuts(value);
+                if (failure) throw new Error(failure);
+                store_js_1.set(key, value);
+            } catch (error) {
+                updateGlobalShortcuts();
+                throw error;
+            }
+        } else {
+            store_js_1.set(key, value);
+        }
         if (key === 'modSettings.window.preventDisplaySleep' || key === 'modSettings.window' || key === 'modSettings') updateSuspension();
         if (key === 'modSettings.r128Normalization' && value !== true) ugcLoudness.cancelPending();
-        if ('string' == typeof key && ('modSettings.globalShortcuts' === key || key.startsWith('modSettings.globalShortcuts.'))) {
+        if (typeof key === 'string' && key.startsWith('modSettings.globalShortcuts.')) {
             updateGlobalShortcuts();
         }
         if (key === 'modSettings.playerBarEnhancement.enableYandexStationCast') {
@@ -1333,11 +1308,8 @@ const handleApplicationEvents = (window) => {
                 void yandexStationRuntime.stop();
             }
         }
-        if (key === WASAPI_EXCLUSIVE_OUTPUT_ENABLED_SETTING_KEY) {
+        if (key === WASAPI_EXCLUSIVE_OUTPUT_ENABLED_SETTING_KEY || key === YASP_CHUNK_TAP_ENABLED_SETTING_KEY || key === 'modSettings.nativeAudioOutput.preloadWasapiExclusiveOutput') {
             nativeAudioOutput.applyWasapiExclusiveOutputSetting();
-        }
-        if (key === YASP_CHUNK_TAP_ENABLED_SETTING_KEY && value !== true) {
-            nativeAudioOutput.stopWasapiExclusiveOutput('YASP tap disabled');
         }
         if (key === WASAPI_EXCLUSIVE_DEVICE_ID_SETTING_KEY) {
             nativeAudioOutput.switchWasapiExclusiveOutputDevice(value);

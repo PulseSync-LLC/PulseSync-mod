@@ -209,7 +209,7 @@ export function normalizeActionValue(action: string, value: string) {
         return value;
     }
 
-    const normalized = value.replace(',', '.').replace(/[^0-9.]/g, '');
+    const normalized = value.trim().replace(',', '.');
 
     if (!normalized) {
         return '';
@@ -218,7 +218,7 @@ export function normalizeActionValue(action: string, value: string) {
     const number = Number(normalized);
 
     if (!Number.isFinite(number)) {
-        return normalized;
+        return '';
     }
 
     return ACTIONS_WITH_VALUE.slice(0, 3).includes(action)
@@ -226,12 +226,9 @@ export function normalizeActionValue(action: string, value: string) {
         : String(Math.max(number, 0));
 }
 
-export function serializeConfig(enabled: boolean, items: ShortcutDraft[]): GlobalShortcutsConfig {
-    const config: GlobalShortcutsConfig = { enable: enabled };
-
-    for (const item of items) {
-        const accelerator = item.accelerator.trim();
-        const commands = item.commands.flatMap((command) => {
+function commandKey(item: ShortcutDraft) {
+    return item.commands
+        .flatMap((command) => {
             const action = command.action.trim();
 
             if (!action) {
@@ -245,15 +242,54 @@ export function serializeConfig(enabled: boolean, items: ShortcutDraft[]): Globa
             const value = normalizeActionValue(action, command.value) || ACTION_DEFAULT_VALUES[action] || '0';
 
             return [`${action}|${value}`];
-        });
+        })
+        .join(' ');
+}
 
-        if (accelerator && commands.length) {
-            config[commands.join(' ')] = accelerator;
+export function prepareConfig(enabled: boolean, items: ShortcutDraft[]) {
+    const config: GlobalShortcutsConfig = { enable: enabled };
+    const byCommand = new Map<string, string[]>();
+
+    for (const item of items) {
+        const accelerator = item.accelerator.trim();
+        const key = commandKey(item);
+
+        if (!accelerator || !key) {
+            continue;
+        }
+
+        const ids = byCommand.get(key) ?? [];
+
+        ids.push(item.id);
+        byCommand.set(key, ids);
+
+        if (ids.length === 1) {
+            config[key] = accelerator;
         }
     }
 
-    return config;
+    const conflicts = new Map<string, string[]>();
+
+    for (const ids of byCommand.values()) {
+        if (ids.length > 1) {
+            for (const id of ids) {
+                conflicts.set(
+                    id,
+                    ids.filter((other) => other !== id),
+                );
+            }
+        }
+    }
+
+    return { conflicts, config: conflicts.size ? undefined : config };
 }
+
+type ShortcutList = ReturnType<typeof parseConfig>;
+
+export type ShortcutSession = ShortcutList & {
+    saved: ShortcutList;
+    error?: string;
+};
 
 const DISPLAY_PARTS: Record<string, string> = {
     Plus: '+',

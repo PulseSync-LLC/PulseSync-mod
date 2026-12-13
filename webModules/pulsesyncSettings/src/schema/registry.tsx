@@ -1,8 +1,12 @@
 import type { ReactNode } from 'react';
 import type { ModSettingsApi } from '../api/modSettings';
 import { AudioSettings } from '../features/audio/AudioSettings';
-import { GlobalShortcutsSettings } from '../features/global-shortcuts/GlobalShortcutsSettings';
+import {
+    GlobalShortcutsSettings,
+    type ShortcutSessionProps,
+} from '../features/global-shortcuts/GlobalShortcutsSettings';
 import { LastFmSettings } from '../features/lastfm/LastFmSettings';
+import { createSectionIndex, schemaSearchTerms } from './search';
 import { SchemaSettingsSection } from './SchemaSettingsSection';
 import { appSectionsSchema, appUpdatesSchema, downloaderSchema, playlistSchema } from './sections/general';
 import { crossfadeSchema } from './sections/crossfade';
@@ -16,11 +20,15 @@ type SettingsRenderProps = {
     api: ModSettingsApi | undefined;
     displayMaxFps: number;
     onRestartRequired: () => void;
+    shortcuts: ShortcutSessionProps;
 };
 
 type SettingsSectionDefinition = {
     id: string;
     label: string;
+    index: string[];
+    pathKeys?: string[];
+    loadTerms?: (api: ModSettingsApi) => Promise<(string | undefined)[]>;
     render: (props: SettingsRenderProps) => ReactNode;
 };
 
@@ -28,6 +36,8 @@ function schemaSection(id: string, label: string, schema: SettingsSectionSchema)
     return {
         id,
         label,
+        index: createSectionIndex([id, label, ...schemaSearchTerms(schema)]),
+        pathKeys: schema.items.flatMap((item) => (item.type === 'path' ? [item.key] : [])),
         render: ({ api, displayMaxFps, onRestartRequired }) => (
             <SchemaSettingsSection
                 api={api}
@@ -42,9 +52,16 @@ function schemaSection(id: string, label: string, schema: SettingsSectionSchema)
 function customSection(
     id: string,
     label: string,
+    component: { searchTerms: readonly string[]; loadSearchTerms?: SettingsSectionDefinition['loadTerms'] },
     render: SettingsSectionDefinition['render'],
 ): SettingsSectionDefinition {
-    return { id, label, render };
+    return {
+        id,
+        label,
+        index: createSectionIndex([id, label, ...component.searchTerms]),
+        render,
+        loadTerms: component.loadSearchTerms,
+    };
 }
 
 export const SETTINGS_GROUPS = [
@@ -54,7 +71,9 @@ export const SETTINGS_GROUPS = [
             schemaSection('playlists', 'Плейлисты', playlistSchema),
             schemaSection('downloader', 'Скачивание', downloaderSchema),
             schemaSection('application', 'Разделы приложения', appSectionsSchema),
-            customSection('shortcuts', 'Горячие клавиши', ({ api }) => <GlobalShortcutsSettings api={api} />),
+            customSection('shortcuts', 'Горячие клавиши', GlobalShortcutsSettings, ({ api, shortcuts }) => (
+                <GlobalShortcutsSettings api={api} {...shortcuts} />
+            )),
         ],
     },
     {
@@ -78,14 +97,14 @@ export const SETTINGS_GROUPS = [
         sections: [
             schemaSection('discord-rpc', 'Discord RPC', discordRpcSchema),
             schemaSection('lrclib', 'LRCLib', lrclibSchema),
-            customSection('lastfm', 'Скробблинг', ({ api }) => <LastFmSettings api={api} />),
+            customSection('lastfm', 'Скробблинг', LastFmSettings, ({ api }) => <LastFmSettings api={api} />),
         ],
     },
     {
         label: 'Система и ynison',
         sections: [
             schemaSection('system', 'Системные настройки', systemSchema),
-            customSection('audio', 'Настройки аудио', ({ api, onRestartRequired }) => (
+            customSection('audio', 'Настройки аудио', AudioSettings, ({ api, onRestartRequired }) => (
                 <AudioSettings api={api} onRestartRequired={onRestartRequired} />
             )),
             schemaSection('crossfade', 'Кроссфейд', crossfadeSchema),

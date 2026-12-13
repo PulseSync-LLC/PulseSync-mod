@@ -88,6 +88,7 @@ export type StoredSettingsSchemaItem =
           id: string;
           type: 'custom';
           component: ComponentType<{ context: SettingsSchemaContext }>;
+          searchText: readonly string[];
       }
     | HeadingSettingSchema
     | InputSettingSchema

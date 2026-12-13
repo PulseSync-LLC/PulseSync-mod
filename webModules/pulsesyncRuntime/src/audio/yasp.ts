@@ -1,10 +1,21 @@
-import { NATIVE_AUDIO_CHUNK_TAP_SETTING_KEY } from '../config';
+import {
+    NATIVE_AUDIO_CHUNK_TAP_SETTING_KEY,
+    WASAPI_EXCLUSIVE_OUTPUT_SETTING_KEY,
+    WASAPI_PRELOAD_SETTING_KEY,
+} from '../config';
 import { YASP_METADATA_PROBE_CHUNK_LIMIT, pulseSyncYaspWorkerBootstrap } from './yaspWorker';
 
 const TAP_OFF = 'off';
 const TAP_METADATA = 'metadata';
 const TAP_STREAM = 'stream';
+
+type WorkerTap = { worker: WeakRef<Worker>; mode: string; confirmed: string | null };
+
+const workers = new Map<string, WorkerTap>();
+const workerCleanup = new FinalizationRegistry<string>((id) => workers.delete(id));
+let wasapiSupported = true;
 let workerCounter = 0;
+let sourceTimer: number | undefined;
 let currentSourceKey: string | null = null;
 
 function isChunkTapEnabled() {
@@ -26,11 +37,38 @@ function isChunkTapEnabled() {
 }
 
 function getTapMode() {
-    if (isChunkTapEnabled()) {
+    if (
+        window.musicDesktop?.runtime.platform === 'win32' &&
+        wasapiSupported &&
+        isChunkTapEnabled() &&
+        (window.nativeSettings?.get?.(WASAPI_EXCLUSIVE_OUTPUT_SETTING_KEY) === true ||
+            window.nativeSettings?.get?.(WASAPI_PRELOAD_SETTING_KEY) === true)
+    ) {
         return TAP_STREAM;
     }
 
     return window.__PULSESYNC_YASP_AUDIO_FORMAT_TAP === false ? TAP_OFF : TAP_METADATA;
+}
+
+export function refreshYaspTapMode() {
+    const mode = getTapMode();
+
+    for (const [workerId, tap] of workers) {
+        const worker = tap.worker.deref();
+
+        if (!worker) {
+            workers.delete(workerId);
+            continue;
+        }
+
+        if (tap.mode === mode && tap.confirmed === mode) {
+            continue;
+        }
+
+        tap.mode = mode;
+        tap.confirmed = null;
+        worker.postMessage({ __pulseSyncNativeAudio: true, workerId, event: 'set-mode', mode });
+    }
 }
 
 function isLikelyWorkerUrl(url: unknown) {
@@ -71,7 +109,21 @@ function handleWorkerMessage(event: MessageEvent<Record<string, any>>) {
     event.stopPropagation();
     event.preventDefault();
 
+    const tap = workers.get(data.workerId);
+
+    if (!tap || tap.worker.deref() !== event.currentTarget) {
+        return;
+    }
+
+    if (data.event === 'mode-changed' || data.event === 'patch-status') {
+        tap.confirmed = data.mode;
+    }
+
     if (data.event === 'chunk') {
+        if (tap.mode !== data.meta?.tapMode || tap.mode !== tap.confirmed) {
+            return;
+        }
+
         window.nativeAudioOutput?.pushYaspChunk?.(
             {
                 ...(currentSourceKey ? { sourceKey: currentSourceKey } : { sourceUrl: data.sourceUrl }),
@@ -96,11 +148,23 @@ function installWorkerPatch() {
         return;
     }
 
+    if (window.musicDesktop?.runtime.platform === 'win32') {
+        void window.nativeAudioOutput
+            ?.getWasapiExclusiveStatus?.()
+            .then((status) => {
+                if (status.available === false || status.supported === false) {
+                    wasapiSupported = false;
+                    refreshYaspTapMode();
+                }
+            })
+            .catch((error) => console.warn('[PulseSync] Failed to check WASAPI support:', error));
+    }
+
     const OriginalWorker = window.Worker;
     const PatchedWorker = function (url: URL | string, options?: WorkerOptions) {
         const tapMode = getTapMode();
 
-        if (tapMode === TAP_OFF || options?.type === 'module' || !isLikelyWorkerUrl(url)) {
+        if (options?.type === 'module' || !isLikelyWorkerUrl(url)) {
             return new OriginalWorker(url, options);
         }
 
@@ -120,6 +184,8 @@ function installWorkerPatch() {
         try {
             const worker = new OriginalWorker(bootstrapUrl, options);
 
+            workers.set(workerId, { worker: new WeakRef(worker), mode: tapMode, confirmed: null });
+            workerCleanup.register(worker, workerId);
             worker.addEventListener('message', handleWorkerMessage, true);
 
             return worker;
@@ -188,13 +254,14 @@ function installSourceConfigHook() {
 export function installYaspNativeAudioHooks() {
     installWorkerPatch();
 
-    if (installSourceConfigHook()) {
+    if (sourceTimer !== undefined || installSourceConfigHook()) {
         return;
     }
 
-    const timer = window.setInterval(() => {
+    sourceTimer = window.setInterval(() => {
         if (installSourceConfigHook()) {
-            window.clearInterval(timer);
+            window.clearInterval(sourceTimer);
+            sourceTimer = undefined;
         }
     }, 500);
 }

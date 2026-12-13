@@ -28,12 +28,16 @@ class PulseSyncScrobbler {
         return this.currentTrack?.id !== newTrack.id;
     }
 
-    handleTrackChange(playingState) {
-        this.maybeScrobbleCurrentTrack();
-
-        this.currentTrack = playingState.track;
-        this.currentTrackStartTime = null;
+    finishPlayback() {
+        this.pauseTrackPlayback();
+        if (this.isEnabled()) this.maybeScrobbleCurrentTrack();
+        this.currentTrack = null;
         this.currentTrackPlayedTime = 0;
+    }
+
+    handleTrackChange(playingState) {
+        this.finishPlayback();
+        this.currentTrack = playingState.track;
 
         if (playingState.isPlaying) {
             this.startTrackPlayback();

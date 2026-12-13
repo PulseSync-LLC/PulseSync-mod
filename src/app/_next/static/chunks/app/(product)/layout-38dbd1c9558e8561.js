@@ -4500,6 +4500,14 @@
                 const codec = source.data.codec;
                 return typeof codec === 'string' ? codec.trim().toUpperCase() || null : null;
             }
+            // for PulseSync: BEGIN distinguish unloaded library from an explicit unlike
+            function getPulseSyncTrackLike(entity) {
+                const library = entity?.likeStore;
+                const id = entity?.data?.meta?.id;
+                if (id == null || !library || (library.tracks && library.tracks.revision == null)) return;
+                return library.isTrackLiked?.(id);
+            }
+            // for PulseSync: END distinguish unloaded library from an explicit unlike
             function reportPulseSyncPlayerState(player) {
                 if (!player) return;
                 const state = player.state;
@@ -4530,7 +4538,7 @@
                     actionsStore: {
                         repeat: queue.repeat.value,
                         shuffle: queue.shuffle.value,
-                        isLiked: !!entity?.likeStore?.isTrackLiked?.(track?.id),
+                        isLiked: getPulseSyncTrackLike(entity),
                         isDisliked: !!entity?.likeStore?.isTrackDisliked?.(track?.id),
                     },
                     previousTrack: previousIndex == null ? void 0 : entities?.[previousIndex]?.entity?.data?.meta,
@@ -15321,6 +15329,10 @@
                                     case 'TOGGLE_SHUFFLE':
                                         e?.toggleShuffle();
                                         break;
+                                    case 'SHUFFLE':
+                                    case 'SHUFFLE_NONE':
+                                        e?.setShuffle(action === 'SHUFFLE');
+                                        break;
                                     case 'TOGGLE_LIKE':
                                     case 'LIKE':
                                     case 'LIKE_NONE':
@@ -15711,6 +15723,16 @@
                                     t.state.queueState.shuffle,
                                 ])
                                     subscribe(observable);
+                                // for PulseSync: BEGIN report library likes independently of playback status
+                                let disposeLike;
+                                const observeLike = () => {
+                                    disposeLike?.();
+                                    const entity = t.state.queueState.currentEntity.value?.entity;
+                                    disposeLike = entity ? (0, iJ.mJ)(() => getPulseSyncTrackLike(entity), report) : undefined;
+                                };
+                                subscribe(t.state.queueState.currentEntity, observeLike);
+                                cleanups.push(() => disposeLike?.());
+                                // for PulseSync: END report library likes independently of playback status
                                 subscribe(t.state.playerState.event, () => {
                                     const event = t.state.playerState.event.value;
                                     if (event === 'SET_PROGRESS' || event === L.Iu?.SET_PROGRESS) report();

@@ -49,7 +49,8 @@ function toFiniteNumber(value: unknown) {
 }
 
 function getCurrentTrack(): PulseSyncTrackMeta | null {
-    const value = getPlayerInstance()?.state?.queueState?.currentEntity?.value?.entity?.entityData?.meta;
+    const entity = getPlayerInstance()?.state?.queueState?.currentEntity?.value?.entity;
+    const value = entity?.entityData?.meta ?? entity?.data?.meta;
 
     return value && typeof value === 'object' ? cloneValue(value as PulseSyncTrackMeta) : null;
 }
@@ -78,18 +79,40 @@ export function getPlayerSnapshot(): PulseSyncPlayerSnapshot {
     });
 }
 
-export function getQueueSnapshot(): PulseSyncQueueSnapshot {
-    const player = getPlayerInstance();
-    const queue = player?.state?.queueState?.entityList?.value;
-    const items = Array.isArray(queue)
-        ? queue
-              .map((item) => item?.entity?.entityData?.meta ?? item?.entity?.data?.meta)
-              .filter((item): item is PulseSyncTrackMeta => Boolean(item && typeof item === 'object'))
-              .map((item) => cloneValue(item))
-        : [];
+// The isolated addon bridge transports at most 500 entries per array.
+const QUEUE_WINDOW_SIZE = 500;
+
+export function getQueueSnapshot(): PulseSyncQueueSnapshot & { readonly offset: number; readonly total: number } {
+    const queue = getPlayerInstance()?.state?.queueState;
+    const entities = queue?.entityList?.value ?? [];
+    const order = queue?.order?.value;
+    const current = queue?.index?.value;
+    const tracks: PulseSyncTrackMeta[] = [];
+    let selected: number | null = null;
+
+    for (let index = 0; index < (order?.length ?? entities.length); index++) {
+        const entity = entities[order ? order[index] : index]?.entity;
+        const meta = entity?.entityData?.meta ?? entity?.data?.meta;
+
+        if (!meta || typeof meta !== 'object') {
+            continue;
+        }
+
+        if (index === current) {
+            selected = tracks.length;
+        }
+
+        tracks.push(meta);
+    }
+
+    // offset counts playable entries with metadata. currentIndex is local to this window.
+    const offset = Math.max(0, Math.min((selected ?? 0) - QUEUE_WINDOW_SIZE / 2, tracks.length - QUEUE_WINDOW_SIZE));
+    const items = tracks.slice(offset, offset + QUEUE_WINDOW_SIZE).map((item) => cloneValue(item));
 
     return Object.freeze({
-        currentIndex: toFiniteNumber(player?.state?.queueState?.index?.value),
+        offset,
+        total: tracks.length,
+        currentIndex: selected === null ? null : selected - offset,
         items: Object.freeze(items),
     });
 }
@@ -157,6 +180,7 @@ export function onQueueChange(listener: (snapshot: PulseSyncQueueSnapshot) => vo
 
     return subscribePlayer(emit, (player) => [
         player.state?.queueState?.entityList,
+        player.state?.queueState?.order,
         player.state?.queueState?.index,
         player.state?.queueState?.currentEntity,
     ]);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import styles from './SettingSelect.module.scss';
 
@@ -28,6 +28,7 @@ export function SettingSelect({
     value,
 }: SettingSelectProps) {
     const [isOpen, setIsOpen] = useState(false);
+    const menuId = useId();
     const [menuPosition, setMenuPosition] = useState<{
         bottom?: number;
         left: number;
@@ -39,6 +40,10 @@ export function SettingSelect({
     const triggerRef = useRef<HTMLButtonElement>(null);
     const selected = options.find((option) => option.value === value);
     const resolvedDescription = selected?.description ?? description;
+    const closeMenu = useCallback(() => {
+        setIsOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
+    }, []);
 
     const updateMenuPosition = useCallback(() => {
         const bounds = triggerRef.current?.getBoundingClientRect();
@@ -78,20 +83,60 @@ export function SettingSelect({
                 setIsOpen(false);
             }
         };
-        const closeOnEscape = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                setIsOpen(false);
+        const handleMenuKey = (event: KeyboardEvent) => {
+            if (event.key === 'Tab') {
+                closeMenu();
+
+                return;
             }
+
+            if (!['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || event.isComposing) {
+                return;
+            }
+
+            event.preventDefault();
+            event.stopPropagation();
+
+            if (event.key === 'Escape') {
+                closeMenu();
+
+                return;
+            }
+
+            const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
+            const index = buttons.findIndex((button) => button === document.activeElement);
+            const last = buttons.length - 1;
+            const next =
+                event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                      ? last
+                      : Math.min(last, Math.max(0, index + (event.key === 'ArrowDown' ? 1 : -1)));
+
+            buttons[next]?.focus();
         };
 
         window.addEventListener('mousedown', closeOnOutsideClick);
-        window.addEventListener('keydown', closeOnEscape);
+        document.addEventListener('keydown', handleMenuKey, true);
 
         return () => {
             window.removeEventListener('mousedown', closeOnOutsideClick);
-            window.removeEventListener('keydown', closeOnEscape);
+            document.removeEventListener('keydown', handleMenuKey, true);
         };
-    }, [isOpen]);
+    }, [isOpen, closeMenu]);
+
+    const hasMenu = isOpen && Boolean(menuPosition);
+
+    useLayoutEffect(() => {
+        if (hasMenu) {
+            const menu = menuRef.current;
+            const option =
+                menu?.querySelector<HTMLButtonElement>('[aria-selected="true"]') ??
+                menu?.querySelector<HTMLButtonElement>('[role="option"]');
+
+            option?.focus();
+        }
+    }, [hasMenu]);
 
     useEffect(() => {
         if (!isOpen) {
@@ -122,8 +167,16 @@ export function SettingSelect({
                 ref={triggerRef}
                 type="button"
                 aria-haspopup="listbox"
+                aria-controls={isOpen ? menuId : undefined}
                 aria-expanded={isOpen}
                 disabled={disabled}
+                onKeyDown={(event) => {
+                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setIsOpen(true);
+                    }
+                }}
                 onClick={() => setIsOpen((open) => !open)}
             >
                 <span>{selected?.label ?? value}</span>
@@ -133,6 +186,7 @@ export function SettingSelect({
                 ? createPortal(
                       <div
                           className={styles.options}
+                          id={menuId}
                           ref={menuRef}
                           role="listbox"
                           aria-label={title}
@@ -144,10 +198,11 @@ export function SettingSelect({
                                   key={option.value}
                                   type="button"
                                   role="option"
+                                  tabIndex={-1}
                                   aria-selected={option.value === value}
                                   onClick={() => {
                                       onChange(option.value);
-                                      setIsOpen(false);
+                                      closeMenu();
                                   }}
                               >
                                   <span className={styles.optionText}>

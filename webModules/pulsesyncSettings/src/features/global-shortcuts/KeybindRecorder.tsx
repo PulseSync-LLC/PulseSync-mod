@@ -9,6 +9,8 @@ type KeybindRecorderProps = {
     value: string;
 };
 
+const SHIFTED_SYMBOLS = new Set(['Plus', ...')!@#$%^&*(:<_>?~{|}"']);
+
 const NAMED_KEYS: Record<string, string> = {
     ' ': 'Space',
     Spacebar: 'Space',
@@ -84,16 +86,16 @@ function getKey(event: KeyboardEvent) {
         return NAMED_KEYS[event.key];
     }
 
-    if (event.key?.length === 1) {
-        return event.key.toUpperCase();
-    }
-
     if (/^Key[A-Z]$/.test(event.code)) {
         return event.code.slice(3);
     }
 
     if (/^Digit[0-9]$/.test(event.code)) {
         return event.code.slice(5);
+    }
+
+    if (event.key?.length === 1 && /^[\x20-\x7e]$/.test(event.key)) {
+        return event.key.toUpperCase();
     }
 
     if (/^F([1-9]|1[0-9]|2[0-4])$/.test(event.code)) {
@@ -155,6 +157,7 @@ export function KeybindRecorder({ disabled = false, onChange, onRecordingChange,
             }
 
             if (noModifiers && ['Backspace', 'Delete'].includes(event.key)) {
+                onRecordingChange(false);
                 onChange('');
                 stopRecording();
 
@@ -168,12 +171,13 @@ export function KeybindRecorder({ disabled = false, onChange, onRecordingChange,
             }
 
             const modifiers = getModifiers(event);
-            const shiftedSymbol = 'Plus)!@#$%^&*(:<_>?~{|}"'.includes(key);
+            const shiftedSymbol = SHIFTED_SYMBOLS.has(key);
             const accelerator = [
                 ...(shiftedSymbol ? modifiers.filter((modifier) => modifier !== 'Shift') : modifiers),
                 key,
             ].join('+');
 
+            onRecordingChange(false);
             onChange(accelerator);
             stopRecording();
         };
@@ -193,7 +197,7 @@ export function KeybindRecorder({ disabled = false, onChange, onRecordingChange,
             document.removeEventListener('mousedown', onOutsideClick, true);
             window.removeEventListener('blur', onBlur);
         };
-    }, [isRecording, onChange, stopRecording]);
+    }, [isRecording, onChange, onRecordingChange, stopRecording]);
 
     return (
         <div className={styles.row} ref={rootRef}>

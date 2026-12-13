@@ -20,6 +20,33 @@ type LastFmUser = {
 
 const LASTFM_PREFIX = 'modSettings.scrobblers.lastfm.';
 
+const lastFmText = {
+    login: 'Авторизоваться в LastFM',
+    logout: 'Выйти из LastFM',
+    enable: 'Скробблинг в LastFM',
+    separator: 'Разделитель между артистами при скробблинге треков с несколькими артистами',
+    sync: 'Синхронизировать лайки',
+    syncDescription: 'Автоматически лайкает/анлайкает треки в LastFM',
+    ynison: 'Использовать Ynison',
+    ynisonDescription: 'Скробблить проигрывания даже с других устройств',
+    restricted: 'Недоступно в вашем регионе или регионе VPN',
+};
+
+const separatorOptions = [
+    { value: '0', label: 'Нет', description: 'Только первый артист' },
+    { value: '1', label: '" & "', description: 'Артист & артист' },
+    { value: '2', label: '" | "', description: 'Артист | артист' },
+    { value: '3', label: '", "', description: 'Артист, артист' },
+];
+
+LastFmSettings.searchTerms = [
+    'lastfm-account',
+    ...Object.values(lastFmText),
+    YNISON_EXPERIMENT_DISABLED_DESCRIPTION,
+    ...['enable', 'separatorType', 'autoLike', 'fromYnison'].map((key) => LASTFM_PREFIX + key),
+    ...separatorOptions.flatMap(({ label, description }) => [label, description]),
+];
+
 function normalizeUserInfo(value: unknown): LastFmUser | null {
     if (!value || typeof value !== 'object') {
         return null;
@@ -55,6 +82,10 @@ function getUserTitle(userInfo: LastFmUser | null) {
 
     return Number.isFinite(playcount) ? `${name} (${playcount.toLocaleString()})` : name;
 }
+
+LastFmSettings.loadSearchTerms = async (api: ModSettingsApi) => {
+    return [getUserTitle(normalizeUserInfo(await api.getLastFmUser()))];
+};
 
 export function LastFmSettings({ api }: { api: ModSettingsApi | undefined }) {
     const ynisonExperimentEnabled = useYnisonExperimentEnabled();
@@ -149,7 +180,7 @@ export function LastFmSettings({ api }: { api: ModSettingsApi | undefined }) {
             props: {
                 avatarUrl: getAvatarUrl(userInfo),
                 title: getUserTitle(userInfo),
-                description: userInfo ? 'Выйти из LastFM' : (authError ?? 'Авторизоваться в LastFM'),
+                description: userInfo ? lastFmText.logout : (authError ?? lastFmText.login),
                 disabled: !api || isAuthBusy,
                 onClick: () => void toggleAuth(),
             },
@@ -158,7 +189,7 @@ export function LastFmSettings({ api }: { api: ModSettingsApi | undefined }) {
             id: `${LASTFM_PREFIX}enable`,
             type: 'toggle',
             props: {
-                title: 'Скробблинг в LastFM',
+                title: lastFmText.enable,
                 checked: enabled.value,
                 disabled: !hasUser || enabled.isLoading,
                 onChange: (value) => void enabled.update(value),
@@ -169,14 +200,9 @@ export function LastFmSettings({ api }: { api: ModSettingsApi | undefined }) {
             type: 'select',
             props: {
                 title: 'Разделитель',
-                description: 'Разделитель между артистами при скробблинге треков с несколькими артистами',
+                description: lastFmText.separator,
                 value: String(separator.value),
-                options: [
-                    { value: '0', label: 'Нет', description: 'Только первый артист' },
-                    { value: '1', label: '" & "', description: 'Артист & артист' },
-                    { value: '2', label: '" | "', description: 'Артист | артист' },
-                    { value: '3', label: '", "', description: 'Артист, артист' },
-                ],
+                options: separatorOptions,
                 disabled: !enabled.value || separator.isLoading,
                 onChange: (value) => void separator.update(Number(value)),
             },
@@ -185,8 +211,8 @@ export function LastFmSettings({ api }: { api: ModSettingsApi | undefined }) {
             id: `${LASTFM_PREFIX}autoLike`,
             type: 'toggle',
             props: {
-                title: 'Синхронизировать лайки',
-                description: 'Автоматически лайкает/анлайкает треки в LastFM',
+                title: lastFmText.sync,
+                description: lastFmText.syncDescription,
                 checked: autoLike.value,
                 disabled: !hasUser || !enabled.value || autoLike.isLoading,
                 onChange: (value) => void autoLike.update(value),
@@ -196,12 +222,12 @@ export function LastFmSettings({ api }: { api: ModSettingsApi | undefined }) {
             id: `${LASTFM_PREFIX}fromYnison`,
             type: 'toggle',
             props: {
-                title: 'Использовать Ynison',
+                title: lastFmText.ynison,
                 description: !ynisonExperimentEnabled
                     ? YNISON_EXPERIMENT_DISABLED_DESCRIPTION
                     : isYnisonAvailable
-                      ? 'Скробблить проигрывания даже с других устройств'
-                      : 'Недоступно в вашем регионе или регионе VPN',
+                      ? lastFmText.ynisonDescription
+                      : lastFmText.restricted,
                 badge: { label: 'BETA', disabled: !ynisonEnabled },
                 checked: fromYnison.value,
                 disabled: !ynisonEnabled || fromYnison.isLoading,

@@ -9,10 +9,12 @@ export function pulseSyncYaspWorkerBootstrap(
 ) {
     const worker = self as any;
     const messageMarker = '__pulseSyncNativeAudio';
-    const mode = tapMode === 'stream' ? 'stream' : 'metadata';
+    let mode = tapMode;
     const metadataProbeLimit = Number.isFinite(Number(probeLimit)) ? Number(probeLimit) : 8;
-    const feederStates = new WeakMap<object, { feederId: number; currentTrack: unknown; streamGeneration: number }>();
-    const probeCounts = new Map<string, number>();
+    const feederStates = new WeakMap<
+        object,
+        { feederId: number; currentTrack: unknown; streamGeneration: number; probes: number }
+    >();
     let nextFeederId = 1;
     let nextAppendSequence = 1;
 
@@ -33,55 +35,71 @@ export function pulseSyncYaspWorkerBootstrap(
             return undefined;
         }
     };
-    const copyChunk = (chunk: unknown) => {
+    // Only the initialization boxes are needed for format detection and a later hot switch.
+    const getProbeLength = (bytes: Uint8Array) => {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        let offset = 0;
+
+        while (offset + 8 <= bytes.length) {
+            let size = view.getUint32(offset);
+            const type = view.getUint32(offset + 4);
+
+            if (type === 0x6d646174 || type === 0x6d6f6f66) {
+                break;
+            } // mdat, moof
+
+            if (size === 1 && offset + 16 <= bytes.length) {
+                size = Number(view.getBigUint64(offset + 8));
+            }
+
+            if (size < 8 || size > bytes.length - offset || offset + size > 4 * 1024 * 1024) {
+                break;
+            }
+
+            offset += size;
+
+            if (type === 0x6d6f6f76) {
+                return offset;
+            } // moov
+        }
+
+        return 0;
+    };
+    const getChunkView = (chunk: unknown) => {
         if (chunk instanceof ArrayBuffer) {
-            return chunk.slice(0);
+            return new Uint8Array(chunk);
         }
 
         if (ArrayBuffer.isView(chunk)) {
-            return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice().buffer;
+            return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
         }
 
         return null;
     };
     const getFeederIdentity = (feeder: any, currentTrack: unknown) => {
         if (!feeder || typeof feeder !== 'object') {
-            return { feederId: 0, streamGeneration: 0 };
+            return null;
         }
 
         let state = feederStates.get(feeder);
 
         if (!state) {
-            state = { feederId: nextFeederId++, currentTrack, streamGeneration: 1 };
+            state = { feederId: nextFeederId++, currentTrack, streamGeneration: 1, probes: 0 };
             feederStates.set(feeder, state);
         } else if (currentTrack == null && state.currentTrack != null) {
             state.currentTrack = null;
             state.streamGeneration += 1;
+            state.probes = 0;
         } else if (currentTrack != null && currentTrack !== state.currentTrack) {
             if (state.currentTrack != null) {
                 state.streamGeneration += 1;
+                state.probes = 0;
             }
 
             state.currentTrack = currentTrack;
         }
 
-        return { feederId: state.feederId, streamGeneration: state.streamGeneration };
-    };
-    const shouldPostChunk = (feederId: number, currentTrack: unknown) => {
-        if (mode === 'stream') {
-            return true;
-        }
-
-        const key = `${feederId}:${currentTrack ?? 'unknown'}`;
-        const count = probeCounts.get(key) ?? 0;
-
-        if (count >= metadataProbeLimit) {
-            return false;
-        }
-
-        probeCounts.set(key, count + 1);
-
-        return true;
+        return state;
     };
     const getCurrentAudioTrack = (feeder: any, stream: any) => {
         const timeline = feeder?.timeline;
@@ -134,6 +152,27 @@ export function pulseSyncYaspWorkerBootstrap(
     const postMessage = (message: Record<string, unknown>) =>
         worker.postMessage({ [messageMarker]: true, sourceUrl, workerId, ...message });
 
+    worker.addEventListener(
+        'message',
+        (event: MessageEvent) => {
+            const message = event.data;
+
+            if (message?.[messageMarker] !== true || message.workerId !== workerId || message.event !== 'set-mode') {
+                return;
+            }
+
+            event.stopImmediatePropagation();
+
+            if (!['stream', 'metadata', 'off'].includes(message.mode)) {
+                return;
+            }
+
+            mode = message.mode;
+            postMessage({ event: 'mode-changed', mode });
+        },
+        true,
+    );
+
     worker.__pulseSyncYaspNativeAudioTap = (
         feeder: any,
         stream: any,
@@ -148,21 +187,33 @@ export function pulseSyncYaspWorkerBootstrap(
 
             const identity = getFeederIdentity(feeder, stream.currentTrack);
 
-            if (!shouldPostChunk(identity.feederId, stream.currentTrack)) {
+            if (!identity || mode === 'off') {
                 return;
             }
 
-            const copiedChunk = copyChunk(chunk);
-
-            if (!copiedChunk) {
+            if (mode === 'metadata' && identity.probes >= metadataProbeLimit) {
                 return;
             }
+
+            const bytes = getChunkView(chunk);
+
+            if (!bytes) {
+                return;
+            }
+
+            if (mode === 'metadata') {
+                identity.probes++;
+            }
+
+            const length = mode === 'metadata' ? getProbeLength(bytes) : bytes.length;
+            const copiedChunk = bytes.slice(0, length).buffer;
 
             const mimeTypes = safeRead(() => feeder.timeline.getMimeTypes());
             const mediaState = feeder?.mediaState ?? {};
             const segment = getCurrentSegmentMetadata(feeder, stream);
             const meta = {
-                ...identity,
+                feederId: identity.feederId,
+                streamGeneration: identity.streamGeneration,
                 tapMode: mode,
                 tapStage,
                 appendSequence,
@@ -216,9 +267,10 @@ export function pulseSyncYaspWorkerBootstrap(
 
         postMessage({
             event: 'patch-status',
-            patched: patched !== source,
+            mode,
+            patched: patched !== metadataSource,
             reason:
-                patched === source
+                patched === metadataSource
                     ? 'appendStream chunk marker not found'
                     : `appendStream stream-read tap patched, track metadata ${metadataSource === source ? 'not patched' : 'patched'}`,
         });

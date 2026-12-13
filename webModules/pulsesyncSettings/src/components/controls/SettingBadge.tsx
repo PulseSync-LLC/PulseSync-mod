@@ -57,14 +57,25 @@ export function SettingBadge({
         }
 
         updatePosition();
+
+        const dismiss = (event: KeyboardEvent) => {
+            if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
+                event.preventDefault();
+                event.stopPropagation();
+                closeTooltip();
+            }
+        };
+
+        document.addEventListener('keydown', dismiss);
         window.addEventListener('resize', updatePosition);
         document.addEventListener('scroll', updatePosition, true);
 
         return () => {
+            document.removeEventListener('keydown', dismiss);
             window.removeEventListener('resize', updatePosition);
             document.removeEventListener('scroll', updatePosition, true);
         };
-    }, [isTooltipOpen, updatePosition]);
+    }, [closeTooltip, isTooltipOpen, updatePosition]);
 
     useEffect(
         () => () => {

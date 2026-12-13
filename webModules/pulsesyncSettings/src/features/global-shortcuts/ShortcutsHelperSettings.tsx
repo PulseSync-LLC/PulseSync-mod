@@ -9,6 +9,8 @@ const TITLE = 'Системный помощник PulseSync';
 const DESCRIPTION =
     'Помощник нужен, если горячие клавиши Яндекс Музыки не срабатывают в играх или приложениях, запущенных от имени администратора.';
 
+ShortcutsHelperSettings.searchTerms = ['shortcuts-helper', TITLE, DESCRIPTION];
+
 export function ShortcutsHelperSettings({ api }: { api: ModSettingsApi | undefined }) {
     const [supportedApi, setSupportedApi] = useState<ModSettingsApi>();
     const [status, setStatus] = useState<ShortcutsHelperStatus>();

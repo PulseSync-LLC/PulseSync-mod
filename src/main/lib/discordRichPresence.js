@@ -52,6 +52,7 @@ let pausedState = null;
 let afkDeadline = null;
 
 let lastPlayingState = undefined;
+let activityFromYnison = false;
 let lastActivity = undefined;
 
 let activityRevision = 0;
@@ -250,9 +251,12 @@ const fromYnisonState = (ynisonState) => {
 
     let partialPlayerState = {};
 
-    let currentTrackData = ynisonState?.rawData?.player_state?.player_queue?.playable_list[ynisonState?.rawData?.player_state?.player_queue?.current_playable_index];
-
-    if (!currentTrackData) return;
+    const queue = ynisonState?.rawData?.player_state?.player_queue;
+    const currentTrackData = queue?.playable_list?.[queue.current_playable_index];
+    if (!currentTrackData) {
+        if (queue?.playable_list?.length === 0) discordRichPresence({ status: 'ended' }, true);
+        return;
+    }
 
     const ynisonStatus = ynisonState?.rawData?.player_state?.status;
 
@@ -296,7 +300,7 @@ const fromYnisonState = (ynisonState) => {
         };
     }
 
-    discordRichPresence(partialPlayerState);
+    discordRichPresence(partialPlayerState, true);
 };
 
 function enqueueActivityOperation(operationName, operation) {
@@ -572,7 +576,16 @@ function buildActivityObject(playingState, rpcSettings) {
     return activityObject;
 }
 
-const discordRichPresence = (playingState) => {
+const discordRichPresence = (playingState, fromYnison = false) => {
+    if (playingState.status === 'ended' && activityFromYnison !== fromYnison) return;
+    activityFromYnison = fromYnison;
+    if (playingState.status === 'ended') {
+        lastPlayingState = undefined;
+        pausedState = null;
+        clearAfkTimer();
+        if (lastActivity) void clearCurrentActivity('Playback ended');
+        return;
+    }
     lastPlayingState = playingState;
     sendCurrentActivity();
 };

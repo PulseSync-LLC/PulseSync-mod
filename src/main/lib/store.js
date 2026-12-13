@@ -172,6 +172,7 @@ const init = () => {
         },
         nativeAudioOutput: {
             enableYaspChunkTap: true,
+            preloadWasapiExclusiveOutput: false,
             enableWasapiExclusiveOutput: false,
             forceWasapiExclusiveFullVolume: false,
             wasapiExclusiveDeviceId: null,

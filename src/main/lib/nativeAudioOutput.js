@@ -26,7 +26,6 @@ const { EventEmitter } = require('events');
 const { getFfmpegUpdater } = require('./ffmpegInstaller.js');
 
 const logger = new Logger('NativeAudioOutput');
-const sources = new Map();
 const chunkStats = new Map();
 const yaspPreloadedStreams = new Map();
 const nativeAudioOutputEvents = new EventEmitter();
@@ -297,6 +296,7 @@ const getStoreModule = () => {
 const getSelectedWasapiExclusiveDeviceId = () => getStoreModule()?.get?.(WASAPI_EXCLUSIVE_DEVICE_ID_SETTING_KEY) ?? null;
 const isYaspChunkTapEnabled = () => getStoreModule()?.get?.(YASP_CHUNK_TAP_ENABLED_SETTING_KEY) === true;
 const isWasapiExclusiveOutputConfigured = () => getStoreModule()?.get?.(WASAPI_EXCLUSIVE_OUTPUT_ENABLED_SETTING_KEY) === true;
+const isWasapiPreloadEnabled = () => isYaspChunkTapEnabled() && getStoreModule()?.get?.('modSettings.nativeAudioOutput.preloadWasapiExclusiveOutput') === true;
 const isWasapiExclusiveOutputEnabled = () => isWasapiExclusiveOutputConfigured() && isYaspChunkTapEnabled();
 const isWasapiExclusiveFullVolumeForced = () => getStoreModule()?.get?.(WASAPI_EXCLUSIVE_FORCE_FULL_VOLUME_SETTING_KEY) === true;
 const getWasapiExclusiveVolumeGain = (exponentVolume) => (isWasapiExclusiveFullVolumeForced() ? 1 : (exponentVolumeToLinearGain(exponentVolume) ?? 1));
@@ -1694,6 +1694,7 @@ const advancePreparedWasapiTrack = (active, rendererState, consumedFrames) => {
 
 const applyWasapiExclusiveOutputSetting = () => {
     if (!isWasapiExclusiveOutputEnabled()) {
+        if (!isWasapiPreloadEnabled()) yaspPreloadedStreams.clear();
         stopWasapiExclusiveOutput('output disabled');
         return;
     }
@@ -1912,7 +1913,7 @@ const writeWasapiStreamChunk = (session, format, chunk, chunkMeta, mp4ChunkInfo,
 
 const feedWasapiExclusiveOutput = (format, chunkBuffer, options = {}) => {
     if (!isWasapiExclusiveOutputEnabled()) {
-        if (isYaspChunkTapEnabled()) cacheYaspPreloadedChunk(format, chunkBuffer, options);
+        if (isWasapiPreloadEnabled()) cacheYaspPreloadedChunk(format, chunkBuffer, options);
         lastWasapiExclusiveOutputSkipReason = 'output disabled';
         stopWasapiExclusiveOutput('disabled');
         return;
@@ -2065,13 +2066,6 @@ const configureYaspSource = (payload = {}) => {
     const config = payload.config && typeof payload.config === 'object' ? payload.config : {};
     const hasAudioDecodingKey = payload.hasAudioDecodingKey ?? Boolean(config.audioDecodingKey);
     const mirrorUrlCount = payload.mirrorUrlCount ?? (Array.isArray(config.mirrorUrls) ? config.mirrorUrls.length : 0);
-    sources.set(sourceKey, {
-        source,
-        sourceKey,
-        configuredAt: Date.now(),
-        hasAudioDecodingKey,
-        mirrorUrlCount,
-    });
 
     logger.info('YASP native audio source configured', {
         sourceHash: hashValue(sourceKey),
@@ -2090,10 +2084,9 @@ const receiveYaspChunk = (payload = {}, chunk) => {
         return;
     }
 
-    const isMetadataProbe =
-        payload?.meta?.tapMode === 'metadata' && Number.isSafeInteger(payload.metadataProbeOriginalBytes) && payload.metadataProbeOriginalBytes > chunkBuffer.byteLength;
-    const originalByteLength = isMetadataProbe ? payload.metadataProbeOriginalBytes : chunkBuffer.byteLength;
-    const payloadSourceKey = getPayloadSourceKey(payload) || 'unknown-source';
+    const isMetadataProbe = payload?.meta?.tapMode === 'metadata';
+    const originalByteLength = chunkBuffer.byteLength;
+    const sourceHash = hashValue(getPayloadSourceKey(payload) || 'unknown-source');
     const statKey = getChunkStatKey(payload);
     const now = Date.now();
     pruneYaspChunkStats(now);
@@ -2104,6 +2097,7 @@ const receiveYaspChunk = (payload = {}, chunk) => {
         lastLogAt: 0,
     };
 
+    stat.sourceHash = sourceHash;
     stat.chunks += 1;
     stat.bytes += originalByteLength;
     stat.lastChunkAt = now;
@@ -2140,10 +2134,6 @@ const receiveYaspChunk = (payload = {}, chunk) => {
     const audioFormat = mergeAudioFormats(stat.audioFormat, metadataAudioFormat, containerAudioFormat);
     const streamPosition = getYaspChunkTimelinePosition(payload);
     if (hasAudioFormatData(audioFormat)) {
-        if (stat.sourceKey !== payloadSourceKey) {
-            stat.sourceKey = payloadSourceKey;
-            stat.sourceHash = hashValue(payloadSourceKey);
-        }
         stat.audioFormat = audioFormat;
         const nextYaspAudioFormat = {
             ...audioFormat,
@@ -2180,7 +2170,7 @@ const receiveYaspChunk = (payload = {}, chunk) => {
         if (!getYaspPreloadTarget(nextYaspAudioFormat) && (!activeIdentity || activeIdentity === getYaspStreamIdentity(nextYaspAudioFormat))) {
             setLastYaspAudioFormat(nextYaspAudioFormat);
         }
-        if (!isMetadataProbe) {
+        if (!isMetadataProbe && process.platform === 'win32') {
             feedWasapiExclusiveOutput(nextYaspAudioFormat, chunkBuffer, {
                 initChunk: stat.initChunk,
                 initAvailableAt: stat.initChunkAt,
@@ -2229,18 +2219,17 @@ const resetYaspSource = (payload = {}) => {
         return;
     }
 
-    if (lastYaspAudioFormat?.sourceHash === hashValue(sourceKey) && !preparedWasapiTrack?.queued) {
+    const sourceHash = hashValue(sourceKey);
+    if (lastYaspAudioFormat?.sourceHash === sourceHash && !preparedWasapiTrack?.queued) {
         setLastYaspAudioFormat(null);
         stopWasapiExclusiveOutput('source reset');
     }
 
-    sources.delete(sourceKey);
-    for (const key of Array.from(chunkStats.keys())) {
-        if ((workerId && key.startsWith(`${workerId}:`)) || key.startsWith(`${sourceKey}:`)) {
+    for (const [key, stat] of chunkStats) {
+        if ((workerId && key.startsWith(`${workerId}:`)) || stat.sourceHash === sourceHash) {
             chunkStats.delete(key);
         }
     }
-    const sourceHash = hashValue(sourceKey);
     for (const [identity, entry] of yaspPreloadedStreams) {
         if ((workerId && identity.startsWith(`${workerId}:`)) || entry.format.sourceHash === sourceHash) {
             yaspPreloadedStreams.delete(identity);

@@ -8,8 +8,47 @@ import { usePlatform } from '../../hooks/usePlatform';
 const R128_NORMALIZATION_KEY = 'modSettings.r128Normalization';
 const SURROUND_AUDIO_KEY = 'modSettings.enableSurroundAudioCompatibility';
 const YASP_TAP_KEY = 'modSettings.nativeAudioOutput.enableYaspChunkTap';
+const WASAPI_PRELOAD_KEY = 'modSettings.nativeAudioOutput.preloadWasapiExclusiveOutput';
 const WASAPI_ENABLED_KEY = 'modSettings.nativeAudioOutput.enableWasapiExclusiveOutput';
 const WASAPI_FULL_VOLUME_KEY = 'modSettings.nativeAudioOutput.forceWasapiExclusiveFullVolume';
+
+const audioText = {
+    normalization: 'Нормализация громкости',
+    normalizationDescription:
+        'Приводит громкость треков к единому уровню. Для ваших загруженных треков без данных громкости файл анализируется в фоне с уведомлением о прогрессе.',
+    surround: 'Включить пространственный звук',
+    surroundDescription: 'Включает поддержку систем 5.1 / 7.1 (Учтите что звук останется в стерео)',
+    yasp: 'YASP Tap',
+    requiresTap: 'Сначала включите YASP Tap.',
+    tapDescription:
+        'Разрешает передачу аудиосегментов для WASAPI Exclusive и его прогрева. Формат трека определяется и без передачи сегментов.',
+    tapUnavailable: 'На этой платформе доступно только определение формата трека.',
+    wasapi: 'Включить WASAPI Exclusive',
+    preload: 'Прогрев WASAPI Exclusive',
+    preloadDescription:
+        'Сохраняет аудиосегменты в памяти для быстрого включения эксклюзивного вывода во время воспроизведения.',
+    checking: 'Проверяем поддержку WASAPI Exclusive...',
+    supported: 'Открывает выбранное устройство в эксклюзивном режиме.',
+    unsupported: 'WASAPI Exclusive недоступен в этой системе.',
+    fullVolume: 'Форсировать громкость 100%',
+    fullVolumeDescription:
+        'Отключает синхронизацию громкости с плеером и выводит WASAPI Exclusive с полной громкостью.',
+    device: 'Устройство вывода',
+    deviceDescription: 'Устройство, которое будет открыто в эксклюзивном режиме.',
+    defaultDevice: 'По умолчанию',
+    defaultDeviceDescription: 'Системное устройство вывода будет определено автоматически.',
+};
+
+AudioSettings.searchTerms = [
+    R128_NORMALIZATION_KEY,
+    SURROUND_AUDIO_KEY,
+    YASP_TAP_KEY,
+    WASAPI_ENABLED_KEY,
+    WASAPI_PRELOAD_KEY,
+    WASAPI_FULL_VOLUME_KEY,
+    'wasapi-device',
+    ...Object.values(audioText),
+];
 
 type WasapiFormat = {
     bitsPerSample?: number;
@@ -89,7 +128,7 @@ function getMaximumWasapiFormat(device: WasapiDevice | null) {
 
 function getWasapiDeviceDescription(device: WasapiDevice | null, isDefault = false) {
     if (!device) {
-        return 'Системное устройство вывода будет определено автоматически.';
+        return audioText.defaultDeviceDescription;
     }
 
     const format = getMaximumWasapiFormat(device);
@@ -237,10 +276,40 @@ function getWasapiLiveDescription(
     return lines.join('\n');
 }
 
+function deviceOptions(devices: WasapiDevice[]): SettingSelectOption[] {
+    const active = devices.filter((device) => device.state === 'active');
+    const defaultDevice =
+        active.find((device) => device.isDefault) ?? active.find((device) => device.isDefaultConsole) ?? null;
+
+    return [
+        {
+            value: '',
+            label: audioText.defaultDevice,
+            description: getWasapiDeviceDescription(defaultDevice, true),
+        },
+        ...active.map((device) => ({
+            value: device.id,
+            label: device.name,
+            description: getWasapiDeviceDescription(device),
+        })),
+    ];
+}
+
+AudioSettings.loadSearchTerms = async (api: ModSettingsApi) => {
+    if ((await api.getPlatform()) !== 'win32') {
+        return [];
+    }
+
+    const devices = await api.listWasapiExclusiveDevices();
+
+    return deviceOptions(Array.isArray(devices) ? devices : []).flatMap((option) => [option.label, option.description]);
+};
+
 export function AudioSettings({ api, onRestartRequired }: AudioSettingsProps) {
     const r128Normalization = useBooleanModSetting(api, R128_NORMALIZATION_KEY, true);
     const surroundAudio = useBooleanModSetting(api, SURROUND_AUDIO_KEY, false);
     const yaspTap = useBooleanModSetting(api, YASP_TAP_KEY, true);
+    const wasapiPreload = useBooleanModSetting(api, WASAPI_PRELOAD_KEY, false);
     const wasapiEnabled = useBooleanModSetting(api, WASAPI_ENABLED_KEY, false);
     const wasapiFullVolume = useBooleanModSetting(api, WASAPI_FULL_VOLUME_KEY, false);
     const [wasapiStatus, setWasapiStatus] = useState<WasapiStatus>();
@@ -329,42 +398,22 @@ export function AudioSettings({ api, onRestartRequired }: AudioSettingsProps) {
             window.removeEventListener('pulse-sync-wasapi-exclusive-output-state-change', refreshDefaultDevice);
     }, [isWindows, loadWasapiDevices]);
 
-    const activeWasapiDevices = wasapiDevices.filter((device) => device.state === 'active');
-    const defaultWasapiDevice =
-        activeWasapiDevices.find((device) => device.isDefault) ??
-        activeWasapiDevices.find((device) => device.isDefaultConsole) ??
-        null;
-    const wasapiDeviceOptions = useMemo<readonly SettingSelectOption[]>(
-        () => [
-            {
-                value: '',
-                label: 'По умолчанию',
-                description: getWasapiDeviceDescription(defaultWasapiDevice, true),
-            },
-            ...activeWasapiDevices.map((device) => ({
-                value: device.id,
-                label: device.name,
-                description: getWasapiDeviceDescription(device),
-            })),
-        ],
-        [activeWasapiDevices, defaultWasapiDevice],
-    );
+    const wasapiDeviceOptions = useMemo(() => deviceOptions(wasapiDevices), [wasapiDevices]);
     const wasapiSupported = Boolean(isWindows && wasapiStatus?.available && wasapiStatus.supported);
     const wasapiSectionDisabled = !wasapiSupported || !yaspTap.value;
     const wasapiAvailabilityDescription = !wasapiStatus
-        ? 'Проверяем поддержку WASAPI Exclusive...'
+        ? audioText.checking
         : wasapiSupported
-          ? 'Открывает выбранное устройство в эксклюзивном режиме.'
-          : 'WASAPI Exclusive недоступен в этой системе.';
+          ? audioText.supported
+          : audioText.unsupported;
 
     const items: SettingsSchemaItem[] = [
         {
             id: R128_NORMALIZATION_KEY,
             type: 'toggle',
             props: {
-                title: 'Нормализация громкости',
-                description:
-                    'Приводит громкость треков к единому уровню. Для ваших загруженных треков без данных громкости файл анализируется в фоне с уведомлением о прогрессе.',
+                title: audioText.normalization,
+                description: audioText.normalizationDescription,
                 badge: { label: 'r128', tooltip: null },
                 checked: r128Normalization.value,
                 disabled: r128Normalization.isLoading || !api,
@@ -381,8 +430,8 @@ export function AudioSettings({ api, onRestartRequired }: AudioSettingsProps) {
             id: SURROUND_AUDIO_KEY,
             type: 'toggle',
             props: {
-                title: 'Включить пространственный звук',
-                description: 'Включает поддержку систем 5.1 / 7.1 (Учтите что звук останется в стерео)',
+                title: audioText.surround,
+                description: audioText.surroundDescription,
                 badge: { label: 'BETA' },
                 checked: surroundAudio.value,
                 disabled: surroundAudio.isLoading || !api,
@@ -400,11 +449,11 @@ export function AudioSettings({ api, onRestartRequired }: AudioSettingsProps) {
             id: YASP_TAP_KEY,
             type: 'toggle',
             props: {
-                title: 'YASP Tap',
-                description: 'Перехватывает расшифрованные аудио сегменты для анализа качества и нативного вывода.',
+                title: audioText.yasp,
+                description: isWindows ? audioText.tapDescription : audioText.tapUnavailable,
                 badge: { label: 'ALPHA' },
                 checked: yaspTap.value,
-                disabled: yaspTap.isLoading || !api,
+                disabled: !isWindows || yaspTap.isLoading || !api,
                 onChange: (value) => void yaspTap.update(value),
             },
         },
@@ -436,8 +485,8 @@ export function AudioSettings({ api, onRestartRequired }: AudioSettingsProps) {
                       id: WASAPI_ENABLED_KEY,
                       type: 'toggle',
                       props: {
-                          title: 'Включить WASAPI Exclusive',
-                          description: yaspTap.value ? wasapiAvailabilityDescription : 'Сначала включите YASP Tap.',
+                          title: audioText.wasapi,
+                          description: yaspTap.value ? wasapiAvailabilityDescription : audioText.requiresTap,
                           badge: { label: 'ALPHA', disabled: wasapiSectionDisabled },
                           checked: wasapiEnabled.value,
                           disabled: wasapiEnabled.isLoading || !api || wasapiSectionDisabled,
@@ -445,12 +494,22 @@ export function AudioSettings({ api, onRestartRequired }: AudioSettingsProps) {
                       },
                   },
                   {
+                      id: WASAPI_PRELOAD_KEY,
+                      type: 'toggle',
+                      props: {
+                          title: audioText.preload,
+                          description: audioText.preloadDescription,
+                          checked: wasapiPreload.value,
+                          disabled: wasapiPreload.isLoading || !api || wasapiSectionDisabled,
+                          onChange: (value: boolean) => void wasapiPreload.update(value),
+                      },
+                  },
+                  {
                       id: WASAPI_FULL_VOLUME_KEY,
                       type: 'toggle',
                       props: {
-                          title: 'Форсировать громкость 100%',
-                          description:
-                              'Отключает синхронизацию громкости с плеером и выводит WASAPI Exclusive с полной громкостью.',
+                          title: audioText.fullVolume,
+                          description: audioText.fullVolumeDescription,
                           checked: wasapiFullVolume.value,
                           disabled: wasapiFullVolume.isLoading || !api || wasapiSectionDisabled,
                           onChange: (value: boolean) => void wasapiFullVolume.update(value),
@@ -460,8 +519,8 @@ export function AudioSettings({ api, onRestartRequired }: AudioSettingsProps) {
                       id: 'wasapi-device',
                       type: 'select',
                       props: {
-                          title: 'Устройство вывода',
-                          description: 'Устройство, которое будет открыто в эксклюзивном режиме.',
+                          title: audioText.device,
+                          description: audioText.deviceDescription,
                           value: selectedWasapiDeviceId,
                           options: wasapiDeviceOptions,
                           disabled: !api || wasapiSectionDisabled,

@@ -12,6 +12,12 @@ const scrobblerTypeEnum_1 = require('../../constants/scrobblerTypeEnum');
 const node_path_1 = require('node:path');
 const node_fs_1 = require('node:fs');
 const env_paths_1 = require('env-paths');
+function normalizeLike(value) {
+    if (value === true || value === 1 || value === '1' || value === 'true') return true;
+    if (value === false || value === 0 || value === '0' || value === 'false') return false;
+    return undefined;
+}
+
 class LastFmScrobbler {
     /* #endregion */
     constructor(apiKey, sharedSecret, baseUrl) {
@@ -27,7 +33,7 @@ class LastFmScrobbler {
         this.currentTrack = null;
         this.currentTrackStartTime = null;
         this.currentTrackPlayedTime = 0;
-        this.nowPlayingLastFmTrack = null;
+        this.likeState = null;
         this.API_KEY = apiKey;
         this.api = new LastFmApi_1.LastFmApi(this.API_KEY, sharedSecret, baseUrl, () => this.getStoredSession());
     }
@@ -114,6 +120,7 @@ class LastFmScrobbler {
         });
     }
     async logout() {
+        this.likeState = null;
         this.store.delete(this.SESSION_STORE_KEY);
         const session = electron_1.session;
         await session.defaultSession.clearStorageData({ origin: 'https://www.last.fm' });
@@ -139,51 +146,40 @@ class LastFmScrobbler {
     isTrackChanged(newTrack) {
         return this.currentTrack?.id !== newTrack.id;
     }
-    handleTrackChange(playingState) {
-        this.maybeScrobbleCurrentTrack();
-        this.currentTrack = playingState.track;
-        this.currentTrackStartTime = null;
+    finishPlayback() {
+        this.pauseTrackPlayback();
+        if (this.currentTrack && this.isEnabled()) this.maybeScrobbleCurrentTrack();
+        this.currentTrack = null;
         this.currentTrackPlayedTime = 0;
-        if (playingState.isPlaying) {
-            this.startTrackPlayback();
-            this.updateNowPlaying(playingState.track).then((track) => {
-                this.nowPlayingLastFmTrack = track;
-                this.handleLikeState(playingState);
-            });
-        }
+        this.likeState = null;
+    }
+    handleTrackChange(playingState) {
+        this.finishPlayback();
+        this.currentTrack = playingState.track;
+        if (playingState.isPlaying) this.startTrackPlayback();
     }
     handleLikeState(playingState) {
-        if (!store_js_1.getModSettings()?.scrobblers?.lastfm.autoLike || !this.nowPlayingLastFmTrack) return;
-        if (!playingState?.actionsStore?.isLiked) return;
-        if (!this.checkIfTrackStatesSynced(playingState)) return (this.nowPlayingLastFmTrack = null);
-        if (this.nowPlayingLastFmTrack.loved === playingState.actionsStore.isLiked) return;
-
-        this.logger.debug('Track states are synced. Syncing like state');
-
-        this.syncLikeState(playingState.actionsStore.isLiked);
+        const state = this.likeState;
+        const liked = normalizeLike(playingState.actionsStore?.isLiked);
+        if (!state || state.id !== playingState.track?.id || liked === undefined || !store_js_1.getModSettings()?.scrobblers?.lastfm?.autoLike) return;
+        state.desired = liked;
+        void this.syncLikeState(state);
     }
-
-    checkIfTrackStatesSynced(playingState) {
-        const title = playingState.track.substituted?.title ?? playingState.track.title;
-        const mainArtist = (playingState.track.substituted?.artists ?? playingState.track.artists)?.[0]?.name;
-        if (this.nowPlayingLastFmTrack.name !== title && this.nowPlayingLastFmTrack.artist.name !== mainArtist) {
-            this.logger.debug('Track states are not synced');
-            return false;
-        }
-        return true;
-    }
-
-    syncLikeState(isLiked) {
-        if (isLiked) {
-            this.api.like(this.nowPlayingLastFmTrack.name, this.nowPlayingLastFmTrack.artist.name).then(() => {
-                this.nowPlayingLastFmTrack.loved = '1';
-                this.logger.debug('Track liked on Last.fm');
-            });
-        } else {
-            this.api.unlike(this.nowPlayingLastFmTrack.name, this.nowPlayingLastFmTrack.artist.name).then(() => {
-                this.nowPlayingLastFmTrack.loved = '0';
-                this.logger.debug('Track unliked on Last.fm');
-            });
+    async syncLikeState(state) {
+        if (!state.track || state.pending) return;
+        state.pending = true;
+        try {
+            while (state === this.likeState && state.desired !== undefined && state.desired !== normalizeLike(state.track.loved)) {
+                if (!this.isEnabled() || !store_js_1.getModSettings()?.scrobblers?.lastfm?.autoLike) return;
+                const desired = state.desired;
+                const method = desired ? 'like' : 'unlike';
+                await this.api[method](state.track.name, state.track.artist.name);
+                state.track.loved = desired ? '1' : '0';
+            }
+        } catch (error) {
+            this.logger.error('Failed to sync Last.fm like state', error);
+        } finally {
+            state.pending = false;
         }
     }
     isPlaybackStateChanged(playingState) {
@@ -204,6 +200,18 @@ class LastFmScrobbler {
     startTrackPlayback() {
         if (!this.currentTrack) return;
         this.currentTrackStartTime = Date.now();
+        if (this.likeState) return;
+        const track = this.currentTrack;
+        const state = (this.likeState = { id: track.id });
+        void this.updateNowPlaying(track)
+            .then((remote) => {
+                if (!remote || this.likeState !== state || this.currentTrack !== track) return;
+                const expected = (0, trackInfo_1.getTrackInfo)(track);
+                if (remote.name !== expected.track || remote.artist?.name !== expected.artist || normalizeLike(remote.loved) === undefined) return;
+                state.track = remote;
+                void this.syncLikeState(state);
+            })
+            .catch((error) => this.logger.error('Failed to validate Last.fm track', error));
     }
     pauseTrackPlayback() {
         if (!this.currentTrack || !this.currentTrackStartTime) return;

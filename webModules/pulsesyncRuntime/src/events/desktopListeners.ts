@@ -2,11 +2,12 @@ import type { PulseSyncApi } from '../contracts';
 import {
     NATIVE_AUDIO_CHUNK_TAP_SETTING_KEY,
     WASAPI_EXCLUSIVE_OUTPUT_SETTING_KEY,
+    WASAPI_PRELOAD_SETTING_KEY,
     YANDEX_STATION_CAST_SETTING_KEY,
 } from '../config';
 import { applyAddonSettingsSnapshot, applyAddonSettingsUpdate } from '../api/addonSettingsBridge';
 import { applyWasapiOutputState, syncWasapiCrossfadePolicy } from '../audio/wasapi';
-import { installYaspNativeAudioHooks } from '../audio/yasp';
+import { refreshYaspTapMode } from '../audio/yasp';
 import { syncLocalAudioGainMute } from '../audio/webAudioGraph';
 import { cloneValue } from '../core/values';
 import { syncLocalPlaybackState } from '../features/playerMethods';
@@ -83,17 +84,25 @@ export function registerDesktopListeners(ensureApi: () => PulseSyncApi) {
             );
         }
 
+        if (
+            [
+                NATIVE_AUDIO_CHUNK_TAP_SETTING_KEY,
+                WASAPI_EXCLUSIVE_OUTPUT_SETTING_KEY,
+                WASAPI_PRELOAD_SETTING_KEY,
+            ].includes(key)
+        ) {
+            refreshYaspTapMode();
+        }
+
         if (key === NATIVE_AUDIO_CHUNK_TAP_SETTING_KEY) {
             syncWasapiCrossfadePolicy(
                 Boolean(value === true && window.nativeSettings?.get?.(WASAPI_EXCLUSIVE_OUTPUT_SETTING_KEY)),
             );
 
             if (value === true) {
-                installYaspNativeAudioHooks();
                 syncLocalAudioGainMute();
-                console.info(
-                    '[PulseSync] YASP native audio stream tap enabled. Reload the current source if the YASP worker already exists.',
-                );
+            } else {
+                applyWasapiOutputState({ enabled: false, active: false, captureActive: false, session: null });
             }
 
             return;

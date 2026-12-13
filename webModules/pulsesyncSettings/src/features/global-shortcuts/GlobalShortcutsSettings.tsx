@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { ModSettingsApi } from '../../api/modSettings';
 import { ShortcutsHelperSettings } from './ShortcutsHelperSettings';
 import { SettingInput } from '../../components/controls/SettingInput';
@@ -15,108 +15,102 @@ import {
     createShortcut,
     normalizeActionValue,
     parseConfig,
-    serializeConfig,
+    prepareConfig,
+    type ShortcutSession,
     type ShortcutDraft,
 } from './model';
 import styles from './GlobalShortcutsSettings.module.scss';
 
 const GLOBAL_SHORTCUTS_KEY = 'modSettings.globalShortcuts';
+const SHORTCUT_TERMS = [
+    'Глобальные горячие клавиши',
+    'Сочетания клавиш',
+    'Хоткеи',
+    'Добавить хоткей',
+    'Действие',
+    'Команда',
+];
 
-type GlobalShortcutsSettingsProps = {
+GlobalShortcutsSettings.searchTerms = [GLOBAL_SHORTCUTS_KEY, ...SHORTCUT_TERMS, ...ShortcutsHelperSettings.searchTerms];
+
+export type ShortcutSessionProps = {
+    session?: ShortcutSession;
+    setSession: Dispatch<SetStateAction<ShortcutSession | undefined>>;
+};
+
+type GlobalShortcutsSettingsProps = ShortcutSessionProps & {
     api: ModSettingsApi | undefined;
 };
 
-export function GlobalShortcutsSettings({ api }: GlobalShortcutsSettingsProps) {
-    const [enabled, setEnabled] = useState(true);
-    const [error, setError] = useState<string>();
-    const [isLoading, setIsLoading] = useState(true);
-    const [items, setItems] = useState<ShortcutDraft[]>([]);
+export function GlobalShortcutsSettings({ api, session, setSession }: GlobalShortcutsSettingsProps) {
+    const [loadError, setLoadError] = useState<string>();
+    const { enabled = true, items = [], error = loadError } = session ?? {};
+    const isLoading = !session;
+    const conflicts = useMemo(() => prepareConfig(enabled, items).conflicts, [enabled, items]);
     const recordingIdsRef = useRef(new Set<string>());
     const actionOptions = useMemo(() => buildActionOptions(items), [items]);
 
     useEffect(() => {
-        if (!api) {
-            setIsLoading(false);
-            setError('API настроек недоступен');
-
+        if (!api || !isLoading) {
             return;
         }
 
         let active = true;
-        const recordingIds = recordingIdsRef.current;
 
-        setIsLoading(true);
         void api
             .getModSetting(GLOBAL_SHORTCUTS_KEY)
             .then((value) => {
-                if (!active) {
-                    return;
+                if (active) {
+                    const saved = parseConfig(value);
+
+                    setSession({ ...saved, saved });
                 }
-
-                const parsed = parseConfig(value);
-
-                setEnabled(parsed.enabled);
-                setItems(parsed.items);
-                setError(undefined);
             })
             .catch((reason: unknown) => {
                 if (active) {
-                    setError(reason instanceof Error ? reason.message : 'Не удалось прочитать хоткеи');
-                }
-            })
-            .finally(() => {
-                if (active) {
-                    setIsLoading(false);
+                    setLoadError(reason instanceof Error ? reason.message : 'Не удалось прочитать хоткеи');
                 }
             });
 
         return () => {
             active = false;
-
-            if (recordingIds.size > 0) {
-                recordingIds.clear();
-                api.setGlobalShortcutsRecording(false);
-            }
         };
-    }, [api]);
+    }, [api, isLoading, setSession]);
 
-    const persist = useCallback(
-        async (nextEnabled: boolean, nextItems: ShortcutDraft[]) => {
-            if (!api) {
-                return;
-            }
+    const update = (nextEnabled: boolean, nextItems: ShortcutDraft[]) => {
+        if (!api || !session) {
+            return;
+        }
 
-            setError(undefined);
+        const next = { enabled: nextEnabled, items: nextItems };
+        const { config } = prepareConfig(nextEnabled, nextItems);
 
-            try {
-                await api.setModSetting(GLOBAL_SHORTCUTS_KEY, serializeConfig(nextEnabled, nextItems));
-            } catch (reason) {
-                setError(reason instanceof Error ? reason.message : 'Не удалось сохранить хоткеи');
-            }
-        },
-        [api],
-    );
+        setSession({ ...next, saved: session.saved });
 
-    const updateItems = useCallback(
-        (update: (current: ShortcutDraft[]) => ShortcutDraft[]) => {
-            setItems((current) => {
-                const next = update(current);
+        if (!config) {
+            return;
+        }
 
-                void persist(enabled, next);
+        void api.setModSetting(GLOBAL_SHORTCUTS_KEY, config).then(
+            () => setSession((current) => current && { ...current, saved: next }),
+            (reason: unknown) => {
+                const message =
+                    reason instanceof Error
+                        ? reason.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+                        : 'Не удалось сохранить хоткеи';
 
-                return next;
-            });
-        },
-        [enabled, persist],
-    );
+                setSession((current) =>
+                    current?.items === nextItems && current.enabled === nextEnabled
+                        ? { ...current.saved, saved: current.saved, error: message }
+                        : current,
+                );
+            },
+        );
+    };
 
-    const updateEnabled = useCallback(
-        (nextEnabled: boolean) => {
-            setEnabled(nextEnabled);
-            void persist(nextEnabled, items);
-        },
-        [items, persist],
-    );
+    const updateItems = (change: (current: ShortcutDraft[]) => ShortcutDraft[]) => {
+        update(enabled, change(items));
+    };
 
     const setRecording = useCallback(
         (id: string, recording: boolean) => {
@@ -192,23 +186,13 @@ export function GlobalShortcutsSettings({ api }: GlobalShortcutsSettingsProps) {
     return (
         <section className={styles.section}>
             <h3>Горячие клавиши</h3>
-            <SettingsItem
-                id={GLOBAL_SHORTCUTS_KEY}
-                searchText={[
-                    'Глобальные горячие клавиши',
-                    'Сочетания клавиш',
-                    'Хоткеи',
-                    'Добавить хоткей',
-                    'Действие',
-                    'Команда',
-                ]}
-            >
+            <SettingsItem id={GLOBAL_SHORTCUTS_KEY} searchText={SHORTCUT_TERMS}>
                 <SettingToggle
                     title="Включить глобальные горячие клавиши"
                     description="Во время записи регистрация временно отключается, чтобы не было конфликтов с уже назначенными сочетаниями."
                     checked={enabled}
-                    disabled={isLoading || !api}
-                    onChange={updateEnabled}
+                    disabled={isLoading || !api || conflicts.size > 0}
+                    onChange={(value) => update(value, items)}
                 />
             </SettingsItem>
             <ShortcutsHelperSettings api={api} />
@@ -217,11 +201,16 @@ export function GlobalShortcutsSettings({ api }: GlobalShortcutsSettingsProps) {
                     className={styles.addButton}
                     type="button"
                     disabled={isLoading || !api}
-                    onClick={() => setItems((current) => [createShortcut(), ...current])}
+                    onClick={() => session && setSession({ ...session, items: [createShortcut(), ...items] })}
                 >
                     + Добавить хоткей
                 </button>
             </div>
+            {error || !api ? (
+                <div className={styles.error} role="alert">
+                    {error ?? 'API настроек недоступен'}
+                </div>
+            ) : null}
             <div className={styles.list}>
                 {!items.length ? <div className={styles.empty}>Пока нет настроенных хоткеев.</div> : null}
                 {items.map((item, shortcutIndex) => (
@@ -238,6 +227,22 @@ export function GlobalShortcutsSettings({ api }: GlobalShortcutsSettingsProps) {
                                 Удалить хоткей
                             </button>
                         </header>
+                        {conflicts.has(item.id) && (
+                            <div className={styles.error} role="alert">
+                                Изменения не сохранены. Та же команда назначена в других карточках.
+                                <button
+                                    className={styles.commandButton}
+                                    type="button"
+                                    onClick={() =>
+                                        updateItems((current) =>
+                                            current.filter((other) => !conflicts.get(item.id)?.includes(other.id)),
+                                        )
+                                    }
+                                >
+                                    Оставить только это сочетание
+                                </button>
+                            </div>
+                        )}
                         <KeybindRecorder
                             value={item.accelerator}
                             disabled={!enabled}
@@ -316,11 +321,6 @@ export function GlobalShortcutsSettings({ api }: GlobalShortcutsSettingsProps) {
                     </article>
                 ))}
             </div>
-            {error ? (
-                <div className={styles.error} role="status">
-                    {error}
-                </div>
-            ) : null}
         </section>
     );
 }

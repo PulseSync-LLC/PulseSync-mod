@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { normalizeSettingsSearch } from './settingsNavigation';
+import { createSectionIndex } from './schema/search';
+import type { ShortcutSession } from './features/global-shortcuts/model';
 import type { PulseSyncAddonApi } from '../../pulsesyncWebHost/src/contracts';
 import styles from './App.module.scss';
 import { getModSettingsApi } from './api/modSettings';
@@ -10,11 +13,6 @@ import { SettingsNavigationProvider } from './SettingsNavigationProvider';
 
 type AppProps = {
     api?: PulseSyncAddonApi;
-};
-
-type SettingsPaneProps = {
-    active: boolean;
-    children: ReactNode;
 };
 
 const MY_VIBE_SECTION_IDS = new Set<string>(
@@ -54,20 +52,31 @@ function parseSettingsDeeplink(value: unknown): SettingsDeeplink | null {
     }
 }
 
-function SettingsPane({ active, children }: SettingsPaneProps) {
-    const [hasOpened, setHasOpened] = useState(active);
+function SearchResultsHeading({ content }: { content: React.RefObject<HTMLDivElement | null> }) {
+    const [count, setCount] = useState(0);
 
-    if (!hasOpened) {
-        if (!active) {
-            return null;
+    useLayoutEffect(() => {
+        const container = content.current;
+
+        if (!container) {
+            return;
         }
 
-        setHasOpened(true);
-    }
+        const countItems = () => setCount(container.querySelectorAll('[data-pulsesync-setting-id]').length);
+        const observer = new MutationObserver(countItems);
+
+        observer.observe(container, { childList: true, subtree: true });
+        countItems();
+
+        return () => observer.disconnect();
+    }, [content]);
 
     return (
-        <div className={styles.sectionPane} hidden={!active}>
-            {children}
+        <div className={styles.results}>
+            <h3>Результаты поиска</h3>
+            <span role="status" aria-live="polite" aria-atomic="true">
+                {count ? `Найдено настроек: ${count}` : 'Настройки не найдены'}
+            </span>
         </div>
     );
 }
@@ -76,6 +85,9 @@ function App({ api }: AppProps = {}) {
     const [activeSection, setActiveSection] = useState<SettingsSectionId>('playlists');
     const [highlightedSettingId, setHighlightedSettingId] = useState<string>();
     const [searchQuery, setSearchQuery] = useState('');
+    const [session, setSession] = useState<ShortcutSession>();
+    const [dynamicTerms, setDynamicTerms] = useState<Record<string, string[]>>();
+    const previousScroll = useRef(0);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
     const modSettingsApi = getModSettingsApi(api);
@@ -101,9 +113,67 @@ function App({ api }: AppProps = {}) {
             });
     }, [api]);
     const isInMyVibeCategory = MY_VIBE_SECTION_IDS.has(activeSection);
-    const shouldRevealMyVibe = isInMyVibeCategory && activeSection !== 'vibe-behavior';
+    const query = normalizeSettingsSearch(searchQuery);
+    const isSearching = Boolean(query);
+    const shouldRevealMyVibe = !isSearching && isInMyVibeCategory && activeSection !== 'vibe-behavior';
     const shouldOffsetModal = shouldRevealMyVibe && window.location.href === MAIN_PAGE_URL;
-    const isSearching = Boolean(searchQuery.trim());
+
+    if (!isMounted && (session || dynamicTerms)) {
+        setSession(undefined);
+        setDynamicTerms(undefined);
+    }
+
+    useEffect(() => {
+        if (!modSettingsApi || !isMounted || !isSearching || dynamicTerms) {
+            return;
+        }
+
+        // Keep personal names and device formats searchable without mounting
+        // their entire sections or starting subscriptions on every keystroke.
+        let active = true;
+        const timer = window.setTimeout(() => {
+            const requests = SETTINGS_SECTIONS.flatMap(({ id, loadTerms }) =>
+                loadTerms ? [loadTerms(modSettingsApi).then((terms) => [id, createSectionIndex(terms)] as const)] : [],
+            );
+
+            void Promise.allSettled(requests).then((results) => {
+                if (active) {
+                    setDynamicTerms(
+                        Object.fromEntries(
+                            results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : [])),
+                        ),
+                    );
+                }
+            });
+        }, 300);
+
+        return () => {
+            active = false;
+            window.clearTimeout(timer);
+        };
+    }, [isMounted, isSearching, modSettingsApi, dynamicTerms]);
+
+    useLayoutEffect(() => {
+        if (!isMounted) {
+            return;
+        }
+
+        const opener = document.activeElement;
+
+        searchInputRef.current?.focus({ preventScroll: true });
+
+        return () => {
+            if (opener instanceof HTMLElement && opener.isConnected) {
+                opener.focus({ preventScroll: true });
+            }
+        };
+    }, [isMounted]);
+
+    useLayoutEffect(() => {
+        if (contentRef.current) {
+            contentRef.current.scrollTop = isSearching ? 0 : previousScroll.current;
+        }
+    }, [activeSection, query, isSearching]);
 
     useEffect(() => {
         let active = true;
@@ -198,7 +268,8 @@ function App({ api }: AppProps = {}) {
         }
 
         const closeOnEscape = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
+            if (event.key === 'Escape' && !event.defaultPrevented && !event.repeat && !event.isComposing) {
+                event.preventDefault();
                 close();
             }
         };
@@ -238,6 +309,20 @@ function App({ api }: AppProps = {}) {
         return null;
     }
 
+    const sections = SETTINGS_SECTIONS.filter((section) => {
+        if (!query) {
+            return activeSection === section.id;
+        }
+
+        return (
+            section.index.some((term) => term.includes(query)) ||
+            dynamicTerms?.[section.id]?.some((term) => term.includes(query)) ||
+            section.pathKeys?.some((key) =>
+                normalizeSettingsSearch(String(modSettingsApi?.getModSettingSnapshot(key) ?? '')).includes(query),
+            )
+        );
+    });
+
     return (
         <div
             className={`${styles.backdrop}${shouldOffsetModal ? ` ${styles.dimmed}` : ''}`}
@@ -270,6 +355,10 @@ function App({ api }: AppProps = {}) {
                                 aria-label="Поиск по настройкам"
                                 placeholder="Поиск по настройкам"
                                 onChange={(event) => {
+                                    if (!isSearching) {
+                                        previousScroll.current = contentRef.current?.scrollTop ?? 0;
+                                    }
+
                                     setSearchQuery(event.target.value);
                                     setHighlightedSettingId(undefined);
                                 }}
@@ -304,13 +393,14 @@ function App({ api }: AppProps = {}) {
                                 {group.sections.map((section) => (
                                     <button
                                         className={styles.navigationButton}
-                                        data-active={activeSection === section.id}
+                                        data-active={!isSearching && activeSection === section.id}
                                         key={section.id}
                                         type="button"
-                                        aria-current={activeSection === section.id ? 'page' : undefined}
+                                        aria-current={!isSearching && activeSection === section.id ? 'page' : undefined}
                                         onClick={() => {
                                             setSearchQuery('');
                                             setHighlightedSettingId(undefined);
+                                            previousScroll.current = 0;
                                             setActiveSection(section.id);
                                         }}
                                     >
@@ -327,8 +417,9 @@ function App({ api }: AppProps = {}) {
                         data-pulsesync-scroll-region
                         ref={contentRef}
                     >
-                        {SETTINGS_SECTIONS.map((section) => (
-                            <SettingsPane active={isSearching || activeSection === section.id} key={section.id}>
+                        {isSearching && <SearchResultsHeading content={contentRef} />}
+                        {sections.map((section) => (
+                            <div className={styles.sectionPane} key={section.id}>
                                 <SettingsNavigationProvider
                                     categoryId={section.id}
                                     categoryLabel={section.label}
@@ -341,9 +432,10 @@ function App({ api }: AppProps = {}) {
                                         api: modSettingsApi,
                                         displayMaxFps,
                                         onRestartRequired: notifyRestartRequired,
+                                        shortcuts: { session, setSession },
                                     })}
                                 </SettingsNavigationProvider>
-                            </SettingsPane>
+                            </div>
                         ))}
                     </div>
                 </div>

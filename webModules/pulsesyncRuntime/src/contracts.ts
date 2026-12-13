@@ -135,7 +135,11 @@ export type NativeAudioOutputBridge = UnknownRecord & {
     reportWasapiExclusiveAudioParking?: (state: UnknownRecord) => void;
     isWasapiExclusiveOutputEnabled?: () => boolean;
     reportWasapiExclusivePlayerSeek?: (state: UnknownRecord) => void;
-    getWasapiExclusiveStatus?: () => Promise<{ outputState?: UnknownRecord | null }>;
+    getWasapiExclusiveStatus?: () => Promise<{
+        available?: boolean;
+        supported?: boolean;
+        outputState?: UnknownRecord | null;
+    }>;
     getSelectedWasapiExclusiveDeviceId?: () => Promise<unknown>;
     listWasapiExclusiveDevices?: (options?: UnknownRecord) => Promise<unknown>;
     selectWasapiExclusiveDevice?: (deviceId: unknown) => Promise<unknown>;
