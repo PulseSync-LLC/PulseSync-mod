@@ -9,6 +9,7 @@ const { Events } = require('../../types/events');
 const { setAllowedUrls } = require('../handlers/handleHeadersReceived/corsHandler.js');
 const { normalizeCanonicalSnapshot } = require('./isolatedAddonExecution.js');
 const { findThemeTimerReceivers } = require('./legacyThemeTimers.js');
+const { startPulseSyncClient } = require('./clientStartup.js');
 const { app: electronApp } = require('electron');
 const moduleTransportFs = require('node:fs');
 const moduleTransportPath = require('node:path');
@@ -152,6 +153,7 @@ function hashAddonState(theme, extensions) {
 
 let singletonInstance = null;
 const PULSE_SYNC_MANAGER_KEY = Symbol.for('pulsesync.manager.instance');
+const CLIENT_STARTUP_CHECK_KEY = Symbol.for('pulsesync.manager.clientStartupChecked');
 
 class PulseSyncManager extends EventEmitter {
     constructor(window) {
@@ -769,9 +771,11 @@ class PulseSyncManager extends EventEmitter {
     }
 
     start() {
+        const checkClientStartup = !globalThis[CLIENT_STARTUP_CHECK_KEY];
+        globalThis[CLIENT_STARTUP_CHECK_KEY] = true;
         void this.validateStoredUserValidationToken();
         this.connectSocket();
-        this.tryConnect();
+        void this.tryConnect(checkClientStartup);
     }
 
     clearReconnectTimer() {
@@ -842,7 +846,7 @@ class PulseSyncManager extends EventEmitter {
         }
     }
 
-    async tryConnect() {
+    async tryConnect(checkClientStartup = false) {
         if (!this.socket || this.socket.connected || this.isConnecting) {
             return;
         }
@@ -850,6 +854,9 @@ class PulseSyncManager extends EventEmitter {
         const reachable = await this.isPulseSyncReachable();
         if (!reachable) {
             this.scheduleReconnect('PulseSync is not running');
+            if (checkClientStartup) {
+                void startPulseSyncClient(this.logger).catch((error) => this.logger.warn('Failed to start PulseSync client:', error));
+            }
             return;
         }
 
