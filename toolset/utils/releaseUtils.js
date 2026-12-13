@@ -142,18 +142,19 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
         throw lastError;
     }
 
-    async function ensureGitHubRelease(octokit, owner, repo, tagName, releaseName, body) {
-        let existingRelease;
-        try {
-            const existingReleaseResponse = await octokit.rest.repos.getReleaseByTag({
-                owner,
-                repo,
-                tag: tagName,
-            });
-            existingRelease = existingReleaseResponse.data;
-        } catch (error) {
-            const status = error?.status ?? error?.response?.status;
-            if (status !== 404) throw error;
+    async function ensureGitHubRelease(octokit, owner, repo, tagName, releaseName, body, existingRelease) {
+        if (!existingRelease) {
+            try {
+                const existingReleaseResponse = await octokit.rest.repos.getReleaseByTag({
+                    owner,
+                    repo,
+                    tag: tagName,
+                });
+                existingRelease = existingReleaseResponse.data;
+            } catch (error) {
+                const status = error?.status ?? error?.response?.status;
+                if (status !== 404) throw error;
+            }
         }
 
         if (existingRelease) {
@@ -186,7 +187,7 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
         return createdReleaseResponse.data;
     }
 
-    async function prepareGitHubRelease(version, asarPath, patchNote) {
+    async function prepareGitHubRelease(version, asarPath, patchNote, { draft, preserveZip = false } = {}) {
         if (!githubToken) {
             console.warn('GITHUB_TOKEN не задан, релиз GitHub пропущен');
             return null;
@@ -207,7 +208,7 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
         const octokit = new Octokit({ auth: githubToken });
         const tagName = `${githubTagPrefix}${version}`;
         const body = patchNote.toGitHub();
-        const release = await ensureGitHubRelease(octokit, owner, repo, tagName, version, body);
+        const release = await ensureGitHubRelease(octokit, owner, repo, tagName, version, body, draft);
         const preparedRelease = { owner, repo, release, version, tagName, body };
 
         if (!release.draft) {
@@ -238,14 +239,14 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
 
         try {
             if (fs.existsSync(asarUnpackedDirPath)) {
-                tempZipPath = path.join(TEMP_DIR, 'app.asar.unpacked.zip');
+                tempZipPath = preserveZip ? `${asarPath}.unpacked.zip` : path.join(TEMP_DIR, 'app.asar.unpacked.zip');
                 await zipFolder(asarUnpackedDirPath, tempZipPath);
                 await uploadGitHubReleaseAssetWithRetry(octokit, owner, repo, release.id, tempZipPath, 'application/zip');
             } else {
                 console.warn(`Директория app.asar.unpacked не найдена, пропускаю: ${asarUnpackedDirPath}`);
             }
         } finally {
-            if (tempZipPath && fs.existsSync(tempZipPath)) {
+            if (!preserveZip && tempZipPath && fs.existsSync(tempZipPath)) {
                 await fsp.rm(tempZipPath, { force: true });
             }
         }
@@ -439,6 +440,7 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
         spoof,
         changelog,
         unpackedPath = null,
+        verifiedAssets,
         multipartBasePath = '/cdn/upload/asar/multipart',
     }) {
         let preparedUpload = null;
@@ -468,10 +470,21 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
             const rawChecksum = await computeFileSha256(targetPath);
             const resolvedUnpackedPath = unpackedPath ?? getAsarUnpackedDirPath(targetPath);
             const unpackedCount = await validateReleaseUnpacked(targetPath, resolvedUnpackedPath);
+            const zipPath = `${targetPath}.unpacked.zip`;
+            if (
+                verifiedAssets &&
+                (verifiedAssets['app.asar'] !== `sha256:${rawChecksum}` || verifiedAssets['app.asar.unpacked.zip'] !== `sha256:${await computeFileSha256(zipPath)}`)
+            ) {
+                throw new Error('ASAR or unpacked ZIP does not match the staged GitHub assets.');
+            }
+            preparedUpload = await prepareCompressedAsarForUpload(targetPath);
+            const compressedChecksum = await computeFileSha256(preparedUpload.filePath);
+            if (verifiedAssets && verifiedAssets['app.asar.zst'] !== `sha256:${compressedChecksum}`)
+                throw new Error('Compressed ASAR does not match the staged GitHub asset.');
             let unpackedReference;
             if (unpackedCount > 0) {
                 unpackedReference = await uploadUnpacked({
-                    sourcePath: resolvedUnpackedPath,
+                    sourcePath: verifiedAssets ? zipPath : resolvedUnpackedPath,
                     endpointPath: '/cdn/upload/unpacked/release',
                     asarChecksum: rawChecksum,
                 });
@@ -484,8 +497,6 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
                     throw new Error('Не удалось загрузить app.asar.unpacked для этой сборки. Требуется backend с поддержкой release unpacked.');
                 }
             }
-            preparedUpload = await prepareCompressedAsarForUpload(targetPath);
-            const compressedChecksum = await computeFileSha256(preparedUpload.filePath);
             const compressedStat = await fsp.stat(preparedUpload.filePath);
 
             console.log(`Сжатие завершено (${preparedUpload.compressionType}), размер: ${compressedStat.size} байт`);
@@ -546,17 +557,22 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
         }
     }
 
+    function getReleasePatchNote(version, ymVersion) {
+        return new PatchNote(ymVersion, version, patchNoteStringMD);
+    }
+
     async function prepareReleasePayload({ dest = DEFAULT_DIST_PATH, versions = undefined }) {
         const version = await packageUtils.getModVersion();
         const { version: ymVersion } = await extractUtils.getLatestYMVersion('customAsar', dest);
-        const patchNote = versions ? PatchNote.forSpoofPatch(versions.newVersion, version, versions.oldVersion) : new PatchNote(ymVersion, version, patchNoteStringMD);
+        const patchNote = versions ? PatchNote.forSpoofPatch(versions.newVersion, version, versions.oldVersion) : getReleasePatchNote(version, ymVersion);
 
         return { dest, version, ymVersion, patchNote };
     }
 
-    async function uploadReleaseAppAsar({ dest, version, ymVersion, patchNote }) {
+    async function uploadReleaseAppAsar({ dest, version, ymVersion, patchNote, verifiedAssets }) {
         return uploadAppAsar({
             targetPath: dest,
+            verifiedAssets,
             modVersion: version,
             musicVersion: ymVersion,
             spoof: true,
@@ -614,6 +630,7 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
         validateReleaseUnpacked,
         release,
         prepareReleasePayload,
+        getReleasePatchNote,
         uploadReleaseAppAsar,
         uploadReleaseUnpacked,
         sendPatchNoteToDiscord,

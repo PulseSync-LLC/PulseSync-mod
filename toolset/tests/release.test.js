@@ -238,6 +238,21 @@ test('failed backend upload can be retried using the existing draft', async (t) 
     assert.equal(state.assets.length, 4);
 });
 
+test('spoof backend upload reuses the staged ZIP and rejects mismatched hashes before sending any bytes', async (t) => {
+    const { state, utils } = await fixture(t);
+    const payload = await utils.prepareReleasePayload({});
+    await utils.prepareGitHubRelease(payload.version, payload.dest, payload.patchNote, { preserveZip: true });
+    const verifiedAssets = Object.fromEntries(state.assets.map(({ name, digest }) => [name, digest]));
+    state.events = [];
+    for (const name of ['app.asar', 'app.asar.unpacked.zip', 'app.asar.zst']) {
+        await assert.rejects(utils.uploadReleaseAppAsar({ ...payload, verifiedAssets: { ...verifiedAssets, [name]: 'incorrect' } }), /staged GitHub asset/);
+        assert.deepEqual(state.events, []);
+    }
+    await utils.uploadReleaseAppAsar({ ...payload, verifiedAssets });
+    assert.equal(state.completed.checksumCompressed, verifiedAssets['app.asar.zst'].slice(7));
+    assert.equal(sha256(fs.readFileSync(payload.dest + '.unpacked.zip')), verifiedAssets['app.asar.unpacked.zip'].slice(7));
+});
+
 test('publication failure leaves a recoverable draft after backend success', async (t) => {
     const { state, run } = await fixture(t);
     state.failAt = 'github:publish';

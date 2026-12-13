@@ -16,6 +16,7 @@ concurrency:
 
 permissions:
     contents: write
+    statuses: read
 
 jobs:
     spoof:
@@ -59,7 +60,7 @@ jobs:
             - name: Prepare spoof commit and release tag
               id: prepare
               env:
-                  GITHUB_TOKEN: ${{ github.token }}
+                  GH_TOKEN: ${{ github.token }}
                   EXPECTED_YM_VERSION: ${{ inputs.version || github.event.client_payload.version }}
                   YM_RELEASE_CHANNEL: ${{ github.event.client_payload.channel || 'stable' }}
                   SPOOF_DEV_BASE: ${{ steps.source.outputs.dev_base }}
@@ -135,6 +136,9 @@ jobs:
 
     release:
         name: Release prepared spoof
+        permissions:
+            contents: write
+            statuses: write
         needs: spoof
         if: needs.spoof.outputs.publish == 'true'
         uses: ./.github/workflows/release.yml

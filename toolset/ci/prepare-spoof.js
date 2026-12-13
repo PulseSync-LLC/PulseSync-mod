@@ -19,6 +19,19 @@ function output(values) {
     }
 }
 
+async function repeatSpoof(ref, tag, devBase, supportsCheckpoints, { publishedBase, inspect, github }) {
+    const buildDev = devBase === ref && (await publishedBase()) !== ref;
+    let publish;
+    if (supportsCheckpoints) {
+        const { plan } = await inspect(ref, tag);
+        publish = plan.build || Boolean(plan.notify);
+    } else {
+        const release = await github(`releases/tags/${tag}`, { optional: true });
+        publish = !release || release.draft;
+    }
+    return { publish: String(publish), build_dev: String(buildDev), ref, release_tag: tag };
+}
+
 async function main() {
     if (process.argv.includes('--prepare-branch')) {
         git('fetch', 'origin', '--prune', '--tags');
@@ -51,7 +64,7 @@ async function main() {
     const { createToolsetCore } = require('../core.js');
 
     const core = await createToolsetCore();
-    const latest = await core.extractUtils.fetchLatestYmYaml();
+    let latest = expectedVersion ? null : await core.extractUtils.fetchLatestYmYaml();
     const targetVersion = expectedVersion || latest?.version;
     if (!stableVersion.test(targetVersion ?? '') || !semver.valid(targetVersion)) {
         throw new Error('The stable manifest did not provide a valid version.');
@@ -71,20 +84,14 @@ async function main() {
             git('merge-base', '--is-ancestor', ref, mainBase);
             const taggedPackage = JSON.parse(git('show', `${ref}:src/package.json`));
             if (taggedPackage.version === targetVersion) {
-                const response = await fetch(`${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/releases/tags/${tag}`, {
-                    headers: {
-                        Accept: 'application/vnd.github+json',
-                        Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
-                        'X-GitHub-Api-Version': '2026-03-10',
-                    },
-                });
-                if (!response.ok && response.status !== 404) throw new Error(`Failed to check existing release: ${response.status}`);
-                if (response.ok && !(await response.json()).draft) {
-                    console.log(`Release ${tag} is already published; skipping duplicate event.`);
-                    output({ publish: 'false' });
-                    return;
-                }
-                output({ publish: 'true', ref, release_tag: tag });
+                const supportsCheckpoints = spawnSync('git', ['cat-file', '-e', `${ref}:toolset/ci/spoofRelease.js`], { cwd: root }).status === 0;
+                output(
+                    await repeatSpoof(ref, tag, devBase, supportsCheckpoints, {
+                        publishedBase: require('./branchRelease.js').publishedBase,
+                        inspect: require('./spoofRelease.js').inspect,
+                        github: require('./githubAssets.js').github,
+                    }),
+                );
                 return;
             }
         }
@@ -93,6 +100,7 @@ async function main() {
         return;
     }
 
+    latest ??= await core.extractUtils.fetchLatestYmYaml();
     if (!stableVersion.test(latest?.version ?? '') || !semver.valid(latest.version)) {
         throw new Error('The stable manifest did not provide a valid version.');
     }
@@ -154,7 +162,10 @@ async function main() {
     output({ publish: 'true', build_dev: 'true', ref, release_tag: tag, ...dataminer });
 }
 
-main().catch((error) => {
-    console.error(error.message);
-    process.exitCode = 1;
-});
+if (require.main === module)
+    main().catch((error) => {
+        console.error(error.message);
+        process.exitCode = 1;
+    });
+
+module.exports = { repeatSpoof };

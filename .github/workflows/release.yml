@@ -27,6 +27,7 @@ concurrency:
 
 permissions:
     contents: write
+    statuses: write
 
 jobs:
     release:
@@ -71,6 +72,21 @@ jobs:
                     throw 'The tagged commit must belong to main.'
                   }
 
+            - name: Set up Node.js
+              id: node
+              uses: actions/setup-node@v7.1.0
+              with:
+                  node-version: 22
+
+            - name: Inspect prepared spoof artifacts and checkpoints
+              id: spoof
+              if: inputs.ref != '' && hashFiles('toolset/ci/spoofRelease.js') != ''
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  SPOOF_REF: ${{ inputs.ref }}
+                  RELEASE_TAG: ${{ inputs.release_tag }}
+              run: node toolset/ci/spoofRelease.js --inspect
+
             - name: Validate release secrets
               shell: pwsh
               env:
@@ -78,7 +94,8 @@ jobs:
                   AUTH_TOKEN: ${{ secrets.AUTH_TOKEN }}
                   DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
               run: |
-                  $required = @('SERVER_URL', 'AUTH_TOKEN', 'DISCORD_WEBHOOK_URL')
+                  $required = @('DISCORD_WEBHOOK_URL')
+                  if ('${{ steps.spoof.outputs.upload }}' -ne 'false') { $required += @('SERVER_URL', 'AUTH_TOKEN') }
                   $missing = @($required | Where-Object {
                     [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_))
                   })
@@ -86,13 +103,8 @@ jobs:
                     throw "Missing required repository secrets: $($missing -join ', ')"
                   }
 
-            - name: Set up Node.js
-              id: node
-              uses: actions/setup-node@v7.1.0
-              with:
-                  node-version: 22
-
             - name: Restore release toolset build cache
+              if: steps.spoof.outputs.build != 'false'
               uses: actions/cache@v6.1.0
               with:
                   path: |
@@ -108,6 +120,7 @@ jobs:
                       release-toolset-${{ runner.os }}-${{ runner.arch }}-node22-
 
             - name: Set up Rust native toolchains
+              if: steps.spoof.outputs.build != 'false'
               shell: pwsh
               run: |
                   $toolchains = Get-ChildItem -Path 'native/*/rust/rust-toolchain.toml' | ForEach-Object {
@@ -121,6 +134,7 @@ jobs:
                   }
 
             - name: Restore native Cargo cache
+              if: steps.spoof.outputs.build != 'false'
               uses: actions/cache@v6.1.0
               with:
                   path: |
@@ -173,9 +187,11 @@ jobs:
               run: yarn test:release
 
             - name: Build release artifacts
+              if: steps.spoof.outputs.build != 'false'
               run: yarn buildModProd
 
             - name: Publish release
+              if: steps.spoof.outcome == 'skipped'
               env:
                   SERVER_URL: ${{ secrets.SERVER_URL }}
                   AUTH_TOKEN: ${{ secrets.AUTH_TOKEN }}
@@ -184,3 +200,17 @@ jobs:
                   GITHUB_REPO_OWNER: ${{ github.repository_owner }}
                   GITHUB_REPO_NAME: ${{ github.event.repository.name }}
               run: yarn release
+
+            - name: Resume verified spoof publication
+              if: steps.spoof.outcome == 'success'
+              env:
+                  SERVER_URL: ${{ steps.spoof.outputs.upload == 'true' && secrets.SERVER_URL || '' }}
+                  AUTH_TOKEN: ${{ steps.spoof.outputs.upload == 'true' && secrets.AUTH_TOKEN || '' }}
+                  DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+                  GH_TOKEN: ${{ github.token }}
+                  GITHUB_TOKEN: ${{ github.token }}
+                  GITHUB_REPO_OWNER: ${{ github.repository_owner }}
+                  GITHUB_REPO_NAME: ${{ github.event.repository.name }}
+                  SPOOF_REF: ${{ inputs.ref }}
+                  RELEASE_TAG: ${{ inputs.release_tag }}
+              run: node toolset/ci/spoofRelease.js
