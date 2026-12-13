@@ -288,7 +288,16 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
         };
     }
 
+    function uploadError(stage, response, code) {
+        const status = Number.isInteger(response?.status) ? `HTTP ${response.status}` : 'NETWORK_ERROR';
+        const requestId = response?.headers?.['x-amz-request-id'] ?? response?.headers?.['x-request-id'];
+        const id = typeof requestId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(requestId) ? ` requestId=${requestId}` : '';
+        const reason = ['ECONNABORTED', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN', 'MISSING_ETAG'].includes(code) ? ` ${code}` : '';
+        return new Error(`${stage}: ${status}${reason}${id}`);
+    }
+
     async function sendAuthorizedJson(method, endpointPath, payload) {
+        const stage = `MULTIPART_${endpointPath.split('/').pop().toUpperCase()}${payload.partNumber ? ` part=${payload.partNumber}` : ''}`;
         const response = await axios({
             method,
             url: joinUrl(serverUrl, endpointPath),
@@ -298,36 +307,43 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
             },
             maxBodyLength: Infinity,
             maxContentLength: Infinity,
-            validateStatus: () => true,
             timeout: 360000,
+            maxRedirects: 0,
+        }).catch((error) => {
+            throw uploadError(stage, error.response, error.code);
         });
 
         if (response?.data?.ok) {
             return response.data;
         }
 
-        const serverMsg = response?.data?.message ?? 'UNKNOWN_ERROR';
-        throw new Error(typeof serverMsg === 'string' ? serverMsg : JSON.stringify(serverMsg));
+        throw uploadError(stage, response);
     }
 
-    async function uploadMultipartPart(signedUrl, filePath, start, end) {
-        const response = await axios.put(signedUrl, fs.createReadStream(filePath, { start, end }), {
-            headers: {
-                'Content-Length': end - start + 1,
-            },
-            maxBodyLength: Infinity,
-            maxContentLength: Infinity,
-            timeout: 360000,
-            validateStatus: () => true,
-        });
+    async function uploadMultipartPart(signedUrl, filePath, start, end, partNumber) {
+        const stage = `UPLOAD_PART_FAILED part=${partNumber}`;
+        const response = await axios
+            .put(signedUrl, fs.createReadStream(filePath, { start, end }), {
+                headers: {
+                    'Content-Length': end - start + 1,
+                },
+                maxBodyLength: Infinity,
+                maxContentLength: Infinity,
+                timeout: 360000,
+                maxRedirects: 0,
+                validateStatus: () => true,
+            })
+            .catch((error) => {
+                throw uploadError(stage, error.response, error.code);
+            });
 
         if (response.status < 200 || response.status >= 300) {
-            throw new Error(`UPLOAD_PART_FAILED:${signedUrl} ${response.status}: ${response.data}`);
+            throw uploadError(stage, response);
         }
 
         const eTag = response.headers?.etag || response.headers?.ETag;
         if (!eTag) {
-            throw new Error('S3 part upload did not return ETag');
+            throw uploadError(stage, response, 'MISSING_ETAG');
         }
 
         return eTag;
@@ -404,12 +420,10 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
                 return response.data;
             }
 
-            const serverMsg = response?.data?.message ?? 'UNKNOWN_ERROR';
-            console.error('Ошибка загрузки app.asar.unpacked на сервер:', serverMsg);
-            return response.data;
+            console.error(uploadError('UPLOAD_UNPACKED_FAILED', response).message);
+            return null;
         } catch (error) {
-            const axiosMsg = error?.response?.data?.message || error?.response?.data || error?.message || error;
-            console.error('Ошибка при выполнении загрузки app.asar.unpacked:', axiosMsg);
+            console.error(uploadError('UPLOAD_UNPACKED_FAILED', error.response, error.code).message);
             return null;
         } finally {
             if (tempZipPath && fs.existsSync(tempZipPath)) {
@@ -500,7 +514,7 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
                     partNumber,
                 });
 
-                const eTag = await uploadMultipartPart(signedPart.signedUrl, preparedUpload.filePath, start, end);
+                const eTag = await uploadMultipartPart(signedPart.signedUrl, preparedUpload.filePath, start, end, partNumber);
                 parts.push({ partNumber, eTag });
                 console.log(`Загружена часть ${partNumber}/${totalParts}`);
             }
@@ -523,7 +537,7 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
             return completed;
         } catch (error) {
             await abortMultipartUploadIfNeeded(multipartBasePath, uploadState);
-            console.error('Ошибка при выполнении multipart загрузки app.asar:', error);
+            console.error('Ошибка при выполнении multipart загрузки app.asar:', error.message);
             throw error;
         } finally {
             if (preparedUpload?.shouldCleanup && preparedUpload?.filePath && fs.existsSync(preparedUpload.filePath)) {
