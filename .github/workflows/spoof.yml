@@ -27,6 +27,8 @@ jobs:
             ref: ${{ steps.prepare.outputs.ref }}
             release_tag: ${{ steps.prepare.outputs.release_tag }}
             build_dev: ${{ steps.prepare.outputs.build_dev }}
+            dataminer_old_version: ${{ steps.prepare.outputs.dataminer_old_version }}
+            dataminer_new_version: ${{ steps.prepare.outputs.dataminer_new_version }}
         env:
             NO_COLOR: 1
 
@@ -64,26 +66,64 @@ jobs:
                   SPOOF_MAIN_BASE: ${{ steps.source.outputs.main_base }}
               run: node toolset/ci/prepare-spoof.js
 
+    dataminer:
+        name: Compare upstream sources
+        needs: spoof
+        if: needs.spoof.outputs.dataminer_new_version != ''
+        runs-on: windows-2025
+        permissions:
+            contents: read
+        timeout-minutes: 35
+        steps:
+            - uses: actions/checkout@v7.0.1
+              with:
+                  ref: ${{ needs.spoof.outputs.ref }}
+                  persist-credentials: false
+
+            - uses: actions/setup-node@v7.1.0
+              with:
+                  node-version: 22
+
+            - name: Install dependencies
+              shell: pwsh
+              run: |
+                  corepack enable
+                  if ($LASTEXITCODE -ne 0) { throw 'Corepack setup failed.' }
+                  yarn install --immutable
+                  if ($LASTEXITCODE -ne 0) { throw 'Toolset dependency installation failed.' }
+
             - name: Collect upstream changes and send dataminer diff
-              if: steps.prepare.outputs.dataminer_new_version != ''
-              continue-on-error: true
+              id: compare
               timeout-minutes: 20
               env:
-                  DATAMINER_OLD_VERSION: ${{ steps.prepare.outputs.dataminer_old_version }}
-                  DATAMINER_NEW_VERSION: ${{ steps.prepare.outputs.dataminer_new_version }}
-                  DATAMINER_SOURCE: ${{ steps.prepare.outputs.dataminer_source }}
+                  DATAMINER_OLD_VERSION: ${{ needs.spoof.outputs.dataminer_old_version }}
+                  DATAMINER_NEW_VERSION: ${{ needs.spoof.outputs.dataminer_new_version }}
                   DISCORD_DATAMINER_WEBHOOK_URL: ${{ secrets.DISCORD_DATAMINER_WEBHOOK_URL }}
               run: node toolset/ci/datamine-spoof.js
 
             - name: Upload dataminer snapshots and report
-              if: ${{ !cancelled() && steps.prepare.outputs.dataminer_new_version != '' }}
-              continue-on-error: true
+              if: ${{ !cancelled() && hashFiles('dataminer/output/diff.txt') != '' }}
+              id: report
               uses: actions/upload-artifact@v7.0.2
               with:
-                  name: dataminer-${{ steps.prepare.outputs.dataminer_old_version }}-to-${{ steps.prepare.outputs.dataminer_new_version }}
+                  name: dataminer-${{ needs.spoof.outputs.dataminer_old_version }}-to-${{ needs.spoof.outputs.dataminer_new_version }}-${{ github.run_attempt }}
                   path: dataminer/output/
-                  if-no-files-found: warn
+                  if-no-files-found: error
                   retention-days: 30
+
+            - name: Summarize DataMiner result
+              if: always()
+              shell: pwsh
+              env:
+                  RESULT: ${{ steps.compare.outcome }}
+                  FAILURE_STAGE: ${{ steps.compare.outputs.failure_stage || 'setting up or running the comparison' }}
+                  REPORT_URL: ${{ steps.report.outputs.artifact-url }}
+              run: |
+                  $summary = '### DataMiner'
+                  if ($env:RESULT -ne 'success') { $summary += "`nFailed while $env:FAILURE_STAGE." }
+                  if ($env:REPORT_URL) { $summary += "`n[Download snapshots and diff]($env:REPORT_URL)" }
+                  else { $summary += "`nNo report uploaded. See the comparison job log." }
+                  Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $summary
 
     build_dev:
         name: Build prepared dev

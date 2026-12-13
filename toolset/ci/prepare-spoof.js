@@ -104,7 +104,7 @@ async function main() {
     }
 
     console.log(`Preparing spoof ${targetVersion} using stable Yandex Music ${latest.version}.`);
-    const extracted = await core.extractUtils.downloadAndExtractYm({ expectedVersion: latest.version });
+    const extracted = await core.extractUtils.downloadAndExtractYm({ expectedVersion: latest.version, manifest: latest });
     if (!extracted || JSON.parse(fs.readFileSync(path.join(extracted, 'package.json'), 'utf8')).version !== latest.version) {
         throw new Error('Downloaded Yandex Music does not match the stable manifest version.');
     }
@@ -124,7 +124,14 @@ async function main() {
     fs.writeFileSync(path.join(root, 'PATCHNOTES.md'), `# Что нового\n- Версия спуфнута c ${previousVersion} до ${targetVersion}\n`, 'utf8');
 
     const tag = `v${modPackage.version}`;
-    git('add', '--', 'package.json', 'src/package.json', 'PATCHNOTES.md');
+    const sourcesPath = 'toolset/ci/dataminer-sources.json';
+    const sources = readPackage(sourcesPath);
+    const { downloadUrl, sha512, size } = core.extractUtils.resolveYmDownloadInfo(latest);
+    if (/^https:\/\/desktop\.app\.music\.yandex\.net\/stable\/[\w.-]+\.exe$/.test(downloadUrl)) {
+        sources[latest.version] = { url: downloadUrl, sha512, size };
+        fs.writeFileSync(path.join(root, sourcesPath), `${JSON.stringify(sources, null, 4)}\n`, 'utf8');
+    }
+    git('add', '--', 'package.json', 'src/package.json', 'PATCHNOTES.md', sourcesPath);
     git('commit', '-m', `chore(spoof): update Yandex Music to ${targetVersion}`);
     const ref = git('rev-parse', 'HEAD');
     git('tag', tag, ref);
@@ -142,7 +149,6 @@ async function main() {
         ? {
               dataminer_old_version: previousVersion,
               dataminer_new_version: latest.version,
-              dataminer_source: path.relative(root, extracted),
           }
         : {};
     output({ publish: 'true', build_dev: 'true', ref, release_tag: tag, ...dataminer });

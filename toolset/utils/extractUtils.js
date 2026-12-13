@@ -207,8 +207,8 @@ function createExtractUtils(runtime) {
         return extractedPathDir;
     }
 
-    async function downloadAndExtractYm({ versionOverride = null, force = false, expectedVersion = null }) {
-        const latestInfo = await fetchLatestYmYaml();
+    async function downloadAndExtractYm({ versionOverride = null, force = false, expectedVersion = null, manifest = null }) {
+        const latestInfo = manifest ?? (await fetchLatestYmYaml());
         const downloadInfo = resolveYmDownloadInfo(latestInfo, versionOverride);
         if (!downloadInfo) return null;
 
@@ -244,6 +244,7 @@ function createExtractUtils(runtime) {
             console.log('�?спользую уже скачанный установщик:', exePath);
         }
 
+        if (manifest && size && (await fsp.stat(exePath)).size !== size) throw new Error(`Unexpected installer length for ${version}.`);
         if (sha512) {
             const actualHash = await calcSha512Base64(exePath);
             if (actualHash !== sha512) {

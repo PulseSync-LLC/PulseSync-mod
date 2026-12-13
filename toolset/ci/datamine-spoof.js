@@ -3,9 +3,11 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const semver = require('semver');
 const { createToolsetCore } = require('../core.js');
+const sources = require('./dataminer-sources.json');
 
 const root = path.resolve(__dirname, '../..');
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+let stage = 'checking version inputs';
 const requiredSnapshots = ['simpleRoutes.json', 'simplePages.json', 'experiments.json', 'formatted_ru.json', 'icons.json', 'mobxConstructs.json', 'cssClasses.json'];
 
 function runNode(args) {
@@ -29,18 +31,15 @@ async function main() {
     if (![oldVersion, newVersion].every((version) => stableVersion.test(version ?? '') && semver.valid(version)) || !semver.gt(newVersion, oldVersion)) {
         throw new Error('Dataminer requires two increasing stable Yandex Music versions.');
     }
-    if (!process.env.DATAMINER_SOURCE) throw new Error('Missing extracted Yandex Music source from the spoof step.');
-    const newSource = path.resolve(root, process.env.DATAMINER_SOURCE);
-    validateSource(newSource, newVersion);
-
     const core = await createToolsetCore();
-    const oldSource = await core.extractUtils.downloadAndExtractYm({ versionOverride: oldVersion });
-    validateSource(oldSource, oldVersion);
-
-    for (const [version, source] of [
-        [oldVersion, oldSource],
-        [newVersion, newSource],
-    ]) {
+    for (const version of [oldVersion, newVersion]) {
+        const file = sources[version];
+        stage = `looking up the verified installer for ${version}`;
+        if (!file?.sha512 || !file.size) throw new Error(`No pinned installer for Yandex Music ${version}.`);
+        stage = `downloading, validating or extracting Yandex Music ${version}`;
+        const source = await core.extractUtils.downloadAndExtractYm({ expectedVersion: version, manifest: { version, files: [file] }, force: true });
+        validateSource(source, version);
+        stage = `creating the snapshot for ${version}`;
         const destination = path.join(root, 'extracted', `${version}@pretty`);
         await core.buildUtils.prettifySource({ srcPath: source, destDir: destination });
         const output = path.join(root, 'dataminer/output', version.replaceAll('.', '_'));
@@ -48,14 +47,17 @@ async function main() {
         for (const file of requiredSnapshots) JSON.parse(fs.readFileSync(path.join(output, file), 'utf8'));
     }
 
+    stage = 'comparing snapshots';
     const args = ['dataminer/diffCalculator.js', 'diff', `--old=${oldVersion}`, `--new=${newVersion}`];
     const report = runNode(args);
     fs.writeFileSync(path.join(root, 'dataminer/output/diff.txt'), report, 'utf8');
+    stage = 'sending the report to Discord';
     if (process.env.DISCORD_DATAMINER_WEBHOOK_URL) runNode([...args, '--send']);
     else console.warn('::warning::DISCORD_DATAMINER_WEBHOOK_URL is not configured; saving the diff without sending to Discord.');
 }
 
 main().catch((error) => {
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `failure_stage=${stage}\n`);
     console.error(error.message);
     process.exitCode = 1;
 });
