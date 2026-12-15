@@ -122,6 +122,7 @@ export function readListeningSource(
     reason: string | null,
     snapshot = getYnison()?.getLocalPlaybackSnapshot?.(),
     synchronization: ListeningSynchronization = null,
+    confirmedTargetId: string | null = null,
 ) {
     const player = snapshot?.playerState;
 
@@ -179,5 +180,6 @@ export function readListeningSource(
         playbackRate: status.playback_speed,
         reason,
         synchronization,
+        confirmedTargetId,
     };
 }

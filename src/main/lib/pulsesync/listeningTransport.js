@@ -11,10 +11,11 @@ const CHANNELS = {
     frame: 'pulsesync:listening:frame',
 };
 const disabled = () => ({ protocolVersion: 1, enabled: false, role: null, roomId: null, epoch: 0, revision: 0, validForMs: 0, target: null, command: null, queue: [] });
+const hello = { protocolVersion: 1, targetConfirmation: true };
 
 function bindListeningSocket(manager, socket) {
     socket.on('connect', () => {
-        if (manager.listeningReady) socket.emit('LISTENING_HELLO', { protocolVersion: 1 });
+        if (manager.listeningReady) socket.emit('LISTENING_HELLO', hello);
     });
     socket.on('LISTENING_FRAME', (frame) => {
         if (!manager.clientAuthorized || frame?.protocolVersion !== 1 || JSON.stringify(frame).length > 16384) return;
@@ -30,7 +31,7 @@ function registerListeningIpc(registry, manager, window) {
     registry.on(CHANNELS.ready, (event) => {
         if (!trusted(event)) return;
         manager.listeningReady = true;
-        if (manager.socket?.connected) manager.socket.emit('LISTENING_HELLO', { protocolVersion: 1 });
+        if (manager.socket?.connected) manager.socket.emit('LISTENING_HELLO', hello);
     });
     for (const [channel, message] of [
         [CHANNELS.leave, 'LISTENING_LEAVE'],

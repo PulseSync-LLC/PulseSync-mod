@@ -29,6 +29,7 @@ export interface ListeningFrame {
         durationMs?: number | null;
         playbackRate: number;
         uncertaintyMs?: number;
+        confirmationId?: string;
     } | null;
     command: { commandId: string; action: ListeningAction; item?: ListeningItem } | null;
 }
@@ -65,6 +66,7 @@ export function parseFrame(value: unknown): ListeningFrame | null {
         (frame.shuffle !== undefined && typeof frame.shuffle !== 'boolean') ||
         (target.durationMs !== undefined && target.durationMs !== null && !integer(target.durationMs, 1, 86400000)) ||
         (target.uncertaintyMs !== undefined && !integer(target.uncertaintyMs, 0, 4000)) ||
+        (target.confirmationId !== undefined && !uuid(target.confirmationId)) ||
         typeof frame.enabled !== 'boolean' ||
         (frame.canLeave !== undefined && typeof frame.canLeave !== 'boolean') ||
         (frame.roomPanel !== undefined && typeof frame.roomPanel !== 'boolean') ||
