@@ -9,6 +9,7 @@ import { PULSESYNC_OPEN_SETTINGS_EVENT } from './events';
 import { useModSetting } from './hooks/useModSetting';
 import { useModalPresence } from './hooks/useModalPresence';
 import { SETTINGS_GROUPS, SETTINGS_SECTIONS, type SettingsSectionId } from './schema/registry';
+import type { ConfirmSettingChange } from './schema/types';
 import { SettingsNavigationProvider } from './SettingsNavigationProvider';
 
 type AppProps = {
@@ -92,11 +93,32 @@ function App({ api }: AppProps = {}) {
     const contentRef = useRef<HTMLDivElement>(null);
     const modSettingsApi = getModSettingsApi(api);
     const [displayMaxFps, setDisplayMaxFps] = useState(60);
+    const [isConfirming, setIsConfirming] = useState(false);
     const { close, isMounted, isVisible, open } = useModalPresence(import.meta.env.DEV);
     const { value: swapVibeAnimationAndWheel } = useModSetting(
         modSettingsApi,
         SWAP_VIBE_ANIMATION_AND_WHEEL_KEY,
         false,
+    );
+    const confirmChange = useCallback<ConfirmSettingChange>(
+        async (options) => {
+            if (!api || isConfirming) {
+                return false;
+            }
+
+            setIsConfirming(true);
+
+            try {
+                return await api.modals.confirm(options);
+            } catch (error) {
+                api.logger.error('Не удалось показать подтверждение изменения настройки', error);
+
+                return false;
+            } finally {
+                setIsConfirming(false);
+            }
+        },
+        [api, isConfirming],
     );
     const notifyRestartRequired = useCallback(() => {
         if (!api) {
@@ -263,7 +285,7 @@ function App({ api }: AppProps = {}) {
     }, [activeSection, highlightedSettingId, isVisible]);
 
     useEffect(() => {
-        if (!isMounted) {
+        if (!isMounted || isConfirming) {
             return;
         }
 
@@ -277,7 +299,7 @@ function App({ api }: AppProps = {}) {
         window.addEventListener('keydown', closeOnEscape);
 
         return () => window.removeEventListener('keydown', closeOnEscape);
-    }, [close, isMounted]);
+    }, [close, isConfirming, isMounted]);
 
     useEffect(() => {
         if (!isMounted) {
@@ -326,10 +348,11 @@ function App({ api }: AppProps = {}) {
     return (
         <div
             className={`${styles.backdrop}${shouldOffsetModal ? ` ${styles.dimmed}` : ''}`}
+            data-confirming={isConfirming}
             data-visible={isVisible}
             role="presentation"
             onMouseDown={(event) => {
-                if (event.target === event.currentTarget) {
+                if (!isConfirming && event.target === event.currentTarget) {
                     close();
                 }
             }}
@@ -430,6 +453,7 @@ function App({ api }: AppProps = {}) {
                                 >
                                     {section.render({
                                         api: modSettingsApi,
+                                        confirmChange,
                                         displayMaxFps,
                                         onRestartRequired: notifyRestartRequired,
                                         shortcuts: { session, setSession },

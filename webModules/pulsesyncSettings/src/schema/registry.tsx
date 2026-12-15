@@ -14,10 +14,11 @@ import { discordRpcSchema, lrclibSchema } from './sections/integrations';
 import { miniplayerSchema, playerBarSchema, windowSchema } from './sections/interface';
 import { systemSchema, ynisonSchema } from './sections/system';
 import { vibeAppearanceSchema, vibeBehaviorSchema, vibePerformanceSchema } from './sections/vibe';
-import type { SettingsSectionSchema } from './types';
+import type { ConfirmSettingChange, SettingsSectionSchema } from './types';
 
 type SettingsRenderProps = {
     api: ModSettingsApi | undefined;
+    confirmChange: ConfirmSettingChange;
     displayMaxFps: number;
     onRestartRequired: () => void;
     shortcuts: ShortcutSessionProps;
@@ -38,9 +39,10 @@ function schemaSection(id: string, label: string, schema: SettingsSectionSchema)
         label,
         index: createSectionIndex([id, label, ...schemaSearchTerms(schema)]),
         pathKeys: schema.items.flatMap((item) => (item.type === 'path' ? [item.key] : [])),
-        render: ({ api, displayMaxFps, onRestartRequired }) => (
+        render: ({ api, confirmChange, displayMaxFps, onRestartRequired }) => (
             <SchemaSettingsSection
                 api={api}
+                confirmChange={confirmChange}
                 displayMaxFps={displayMaxFps}
                 schema={schema}
                 onRestartRequired={onRestartRequired}

@@ -85,8 +85,6 @@ const iconv = require('iconv-lite');
 
 let mainWindow = undefined;
 let isPlayerReady = false;
-let isApplicationInitFinished = false;
-let applicationInitFinishedAt = 0;
 let downloadQueue = Promise.resolve();
 let isGlobalShortcutsRecordingActive = false;
 let toastOperationNonce = 0;
@@ -97,6 +95,7 @@ let unsubscribeYaspAudioFormatChanged = null;
 let unsubscribeWasapiExclusiveOutputStateChanged = null;
 const activeTrackDownloadControllers = new Map();
 const addonTrackDownloads = new Map();
+const BACKGROUND_THROTTLING_KEY = 'modSettings.window.backgroundThrottling';
 const WASAPI_EXCLUSIVE_DEVICE_ID_SETTING_KEY = 'modSettings.nativeAudioOutput.wasapiExclusiveDeviceId';
 const WASAPI_EXCLUSIVE_OUTPUT_ENABLED_SETTING_KEY = 'modSettings.nativeAudioOutput.enableWasapiExclusiveOutput';
 const WASAPI_EXCLUSIVE_FORCE_FULL_VOLUME_SETTING_KEY = 'modSettings.nativeAudioOutput.forceWasapiExclusiveFullVolume';
@@ -273,6 +272,12 @@ const handleApplicationEvents = (window) => {
     ipcRegistry?.dispose();
     ipcRegistry = createIpcEventRegistry(window);
     window.once('closed', ipcRegistry.dispose);
+    let isApplicationInitFinished = false;
+    let applicationInitFinishedAt = 0;
+    const updateBackgroundThrottling = () => {
+        // Keep the window unthrottled until the initial load finishes, even when starting in the tray.
+        if (applicationInitFinishedAt) window.webContents.setBackgroundThrottling(store_js_1.get(BACKGROUND_THROTTLING_KEY) !== false);
+    };
     const updateSuspension = () => {
         const playing = state_js_1.state.player.isPlaying;
         (0, appSuspension_js_1.toggleAppSuspension)(playing, playing && window.isVisible() && store_js_1.get('modSettings.window.preventDisplaySleep'));
@@ -1122,10 +1127,9 @@ const handleApplicationEvents = (window) => {
     ipcRegistry.on(events_js_1.Events.APPLICATION_INIT_FINISHED, () => {
         eventsLogger.info('Event received', events_js_1.Events.APPLICATION_INIT_FINISHED);
 
-        window.webContents.setBackgroundThrottling(true);
-
         isApplicationInitFinished = true;
         applicationInitFinishedAt = Date.now();
+        updateBackgroundThrottling();
         validationNotificationsReady = true;
         showValidationErrorToast();
         pulseSyncManager_js_1.markApplicationInitFinished();
@@ -1296,6 +1300,7 @@ const handleApplicationEvents = (window) => {
         } else {
             store_js_1.set(key, value);
         }
+        if (key === BACKGROUND_THROTTLING_KEY || key === 'modSettings.window' || key === 'modSettings') updateBackgroundThrottling();
         if (key === 'modSettings.window.preventDisplaySleep' || key === 'modSettings.window' || key === 'modSettings') updateSuspension();
         if (key === 'modSettings.r128Normalization' && value !== true) ugcLoudness.cancelPending();
         if (typeof key === 'string' && key.startsWith('modSettings.globalShortcuts.')) {

@@ -5,6 +5,7 @@ import { usePremiumStatus } from '../hooks/usePremiumStatus';
 import { usePlatform } from '../hooks/usePlatform';
 import { useYnisonExperimentEnabled } from '../hooks/useYnisonExperimentEnabled';
 import type {
+    ConfirmSettingChange,
     PathSettingSchema,
     Resolvable,
     SettingsSchemaContext,
@@ -15,6 +16,7 @@ import type {
 
 type SchemaSettingsSectionProps = {
     api: ModSettingsApi | undefined;
+    confirmChange: ConfirmSettingChange;
     displayMaxFps: number;
     onRestartRequired?: () => void;
     schema: SettingsSectionSchema;
@@ -85,7 +87,13 @@ function normalizeValue(value: unknown, fallback: StoredSettingValue): StoredSet
     return (value ?? null) as StoredSettingValue;
 }
 
-export function SchemaSettingsSection({ api, displayMaxFps, onRestartRequired, schema }: SchemaSettingsSectionProps) {
+export function SchemaSettingsSection({
+    api,
+    confirmChange,
+    displayMaxFps,
+    onRestartRequired,
+    schema,
+}: SchemaSettingsSectionProps) {
     const platform = usePlatform(api);
     const ynisonExperimentEnabled = useYnisonExperimentEnabled();
     const descriptors = useMemo(() => collectDescriptors(schema), [schema]);
@@ -215,7 +223,7 @@ export function SchemaSettingsSection({ api, displayMaxFps, onRestartRequired, s
             const previousValue = values[key];
             const nextValues = { ...values, [key]: nextValue };
 
-            setValues(nextValues);
+            setValues((current) => ({ ...current, [key]: nextValue }));
             setError(undefined);
 
             if (item.cooldownMs) {
@@ -319,7 +327,13 @@ export function SchemaSettingsSection({ api, displayMaxFps, onRestartRequired, s
                         badge,
                         checked,
                         disabled,
-                        onChange: (value) => void updateValue(item, item.key, item.invert ? !value : value),
+                        onChange: async (value) => {
+                            if (!value && item.confirmDisable && !(await confirmChange(item.confirmDisable))) {
+                                return;
+                            }
+
+                            void updateValue(item, item.key, item.invert ? !value : value);
+                        },
                     },
                 };
             }

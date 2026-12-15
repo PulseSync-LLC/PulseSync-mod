@@ -60,6 +60,11 @@
         opacity: 1;
         pointer-events: auto;
     }
+
+    // Native addon dialogs and their overlays use the popover layer.
+    &[data-confirming='true'] {
+        z-index: calc(var(--ym-z-index-popover, 400) - 1);
+    }
 }
 
 .dimmed {

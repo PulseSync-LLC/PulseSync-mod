@@ -1,9 +1,11 @@
 import type { ComponentType } from 'react';
+import type { AddonModals } from '../../../pulsesyncWebHost/src/contracts';
 import type { ModSettingsApi, ModSettingsPlatform } from '../api/modSettings';
 import type { SettingBadgeProps } from '../components/controls/SettingBadge';
 import type { SettingSelectOption } from '../components/controls/SettingSelect';
 
 export type StoredSettingValue = boolean | number | string | null;
+export type ConfirmSettingChange = AddonModals['confirm'];
 
 export type SettingsSchemaContext = {
     api: ModSettingsApi | undefined;
@@ -38,6 +40,7 @@ type StoredItemBase = {
 };
 
 export type ToggleSettingSchema = StoredItemBase & {
+    confirmDisable?: Parameters<ConfirmSettingChange>[0];
     displayValue?: (value: boolean, context: SettingsSchemaContext) => boolean;
     invert?: boolean;
     type: 'toggle';

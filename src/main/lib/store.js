@@ -146,6 +146,7 @@ const init = () => {
             toTray: false,
             autoStartup: false,
             minimizedStart: false,
+            backgroundThrottling: true,
             preventDisplaySleep: false,
             startupPage: '/',
             saveWindowDimensionsOnRestart: false,

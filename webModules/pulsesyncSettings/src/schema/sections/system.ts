@@ -51,6 +51,20 @@ export const systemSchema = defineSettingsSection({
         },
         {
             type: 'toggle',
+            key: 'modSettings.window.backgroundThrottling',
+            defaultValue: true,
+            title: 'Ограничивать фоновую активность',
+            description:
+                'Когда окно свёрнуто или скрыто, анимации обновляются и таймеры срабатывают реже (Background Throttling).',
+            confirmDisable: {
+                title: 'Отключить ограничение фоновой активности?',
+                message:
+                    'Яндекс Музыка может потреблять значительно больше ресурсов, даже когда окно свёрнуто. Отключайте ограничение, только если знаете, что делаете.',
+                confirmLabel: 'Отключить',
+            },
+        },
+        {
+            type: 'toggle',
             key: 'modSettings.window.preventDisplaySleep',
             defaultValue: false,
             title: 'Предотвращать отключение монитора',
