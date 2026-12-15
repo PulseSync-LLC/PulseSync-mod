@@ -259,6 +259,7 @@ export async function applyListeningFrame(
     receivedAt: number,
     current: () => boolean,
     initialSnapshot?: YnisonLocalSnapshot,
+    align = false,
 ): Promise<void> {
     const controller = getYnison();
     const deadline = performance.now() + APPLY_TIMEOUT_MS;
@@ -304,6 +305,7 @@ export async function applyListeningFrame(
         const tolerance =
             frame.role === 'listener' &&
             !dispatched &&
+            !align &&
             !desired.paused &&
             actual?.status.paused === false &&
             snapshot?.playbackStatus === 'playing'

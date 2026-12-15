@@ -29,6 +29,7 @@ export function installListeningRuntime(): void {
     let retryAt = 0;
     let reason: string | null = null;
     let synchronization: ListeningSynchronization = null;
+    let confirmedTargetId: string | null = null;
     let allowTakeover = false;
     let button: HTMLSpanElement | undefined;
     let leavingRoomId: string | null = null;
@@ -63,6 +64,7 @@ export function installListeningRuntime(): void {
         generation++;
         reason = null;
         synchronization = null;
+        confirmedTargetId = null;
         allowTakeover = false;
         lockListeningControls(0);
         button?.remove();
@@ -199,6 +201,7 @@ export function installListeningRuntime(): void {
             frame.target?.item.itemId,
             frame.target?.status,
             frame.target?.playbackRate,
+            frame.target?.confirmationId,
         ]);
         const now = performance.now();
         const expected = latest?.target
@@ -210,9 +213,10 @@ export function installListeningRuntime(): void {
             latest?.target &&
             Math.abs(frame.target.positionMs - expected) > targetPositionTolerance(frame);
 
-        if (nextIntent !== intent || seek) {
+        if (nextIntent !== intent || seek || (latest && now - receivedAt >= latest.validForMs)) {
             generation++;
             synchronization = frame.target || frame.command ? 'preparing' : null;
+            confirmedTargetId = null;
             retryAt = 0;
 
             if (reason !== 'device_taken_over') {
@@ -228,6 +232,7 @@ export function installListeningRuntime(): void {
 
         if (latest?.roomId !== frame.roomId || latest?.epoch !== frame.epoch) {
             commands.clear();
+            lastSource = null;
             reason = null;
             allowTakeover = false;
         }
@@ -260,6 +265,7 @@ export function installListeningRuntime(): void {
 
         if (remote && !allowTakeover) {
             reason = 'device_taken_over';
+            confirmedTargetId = null;
         } else if (reason === 'device_taken_over') {
             reason = null;
         }
@@ -312,8 +318,9 @@ export function installListeningRuntime(): void {
                   playbackRate: 1,
                   reason: 'track_unavailable' as const,
                   synchronization: null,
+                  confirmedTargetId: null,
               }
-            : readListeningSource(reason, snapshot, synchronization);
+            : readListeningSource(reason, snapshot, synchronization, confirmedTargetId);
 
         if (source && frame.roomId) {
             const now = performance.now();
@@ -321,6 +328,7 @@ export function installListeningRuntime(): void {
                 !lastSource ||
                 lastSource.reason !== source.reason ||
                 lastSource.synchronization !== source.synchronization ||
+                lastSource.confirmedTargetId !== source.confirmedTargetId ||
                 lastSource.status !== source.status ||
                 lastSource.currentIndex !== source.currentIndex ||
                 ('repeatMode' in source && lastSource.repeatMode !== source.repeatMode) ||
@@ -366,9 +374,10 @@ export function installListeningRuntime(): void {
             capturedAt = receivedAt;
         const current = () =>
             latest !== null && generation === currentGeneration && performance.now() - receivedAt < latest.validForMs;
+        const targetId = frame.target?.confirmationId ?? null;
 
         busy = true;
-        void applyListeningFrame(frame, capturedAt, current, snapshot)
+        void applyListeningFrame(frame, capturedAt, current, snapshot, targetId !== confirmedTargetId)
             .then(() => {
                 if (!current()) {
                     return;
@@ -376,6 +385,7 @@ export function installListeningRuntime(): void {
 
                 reason = null;
                 synchronization = null;
+                confirmedTargetId = targetId;
 
                 if (frame.command) {
                     commands.add(frame.command.commandId);
@@ -399,6 +409,7 @@ export function installListeningRuntime(): void {
                 }
 
                 retryAt = performance.now() + 2000;
+                confirmedTargetId = null;
 
                 const code = error instanceof Error ? error.message : null;
 
