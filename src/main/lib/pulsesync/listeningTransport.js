@@ -8,10 +8,12 @@ const CHANNELS = {
     leave: 'pulsesync:listening:leave',
     room: 'pulsesync:listening:room',
     member: 'pulsesync:listening:member',
+    suggest: 'pulsesync:listening:suggest',
+    suggestion: 'pulsesync:listening:suggestion',
     frame: 'pulsesync:listening:frame',
 };
 const disabled = () => ({ protocolVersion: 1, enabled: false, role: null, roomId: null, epoch: 0, revision: 0, validForMs: 0, target: null, command: null, queue: [] });
-const hello = { protocolVersion: 1, targetConfirmation: true };
+const hello = { protocolVersion: 1, targetConfirmation: true, trackSuggestions: true };
 
 function bindListeningSocket(manager, socket) {
     socket.on('connect', () => {
@@ -20,6 +22,10 @@ function bindListeningSocket(manager, socket) {
     socket.on('LISTENING_FRAME', (frame) => {
         if (!manager.clientAuthorized || frame?.protocolVersion !== 1 || JSON.stringify(frame).length > 16384) return;
         if (!manager.webContents.isDestroyed()) manager.webContents.send(CHANNELS.frame, frame);
+    });
+    socket.on('LISTENING_TRACK_SUGGESTION', (suggestion) => {
+        if (!manager.clientAuthorized || !suggestion || JSON.stringify(suggestion).length > 2048) return;
+        if (!manager.webContents.isDestroyed()) manager.webContents.send(CHANNELS.suggestion, suggestion);
     });
     socket.on('disconnect', () => {
         if (!manager.webContents.isDestroyed()) manager.webContents.send(CHANNELS.frame, disabled());
@@ -37,6 +43,7 @@ function registerListeningIpc(registry, manager, window) {
         [CHANNELS.leave, 'LISTENING_LEAVE'],
         [CHANNELS.room, 'LISTENING_ROOM'],
         [CHANNELS.member, 'LISTENING_MEMBER'],
+        [CHANNELS.suggest, 'LISTENING_TRACK_SUGGEST'],
     ])
         registry.handle(channel, async (event, value) => {
             if (!trusted(event) || !manager.socket?.connected || !manager.clientAuthorized) return { ok: false, error: 'UNAVAILABLE' };
@@ -55,6 +62,22 @@ function registerListeningIpc(registry, manager, window) {
                         return { ok: false, error: 'INVALID_PAYLOAD' };
                     payload.userId = value.userId;
                     payload.action = value.action;
+                }
+                if (message === 'LISTENING_TRACK_SUGGEST') {
+                    const { epoch, track } = value;
+                    const catalogId = (id) => typeof id === 'string' && /^\d{1,32}$/u.test(id);
+                    if (
+                        !Number.isSafeInteger(epoch) ||
+                        epoch < 1 ||
+                        !catalogId(track?.trackId) ||
+                        !(track.albumId === null || catalogId(track.albumId)) ||
+                        typeof track.title !== 'string' ||
+                        !track.title.trim() ||
+                        track.title.length > 160
+                    )
+                        return { ok: false, error: 'INVALID_PAYLOAD' };
+                    payload.epoch = epoch;
+                    payload.track = { trackId: track.trackId, albumId: track.albumId, title: track.title };
                 }
                 const result = await manager.socket.volatile.timeout(15000).emitWithAck(message, payload);
                 return typeof result?.ok === 'boolean' && JSON.stringify(result).length <= 16384 ? result : { ok: false, error: 'UNAVAILABLE' };

@@ -14,6 +14,7 @@ export interface ListeningFrame {
     enabled: boolean;
     canLeave?: boolean;
     roomPanel?: boolean;
+    trackSuggestions?: boolean;
     role: 'host' | 'listener' | null;
     roomId: string | null;
     epoch: number;
@@ -36,8 +37,9 @@ export interface ListeningFrame {
 export const record = (value: unknown): Record<string, any> =>
     value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : {};
 
-const uuid = (value: unknown) =>
+export const uuid = (value: unknown) =>
     typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value);
+
 const catalog = (value: unknown) => typeof value === 'string' && /^[\w-]{1,64}$/u.test(value);
 const integer = (value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER) =>
     Number.isSafeInteger(value) && Number(value) >= min && Number(value) <= max;
@@ -70,6 +72,7 @@ export function parseFrame(value: unknown): ListeningFrame | null {
         typeof frame.enabled !== 'boolean' ||
         (frame.canLeave !== undefined && typeof frame.canLeave !== 'boolean') ||
         (frame.roomPanel !== undefined && typeof frame.roomPanel !== 'boolean') ||
+        (frame.trackSuggestions !== undefined && typeof frame.trackSuggestions !== 'boolean') ||
         !['host', 'listener', null].includes(frame.role) ||
         !(frame.roomId === null || uuid(frame.roomId)) ||
         !integer(frame.epoch) ||

@@ -5427,6 +5427,53 @@
                         ),
                 );
             }
+            function NativeModalTrack({ item }) {
+                const Image = r(90688)._V,
+                    Caption = r(29504).HL;
+                return i.createElement(
+                    'div',
+                    {
+                        id: `${item.id}-message`,
+                        style: {
+                            display: 'grid',
+                            gridTemplateColumns: '48px minmax(0, 1fr)',
+                            alignItems: 'center',
+                            gap: 'var(--ym-spacer-size-m)',
+                        },
+                    },
+                    i.createElement(
+                        'div',
+                        {
+                            'aria-hidden': true,
+                            style: { inlineSize: 48, blockSize: 48, overflow: 'hidden', borderRadius: 'var(--ym-radius-size-s)' },
+                        },
+                        i.createElement(Image, {
+                            src: item.track.coverUri,
+                            size: 100,
+                            fit: 'cover',
+                            withAvatarReplace: true,
+                            fallbackIconSize: 's',
+                        }),
+                    ),
+                    i.createElement(
+                        'div',
+                        { style: { minWidth: 0, overflowWrap: 'anywhere' } },
+                        i.createElement(Caption, { variant: 'div', type: 'text', size: 'm', weight: 'medium', lineClamp: 2 }, item.message),
+                        item.track.artists &&
+                            i.createElement(
+                                Caption,
+                                {
+                                    variant: 'div',
+                                    type: 'text',
+                                    size: 's',
+                                    lineClamp: 2,
+                                    style: { color: 'var(--ym-controls-color-secondary-text-enabled)' },
+                                },
+                                item.track.artists,
+                            ),
+                    ),
+                );
+            }
             function AddonModalHost({ modal }) {
                 const previous = i.useRef();
                 if (modal) previous.current = modal;
@@ -5476,22 +5523,24 @@
                                   }
                                 : {}),
                         },
-                        i.createElement(
-                            Caption,
-                            {
-                                id: `${item.id}-message`,
-                                className: css.field,
-                                variant: 'div',
-                                type: 'text',
-                                size: 'm',
-                                weight: 'normal',
-                                style: {
-                                    whiteSpace: 'pre-wrap',
-                                    overflowWrap: 'anywhere',
-                                },
-                            },
-                            item.message,
-                        ),
+                        item.track
+                            ? i.createElement(NativeModalTrack, { item })
+                            : i.createElement(
+                                  Caption,
+                                  {
+                                      id: `${item.id}-message`,
+                                      className: css.field,
+                                      variant: 'div',
+                                      type: 'text',
+                                      size: 'm',
+                                      weight: 'normal',
+                                      style: {
+                                          whiteSpace: 'pre-wrap',
+                                          overflowWrap: 'anywhere',
+                                      },
+                                  },
+                                  item.message,
+                              ),
                         item.fields?.map((field) =>
                             i.createElement(NativeField, {
                                 key: field.name,
