@@ -10,6 +10,7 @@ import {
 } from './nativeYnison';
 import { parseFrame } from './protocol';
 import { ListeningRoomPanel } from './roomPanel';
+import { installTrackSuggestions } from './trackSuggestions';
 import type { ListeningFrame } from './protocol';
 import type { ListeningSynchronization } from './nativeYnison';
 
@@ -37,6 +38,9 @@ export function installListeningRuntime(): void {
     let intent = '';
     let scheduled = false;
     let disposed = false;
+    const trackSuggestions = installTrackSuggestions(desktop, () =>
+        !disposed && latest && performance.now() - receivedAt < latest.validForMs ? latest : null,
+    );
     const listeningWindow = window as Window & { pulseSyncListeningRole?: ListeningFrame['role'] };
     const publishRole = (frame: ListeningFrame | null) => {
         const role = frame?.enabled && frame.roomId ? frame.role : null;
@@ -55,6 +59,7 @@ export function installListeningRuntime(): void {
     const commands = new Set<string>();
     const disable = () => {
         latest = null;
+        trackSuggestions.sync();
         intent = '';
         lastSource = null;
         warnedLocalTrack = null;
@@ -239,6 +244,7 @@ export function installListeningRuntime(): void {
 
         latest = frame;
         receivedAt = performance.now();
+        trackSuggestions.sync();
         publishRole(frame);
         lockListeningControls(frame.role === 'listener' ? receivedAt + frame.validForMs : 0);
         updateButton(true);
@@ -457,6 +463,7 @@ export function installListeningRuntime(): void {
             window.removeEventListener('pulsesync:listening-room', onRoomClick);
             unsubscribe();
             disable();
+            trackSuggestions.dispose();
         },
         { once: true },
     );

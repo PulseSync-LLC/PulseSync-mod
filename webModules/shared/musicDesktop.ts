@@ -4,6 +4,12 @@ type Cleanup = () => void;
 type Subscription<Args extends unknown[]> = (listener: (...args: Args) => void) => Cleanup;
 type Snapshot = Record<string, unknown>;
 
+export interface SuggestedListeningTrack {
+    trackId: string;
+    albumId: string | null;
+    title: string;
+}
+
 export interface ListeningRoomDetails {
     roomId: string;
     connected: boolean;
@@ -138,6 +144,12 @@ export type PulseSyncDesktopBridge = {
     player: {
         listeningReady?: () => void;
         onListeningFrame?: Subscription<[frame: unknown]>;
+        onListeningTrackSuggestion?: Subscription<[suggestion: unknown]>;
+        suggestListeningTrack?: (
+            roomId: string,
+            epoch: number,
+            track: SuggestedListeningTrack,
+        ) => Promise<{ ok: boolean; error?: string }>;
         reportListeningSource?: (source: unknown) => void;
         reportListeningApplied?: (result: { commandId: string; ok: boolean; source?: unknown }) => void;
         openListeningRoom?: () => void;
