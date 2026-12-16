@@ -17,6 +17,7 @@ export function targetPositionTolerance(frame: ListeningFrame): number {
 interface DesiredPlayback {
     player: YnisonPlayerState;
     index: number;
+    matchAlbum: boolean;
     paused: boolean;
     playbackRate: number;
     durationMs: number;
@@ -34,10 +35,14 @@ function version(controller: YnisonController): YnisonVersion {
     return { device_id: controller.options.deviceConfig.info.device_id, version: timestamp, timestamp_ms: timestamp };
 }
 
-function sameItem(playable: YnisonPlayerState['player_queue']['playable_list'][number], item: ListeningItem): boolean {
+function sameItem(
+    playable: YnisonPlayerState['player_queue']['playable_list'][number],
+    item: Pick<ListeningItem, 'trackId' | 'albumId'>,
+    matchAlbum: boolean,
+): boolean {
     const value = catalogItem(playable);
 
-    return value?.trackId === item.trackId && value.albumId === item.albumId;
+    return value?.trackId === item.trackId && (!matchAlbum || value.albumId === item.albumId);
 }
 
 function roomQueue(frame: ListeningFrame, base: YnisonPlayerState, index: number): YnisonPlayerState {
@@ -72,6 +77,8 @@ function roomQueue(frame: ListeningFrame, base: YnisonPlayerState, index: number
 }
 
 function desiredPlayback(frame: ListeningFrame, receivedAt: number, actual: YnisonPlayerState): DesiredPlayback {
+    // A listener can resolve the same catalog track through a different album.
+    const matchAlbum = frame.role !== 'listener';
     let player = actual;
     let index = actual.player_queue.current_playable_index;
     let paused = actual.status.paused;
@@ -97,7 +104,8 @@ function desiredPlayback(frame: ListeningFrame, receivedAt: number, actual: Ynis
         const matches = (offset: number) =>
             frame.queue.every(
                 (item, slot) =>
-                    native.playable_list[offset + slot] && sameItem(native.playable_list[offset + slot], item),
+                    native.playable_list[offset + slot] &&
+                    sameItem(native.playable_list[offset + slot], item, matchAlbum),
             );
         const offset =
             native.playable_list.length === frame.queue.length && matches(0) ? 0 : matches(start) ? start : null;
@@ -165,6 +173,7 @@ function desiredPlayback(frame: ListeningFrame, receivedAt: number, actual: Ynis
     return {
         player,
         index,
+        matchAlbum,
         paused,
         playbackRate,
         durationMs: frame.target?.durationMs ?? 0,
@@ -203,7 +212,7 @@ function queueMatches(actual: YnisonPlayerState, desired: DesiredPlayback): bool
             const right = catalogItem(target);
 
             return left && right
-                ? left.trackId === right.trackId && left.albumId === right.albumId
+                ? left.trackId === right.trackId && (!desired.matchAlbum || left.albumId === right.albumId)
                 : item.playable_id === target.playable_id && item.playable_type === target.playable_type;
         })
     );
@@ -218,13 +227,10 @@ async function publish(
     const nextVersion = version(controller);
     const previous = controller.currentState;
     const playable = actual?.player_queue.playable_list[actual.player_queue.current_playable_index];
-    const expected = desired.player.player_queue.playable_list[desired.index];
-    const sameTrack =
-        playable &&
-        expected &&
-        playable.playable_id === expected.playable_id &&
-        playable.album_id_optional === expected.album_id_optional;
-    const knownDuration = sameTrack && actual.status.duration_ms > 0 ? actual.status.duration_ms : desired.durationMs;
+    const expected = catalogItem(desired.player.player_queue.playable_list[desired.index]!);
+    const sameTrack = playable && expected && sameItem(playable, expected, desired.matchAlbum);
+    const actualDuration = actual?.status.duration_ms ?? 0;
+    const knownDuration = sameTrack && actualDuration > 0 ? actualDuration : desired.durationMs;
     const duration = Number.isFinite(knownDuration) ? Math.max(0, Math.round(knownDuration)) : 0;
     const position = Math.min(duration, desired.positionAt(now));
     const player = desired.player;

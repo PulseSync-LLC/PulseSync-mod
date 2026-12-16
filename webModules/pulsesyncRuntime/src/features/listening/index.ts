@@ -415,7 +415,10 @@ export function installListeningRuntime(): void {
 
                 synchronization =
                     code === 'sync_timeout' ? 'timeout' : code === 'ynison_unavailable' ? 'preparing' : null;
-                reason = code === 'ynison_unavailable' ? null : 'playback_failed';
+                reason =
+                    code === 'ynison_unavailable' || (code === 'sync_timeout' && frame.role === 'listener')
+                        ? null
+                        : 'playback_failed';
 
                 if (frame.command) {
                     desktop.reportListeningApplied?.({ commandId: frame.command.commandId, ok: false });
