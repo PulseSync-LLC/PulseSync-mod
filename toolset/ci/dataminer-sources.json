@@ -3,5 +3,10 @@
         "url": "https://desktop.app.music.yandex.net/stable/Yandex_Music_x64_5.131.0.exe",
         "sha512": "T/cjoo2vmCKArnjlHDjv0feL6yfFO7OmtA9wLfja3SwcODPiZnM6pXg4Rl8M0Voiy5CZ3j3LUPURyubndYb/gQ==",
         "size": 110362600
+    },
+    "5.132.0": {
+        "url": "https://desktop.app.music.yandex.net/stable/Yandex_Music_x64_5.132.0.exe",
+        "sha512": "/QrFA+Rr8liHjhVWij/43RtJy4ywmingbOC1BdpIX8IZHaQKoKP2IjjH81iEsqwb2HqlP3e6RtkiDoL9wca8Tw==",
+        "size": 108904544
     }
 }
