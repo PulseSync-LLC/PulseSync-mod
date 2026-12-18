@@ -16,19 +16,6 @@ inputs:
 runs:
     using: composite
     steps:
-        # Freeze source hashes before restore. Post-job cache saves must not walk node_modules, dist or Cargo targets.
-        - name: Hash build inputs
-          id: hashes
-          if: inputs.build == 'true'
-          shell: bash
-          run: |
-              {
-                echo "host=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncWebHost/**', 'webModules/pulsesyncSettings/**', 'webModules/pulsesyncRuntime/**') }}"
-                echo "runtime=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncRuntime/**') }}"
-                echo "miniplayer=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/miniplayer/**') }}"
-                echo "native=${{ hashFiles('native/**') }}"
-              } >> "$GITHUB_OUTPUT"
-
         - name: Compute native keys without running rustc
           id: keys
           if: inputs.build == 'true' && inputs.mode == 'branch'
@@ -78,6 +65,18 @@ runs:
           shell: pwsh
           run: ./toolset/ci/setupRust.ps1 Start
 
+        # Freeze each source hash before its restore so post-job saves never walk generated files.
+        - name: Hash web build inputs
+          id: hashes
+          if: inputs.build == 'true'
+          shell: bash
+          run: |
+              {
+                echo "host=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncWebHost/**', 'webModules/pulsesyncSettings/**', 'webModules/pulsesyncRuntime/**') }}"
+                echo "runtime=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncRuntime/**') }}"
+                echo "miniplayer=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/miniplayer/**') }}"
+              } >> "$GITHUB_OUTPUT"
+
         - name: Restore WebHost build cache
           if: inputs.build == 'true'
           uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -105,7 +104,12 @@ runs:
                   src/main/lib/miniplayer/renderer
               key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-miniplayer-${{ steps.hashes.outputs.miniplayer }}
 
-        # The signing step changes copies under src/main/native_modules only.
+        - name: Hash Cargo build inputs
+          id: cargo
+          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
+          shell: bash
+          run: echo "key=${{ hashFiles('native/*/rust/**', 'native/*/native-build.json', 'native/*/build-rust.js', 'native/build-rust.js', '.cargo/**') }}" >> "$GITHUB_OUTPUT"
+
         - name: Restore native Cargo cache
           if: inputs.build == 'true' && steps.native.outputs.build != 'false'
           uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -114,7 +118,7 @@ runs:
                   ~/.cargo/registry
                   ~/.cargo/git
                   native/*/rust/target
-              key: ${{ inputs.mode == 'release' && 'release-' || '' }}native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.hashes.outputs.native }}
+              key: ${{ inputs.mode == 'release' && 'release-' || '' }}native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.cargo.outputs.key }}
               restore-keys: |
                   ${{ inputs.mode == 'release' && 'release-' || '' }}native-cargo-${{ runner.os }}-${{ runner.arch }}-
 
