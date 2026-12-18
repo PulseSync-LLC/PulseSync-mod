@@ -56,7 +56,7 @@ The following are references, not a checklist to execute on every task:
 | Working directory | Command | Purpose / effects |
 | --- | --- | --- |
 | Repository root | `node toolset.js help` or `node toolset.js help build` | Inspect CLI commands and flags |
-| Repository root | `yarn test` | Run existing playback, controls and release regression suites |
+| Repository root | `yarn test` | Run existing playback, controls and release regression suites. A fresh checkout needs both `yarn install --immutable` and `yarn --cwd src install --immutable` for these tests. |
 | Repository root | `node --test toolset/tests/controls.dom.js` | Optional DOM checks with Node 24 and the toolset, settings and mini-player dependencies installed |
 | Repository root | `node dataminer/diffCalculator.js deps --new=<version>` | Compare the vanilla dependency snapshot or local `extracted/<version>@pure` against `src/yarn.lock`. Use `--raw` for JSON. `--send` posts to Discord and requires authorization. |
 | Repository root | `yarn dev` | Starts the integrated development workflow: Vite/HMR, watch builds and Electron restarts; may install missing module dependencies |

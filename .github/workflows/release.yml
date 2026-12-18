@@ -117,9 +117,9 @@ jobs:
               if: steps.spoof.outputs.complete != 'true'
               run: yarn test:release
 
-            - name: Test playback and controls
+            - name: Test playback
               if: steps.spoof.outputs.build != 'false'
-              run: yarn test:playback && yarn test:controls
+              run: yarn test:playback
 
             - name: Build Windows native modules
               if: steps.spoof.outputs.build != 'false'
@@ -136,6 +136,11 @@ jobs:
             - name: Build release artifacts
               if: steps.spoof.outputs.build != 'false'
               run: yarn buildModProd
+
+            # buildModProd installs the application packages required by the shortcut registration code.
+            - name: Test controls
+              if: steps.spoof.outputs.build != 'false'
+              run: yarn test:controls
 
             - name: Publish release
               if: steps.spoof.outcome == 'skipped'

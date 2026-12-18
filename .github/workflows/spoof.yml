@@ -79,6 +79,8 @@ jobs:
                   HAS_PUBLISH_SECRETS: ${{ secrets.SERVER_URL != '' && secrets.AUTH_TOKEN != '' && secrets.DISCORD_WEBHOOK_URL != '' }}
               run: |
                   if ($env:HAS_SIGNING_KEY -ne 'true' -or $env:HAS_PUBLISH_SECRETS -ne 'true') { throw 'Signing or release secrets are missing.' }
+                  yarn --cwd src install --immutable --mode=skip-build
+                  if ($LASTEXITCODE -ne 0) { throw 'Application dependency installation failed.' }
                   yarn test
 
             - name: Push only main and its release tag

@@ -43,6 +43,11 @@ jobs:
             - name: Playback regression tests
               run: npm run test:playback
 
+            - name: Install application dependencies for controls
+              run: |
+                  corepack enable
+                  yarn --cwd src install --immutable --mode=skip-build
+
             - name: Controls regression tests
               run: npm run test:controls
 
@@ -66,10 +71,6 @@ jobs:
                   tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" actionlint
                   # GitHub supports concurrency.queue. actionlint 1.7.12 predates this option.
                   "$RUNNER_TEMP/actionlint" -ignore 'unexpected key "queue" for "concurrency" section'
-
-            - name: Enable Yarn
-              if: steps.scope.outputs.release == 'true' || steps.scope.outputs.dom == 'true' || steps.scope.outputs.web != ''
-              run: corepack enable
 
             - name: Install toolset test dependencies
               if: steps.scope.outputs.release == 'true'
