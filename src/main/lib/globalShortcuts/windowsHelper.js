@@ -12,10 +12,6 @@ const runFile = promisify(execFile);
 const logger = new Logger('WindowsHotkeys');
 const PREFIX = 'PulseSync.Hotkeys.v1.';
 const MAX_BINDINGS = 512;
-const systemDir = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
-const taskScheduler = path.join(systemDir, 'schtasks.exe');
-const powershell = path.join(systemDir, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-let userSid;
 let configuration;
 let revision = 0;
 let connection;
@@ -30,48 +26,30 @@ function bundledHelperPath() {
     return path.join(appPath, 'main', 'native_modules', 'pulsesync_hotkeys', 'pulsesync_hotkeys.exe');
 }
 
-function installedHelperPath(sid) {
-    const programFiles = process.env.ProgramW6432 || process.env.ProgramFiles;
-    if (!programFiles) throw new Error('Не удалось найти папку Program Files');
-    return path.join(programFiles, PREFIX + sid, 'pulsesync_hotkeys.exe');
-}
-
-async function getUserSid() {
-    if (!userSid) {
-        const { stdout } = await runFile(path.join(systemDir, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { windowsHide: true });
-        userSid = stdout.match(/"((?:S-1)(?:-\d+)+)"/)?.[1];
-        if (!userSid) throw new Error('Не удалось определить SID пользователя Windows');
+// Management is always handled by the bundled binary. A v1 installation only needs "listen".
+async function queryHelper() {
+    if (!isSupported() || !existsSync(bundledHelperPath())) {
+        taskInstalled = false;
+        return { available: false, installed: false };
     }
-    return userSid;
+    const { stdout } = await runFile(bundledHelperPath(), ['status'], { windowsHide: true });
+    const match = /^(S-1(?:-\d+)+) (ready|partial|absent)$/.exec(stdout.trim());
+    if (!match) throw new Error('Системный помощник вернул неизвестный статус.');
+    const [, sid, state] = match;
+    taskInstalled = state === 'ready';
+    return { available: true, installed: state !== 'absent', sid, ready: taskInstalled };
 }
 
 async function getStatus() {
-    if (!isSupported()) return { available: false, installed: false };
-    const sid = await getUserSid();
-    const hasExecutable = existsSync(installedHelperPath(sid));
-    const hasTask = await runFile(taskScheduler, ['/Query', '/TN', PREFIX + sid], { windowsHide: true }).then(
-        () => true,
-        () => false,
-    );
-    taskInstalled = hasExecutable && hasTask;
-    const installed = hasExecutable || hasTask;
-    return { available: installed || existsSync(bundledHelperPath()), installed };
+    const { available, installed } = await queryHelper();
+    return { available, installed };
 }
 
-async function runElevated(executable, action, sid) {
-    // The elevated executable receives the original SID and rejects another account's credentials.
-    const command = [
-        "$ErrorActionPreference = 'Stop'",
-        'try { $p = Start-Process -FilePath $env:PULSESYNC_HOTKEYS_EXE -ArgumentList $env:PULSESYNC_HOTKEYS_ARGS -Verb RunAs -PassThru -Wait } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 100 }',
-        'exit $p.ExitCode',
-    ].join('; ');
+async function runInstaller(executable, action) {
     try {
-        await runFile(powershell, ['-NoProfile', '-NonInteractive', '-Command', command], {
-            windowsHide: true,
-            env: { ...process.env, PULSESYNC_HOTKEYS_EXE: executable, PULSESYNC_HOTKEYS_ARGS: `${action} ${sid}` },
-        });
+        await runFile(executable, [action], { windowsHide: true });
     } catch (error) {
-        logger.warn('Elevated helper failed', { action, code: error.code, stderr: error.stderr?.trim() });
+        logger.warn('Helper installer failed', { action, code: error.code, stderr: error.stderr?.trim() });
         if (error.code === 100) throw new Error('Windows не запустила помощник. Проверь, что запрос UAC подтверждён.');
         const operation = action === 'install' ? 'установить' : 'удалить';
         throw new Error(`Не удалось ${operation} системный помощник (код ${error.code ?? 'неизвестен'}).`);
@@ -79,17 +57,17 @@ async function runElevated(executable, action, sid) {
 }
 
 async function configure(action) {
+    if (action !== 'install' && action !== 'uninstall') throw new Error('Неизвестная операция с системным помощником.');
     if (configuration) return configuration;
     if (!isSupported()) throw new Error('Windows helper доступен только на Windows x64');
     const executable = bundledHelperPath();
     if (!existsSync(executable)) throw new Error('В сборке отсутствует системный помощник.');
     stop();
     const operation = (async () => {
-        const sid = await getUserSid();
-        await runElevated(executable, action, sid);
-        const status = await getStatus();
-        if (action === 'install' ? !taskInstalled : status.installed) throw new Error('Windows не подтвердил изменение задания');
-        return status;
+        await runInstaller(executable, action);
+        const { available, installed, ready } = await queryHelper();
+        if (!available || (action === 'install' ? !ready : installed)) throw new Error('Windows не подтвердил изменение задания');
+        return { available, installed };
     })();
     configuration = operation;
     try {
@@ -132,10 +110,8 @@ function connectOnce(address) {
 
 async function connect(state) {
     try {
-        const sid = await getUserSid();
-        if (connection !== state) return;
-        await getStatus();
-        if (!taskInstalled || connection !== state) {
+        const { sid, ready } = await queryHelper();
+        if (!ready || connection !== state) {
             fallback(state);
             return;
         }
@@ -143,7 +119,7 @@ async function connect(state) {
         let nextLaunch = 0;
         while (connection === state && Date.now() < deadline) {
             if (Date.now() >= nextLaunch) {
-                await runFile(taskScheduler, ['/Run', '/TN', PREFIX + sid], { windowsHide: true });
+                await runFile(bundledHelperPath(), ['start'], { windowsHide: true });
                 nextLaunch = Date.now() + 1000;
             }
             const socket = await connectOnce(`\\\\.\\pipe\\${PREFIX}${sid}`).catch(() => null);
