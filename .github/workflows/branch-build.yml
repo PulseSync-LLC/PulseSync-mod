@@ -70,7 +70,8 @@ jobs:
                   native-manifest: ${{ needs.checks.outputs.native_manifest }}
                   node-version: ${{ steps.node.outputs.node-version }}
 
-            - name: Build Windows native modules
+            - name: Prepare Windows native modules
+              id: native
               run: node toolset/ci/windowsNative.js
 
             - name: Sign PulseSync Windows binaries
@@ -78,7 +79,7 @@ jobs:
               env:
                   PULSESYNC_WINDOWS_PFX_BASE64: ${{ secrets.PULSESYNC_WINDOWS_PFX_BASE64 }}
                   PULSESYNC_WINDOWS_PFX_PASSWORD: ${{ secrets.PULSESYNC_WINDOWS_PFX_PASSWORD }}
-              run: ./toolset/ci/windowsNative.ps1 -Sign
+              run: ./toolset/ci/windowsNative.ps1 -Sign -UnsignedManifest (Join-Path $env:RUNNER_TEMP 'pulsesync-native.json')
 
             - name: Create build metadata
               shell: pwsh
@@ -98,6 +99,27 @@ jobs:
 
             - name: Verify signed binaries and calculate digests
               run: node toolset/ci/branchRelease.js --prepare
+
+            - name: Save unsigned pulsesync_hotkeys
+              if: steps.native.outputs.pulsesync_hotkeys != ''
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: temp/ci-native/pulsesync_hotkeys.exe
+                  key: native-unsigned-v2-branch-pulsesync_hotkeys-${{ steps.native.outputs.pulsesync_hotkeys }}
+
+            - name: Save unsigned set_iconic_thumbnail
+              if: steps.native.outputs.set_iconic_thumbnail != ''
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: temp/ci-native/set_iconic_thumbnail.node
+                  key: native-unsigned-v2-branch-set_iconic_thumbnail-${{ steps.native.outputs.set_iconic_thumbnail }}
+
+            - name: Save unsigned wasapi_exclusive
+              if: steps.native.outputs.wasapi_exclusive != ''
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: temp/ci-native/wasapi_exclusive.node
+                  key: native-unsigned-v2-branch-wasapi_exclusive-${{ steps.native.outputs.wasapi_exclusive }}
 
             - name: Transfer the verified build
               id: upload

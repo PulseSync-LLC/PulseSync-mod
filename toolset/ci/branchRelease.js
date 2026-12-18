@@ -1,6 +1,7 @@
 const { execFileSync } = require('node:child_process');
 const { appendFile, readFile, writeFile } = require('node:fs/promises');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { github, digest, downloadAsset, replaceAssets } = require('./githubAssets.js');
 
 const tag = 'branch-dev';
@@ -29,6 +30,21 @@ async function readMetadata(release) {
 
 async function readCommit(release) {
     return (await readMetadata(release))?.commit;
+}
+
+// GitHub's tag and release endpoints may briefly disagree after a ref update.
+// Retry reads only. Never repeat the swap or overwrite an unrelated tag on rollback.
+async function confirmPublication(sha, metadataDigest) {
+    const waits = [0, 500, 1000, 2000, 4000, 8000];
+    for (const wait of waits) {
+        if (wait) await delay(wait);
+        const [tagged, release] = await Promise.all([getTag(), metadataDigest ? getRelease() : null]);
+        if (!metadataDigest && tagged === sha) return;
+        const current = release?.assets?.find((asset) => asset.name === 'build.json')?.digest === metadataDigest;
+        if (tagged === sha && current && (await readCommit(release)) === sha) return;
+        console.warn(`Development publication not confirmed yet (tag ${tagged ?? 'missing'}, current manifest: ${current}).`);
+    }
+    throw new Error('Development release verification failed.');
 }
 
 async function publishedBuild(head) {
@@ -87,7 +103,8 @@ async function publish() {
         console.log('Skipping publication because dev has moved to a newer commit.');
         return;
     }
-    const metadata = JSON.parse(await readFile('builds/latest/build.json'));
+    const rawMetadata = await readFile('builds/latest/build.json');
+    const metadata = JSON.parse(rawMetadata);
     if (
         metadata.commit !== sha ||
         metadata.branch !== 'dev' ||
@@ -125,12 +142,11 @@ async function publish() {
                         if (previousTag) await github(tagPath, { method: 'PATCH', json: { sha, force: true } });
                         else await github('git/refs', { method: 'POST', json: { ref: `refs/tags/${tag}`, sha } });
                     }
-                    const [tagged, commit] = await Promise.all([getTag(), getRelease().then(readCommit)]);
-                    if (tagged !== sha || commit !== sha) throw new Error('Development release verification failed.');
+                    await confirmPublication(sha, digest(rawMetadata));
                 } catch (error) {
                     if (previousTag && previousTag !== sha && (await getTag()) === sha) {
                         await github(tagPath, { method: 'PATCH', json: { sha: previousTag, force: true } });
-                        if ((await getTag()) !== previousTag) throw new Error('Could not restore the development tag.', { cause: error });
+                        await confirmPublication(previousTag);
                     }
                     throw error;
                 }

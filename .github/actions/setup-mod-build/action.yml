@@ -33,31 +33,33 @@ runs:
           id: keys
           if: inputs.build == 'true' && inputs.mode == 'branch'
           shell: bash
+          env:
+              NATIVE_MANIFEST: ${{ inputs.native-manifest }}
           run: node toolset/ci/nativeCache.js --keys
 
         - name: Restore unsigned pulsesync_hotkeys
           id: pulsesync_hotkeys
-          if: inputs.build == 'true' && inputs.mode == 'branch'
-          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          if: steps.keys.outputs.pulsesync_hotkeys != ''
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: temp/ci-native/pulsesync_hotkeys.exe
-              key: native-unsigned-v1-branch-pulsesync_hotkeys-${{ steps.keys.outputs.pulsesync_hotkeys }}
+              key: native-unsigned-v2-branch-pulsesync_hotkeys-${{ steps.keys.outputs.pulsesync_hotkeys }}
 
         - name: Restore unsigned set_iconic_thumbnail
           id: set_iconic_thumbnail
-          if: inputs.build == 'true' && inputs.mode == 'branch'
-          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          if: steps.keys.outputs.set_iconic_thumbnail != ''
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: temp/ci-native/set_iconic_thumbnail.node
-              key: native-unsigned-v1-branch-set_iconic_thumbnail-${{ steps.keys.outputs.set_iconic_thumbnail }}
+              key: native-unsigned-v2-branch-set_iconic_thumbnail-${{ steps.keys.outputs.set_iconic_thumbnail }}
 
         - name: Restore unsigned wasapi_exclusive
           id: wasapi_exclusive
-          if: inputs.build == 'true' && inputs.mode == 'branch'
-          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          if: steps.keys.outputs.wasapi_exclusive != ''
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: temp/ci-native/wasapi_exclusive.node
-              key: native-unsigned-v1-branch-wasapi_exclusive-${{ steps.keys.outputs.wasapi_exclusive }}
+              key: native-unsigned-v2-branch-wasapi_exclusive-${{ steps.keys.outputs.wasapi_exclusive }}
 
         - name: Verify native cache against published digests
           id: native

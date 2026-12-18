@@ -58,20 +58,24 @@ function inspect() {
     const manifest = JSON.parse(process.env.NATIVE_MANIFEST || '{}');
     const hits = {};
     const missing = [];
+    const summary = ['### Нативные модули Windows', '', '| Файл | Источник |', '| --- | --- |'];
     for (const { id, artifactName, key, file } of modules()) {
         const trusted = manifest[artifactName];
         const exact = process.env[`HIT_${id}`] === 'true';
         const data = exact && trusted?.key === key ? readCache(file) : null;
         if (data?.length && sha256(data) === trusted.sha256) {
             hits[artifactName] = trusted;
+            summary.push(`| \`${artifactName}\` | Кеш, SHA-256 проверен |`);
             console.log(`Verified unsigned cache: ${artifactName} (${data.length} bytes)`);
         } else {
             missing.push(id);
+            summary.push(`| \`${artifactName}\` | ${exact ? 'Пересборка, кеш не подтверждён' : 'Сборка из исходников'} |`);
             console.log(`Build from source: ${artifactName} (${exact ? 'unverified cache' : 'cache miss'})`);
         }
     }
     fs.appendFileSync(process.env.GITHUB_ENV, `PULSESYNC_NATIVE_HITS=${JSON.stringify(hits)}\n`);
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `build=${missing.length > 0}\n`);
+    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n');
 }
 
 async function prepare(buildUtils) {
@@ -79,7 +83,7 @@ async function prepare(buildUtils) {
     const manifest = {};
     fs.mkdirSync(cacheDir, { recursive: true });
     if (!fs.lstatSync(cacheDir).isDirectory()) throw new Error('Invalid native cache directory.');
-    const builds = modules().map(async ({ moduleName, nativeDir, artifactName, key, file, dest }) => {
+    const builds = modules().map(async ({ id, moduleName, nativeDir, artifactName, key, file, dest }) => {
         const trusted = hits[artifactName];
         if (trusted) {
             const data = readCache(file);
@@ -94,7 +98,9 @@ async function prepare(buildUtils) {
         await buildUtils.buildNativeModule(moduleName);
         if (fs.existsSync(file)) fs.unlinkSync(file);
         fs.copyFileSync(dest, file, fs.constants.COPYFILE_EXCL);
-        manifest[artifactName] = { key, sha256: sha256(fs.readFileSync(file)) };
+        const digest = sha256(fs.readFileSync(file));
+        manifest[artifactName] = { key, sha256: digest };
+        fs.appendFileSync(process.env.GITHUB_OUTPUT, `${id}=${key}-${digest}\n`);
     });
     const results = await Promise.allSettled(builds);
     const failed = results.find((result) => result.status === 'rejected');
@@ -104,7 +110,14 @@ async function prepare(buildUtils) {
 
 if (require.main === module) {
     if (process.argv[2] === '--keys') {
-        for (const { id, key } of modules()) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${id}=${key}\n`);
+        // A failed publication must not reserve the key for a future build of the same sources.
+        const manifest = JSON.parse(process.env.NATIVE_MANIFEST || '{}');
+        for (const { id, key, artifactName } of modules()) {
+            const prior = manifest[artifactName];
+            if (prior?.key === key && /^[a-f0-9]{64}$/.test(prior.sha256)) {
+                fs.appendFileSync(process.env.GITHUB_OUTPUT, `${id}=${key}-${prior.sha256}\n`);
+            }
+        }
     } else if (process.argv[2] === '--inspect') inspect();
     else throw new Error('Specify --keys or --inspect.');
 }

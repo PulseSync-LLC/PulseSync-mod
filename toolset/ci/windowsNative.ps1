@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory, ParameterSetName = 'CheckCertificate')][switch]$CheckCertificate,
     [Parameter(Mandatory, ParameterSetName = 'Sign')][switch]$Sign,
+    [Parameter(ParameterSetName = 'Sign')][string]$UnsignedManifest,
     [Parameter(Mandatory, ParameterSetName = 'Verify')][string]$VerifyDirectory
 )
 
@@ -9,6 +10,10 @@ $ErrorActionPreference = 'Stop'
 $expectedThumbprint = 'EBA26D463ED955D2BFEDC32D77DDC8EA08898A77'
 $targets = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'windowsNative.json') | ConvertFrom-Json
 if (!$targets) { throw 'Missing PulseSync native signing targets.' }
+if ($UnsignedManifest) {
+    $unsigned = Get-Content -Raw -LiteralPath $UnsignedManifest | ConvertFrom-Json -AsHashtable
+    if ($unsigned.Count -ne $targets.Count) { throw 'Unexpected unsigned manifest.' }
+}
 
 # Use the embedded Authenticode signature, including for PE files with a .node extension.
 if (!$CheckCertificate) {
@@ -97,6 +102,9 @@ try {
             $item = Get-Item -LiteralPath (Join-Path $file $part)
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link in native path for $name." }
             $file = $item.FullName
+        }
+        if ($UnsignedManifest -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $unsigned[$name].sha256) {
+            throw "Unsigned file changed before signing: $name."
         }
         if ($Sign -and !(Test-PulseSyncSignature $file)) {
             Set-AuthenticodeSignature -LiteralPath $file -Certificate $certificate -HashAlgorithm SHA256 -IncludeChain Signer | Out-Null
