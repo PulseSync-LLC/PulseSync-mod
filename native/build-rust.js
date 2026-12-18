@@ -3,7 +3,9 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
-function getRustBuildInfo(nativeDirectory, debug = false) {
+const compilers = new Map();
+
+function getRustBuildConfig(nativeDirectory, debug = false) {
     const config = JSON.parse(fs.readFileSync(path.join(nativeDirectory, 'native-build.json'), 'utf8'));
     if (process.platform !== 'win32' || process.arch !== 'x64') {
         throw new Error(`Rust ${config.targetName} поддерживает только Windows x64 MSVC`);
@@ -15,11 +17,9 @@ function getRustBuildInfo(nativeDirectory, debug = false) {
     const profile = debug ? 'debug' : 'release';
     const target = config.rustTarget;
     const executable = config.artifactExtension === 'exe';
-    const compiler = execFileSync('rustc', [`+${toolchain}`, '-vV'], { cwd: directory, encoding: 'utf8', windowsHide: true }).trim();
     return {
         directory,
         toolchain,
-        compiler,
         target,
         profile,
         buildToolHash: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
@@ -32,8 +32,17 @@ function getRustBuildInfo(nativeDirectory, debug = false) {
     };
 }
 
+function getRustBuildInfo(nativeDirectory, debug = false) {
+    const config = getRustBuildConfig(nativeDirectory, debug);
+    if (!compilers.has(config.toolchain)) {
+        const compiler = execFileSync('rustc', [`+${config.toolchain}`, '-vV'], { cwd: config.directory, encoding: 'utf8', windowsHide: true });
+        compilers.set(config.toolchain, compiler.trim());
+    }
+    return { ...config, compiler: compilers.get(config.toolchain) };
+}
+
 function buildRust(nativeDirectory, debug = false) {
-    const info = getRustBuildInfo(nativeDirectory, debug);
+    const info = getRustBuildConfig(nativeDirectory, debug);
     const args = [`+${info.toolchain}`, 'build', '--locked', '--target', info.target, '--target-dir', path.join(info.directory, 'target')];
     if (!debug) args.push('--release');
     execFileSync('cargo', args, { cwd: info.directory, stdio: 'inherit', windowsHide: true });
@@ -44,4 +53,4 @@ function buildRust(nativeDirectory, debug = false) {
     return info.builtArtifact;
 }
 
-module.exports = { getRustBuildInfo, buildRust };
+module.exports = { getRustBuildConfig, getRustBuildInfo, buildRust };

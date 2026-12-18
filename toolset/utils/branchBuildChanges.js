@@ -10,6 +10,8 @@ const BUILD_CONFIG_FILES = new Set([
     '.yarnrc.yml',
     '.gitattributes',
     '.github/actions/setup-mod-build/action.yml',
+    'toolset/ci/nativeCache.js',
+    'toolset/ci/setupRust.ps1',
     'toolset/ci/windowsNative.js',
     'toolset/ci/windowsNative.json',
     'toolset/ci/windowsNative.ps1',

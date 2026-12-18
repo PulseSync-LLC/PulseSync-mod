@@ -7,6 +7,9 @@ inputs:
     mode:
         description: Web build cache namespace (branch or release)
         required: true
+    native-manifest:
+        description: Native SHA-256 values from the verified dev build
+        default: '{}'
     build:
         description: Whether this run builds new artifacts
         default: 'true'
@@ -25,6 +28,53 @@ runs:
                 echo "miniplayer=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/miniplayer/**') }}"
                 echo "native=${{ hashFiles('native/**') }}"
               } >> "$GITHUB_OUTPUT"
+
+        - name: Compute native keys without running rustc
+          id: keys
+          if: inputs.build == 'true' && inputs.mode == 'branch'
+          shell: bash
+          run: node toolset/ci/nativeCache.js --keys
+
+        - name: Restore unsigned pulsesync_hotkeys
+          id: pulsesync_hotkeys
+          if: inputs.build == 'true' && inputs.mode == 'branch'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: temp/ci-native/pulsesync_hotkeys.exe
+              key: native-unsigned-v1-branch-pulsesync_hotkeys-${{ steps.keys.outputs.pulsesync_hotkeys }}
+
+        - name: Restore unsigned set_iconic_thumbnail
+          id: set_iconic_thumbnail
+          if: inputs.build == 'true' && inputs.mode == 'branch'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: temp/ci-native/set_iconic_thumbnail.node
+              key: native-unsigned-v1-branch-set_iconic_thumbnail-${{ steps.keys.outputs.set_iconic_thumbnail }}
+
+        - name: Restore unsigned wasapi_exclusive
+          id: wasapi_exclusive
+          if: inputs.build == 'true' && inputs.mode == 'branch'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: temp/ci-native/wasapi_exclusive.node
+              key: native-unsigned-v1-branch-wasapi_exclusive-${{ steps.keys.outputs.wasapi_exclusive }}
+
+        - name: Verify native cache against published digests
+          id: native
+          if: inputs.build == 'true' && inputs.mode == 'branch'
+          shell: bash
+          env:
+              NATIVE_MANIFEST: ${{ inputs.native-manifest }}
+              HIT_pulsesync_hotkeys: ${{ steps.pulsesync_hotkeys.outputs.cache-hit }}
+              HIT_set_iconic_thumbnail: ${{ steps.set_iconic_thumbnail.outputs.cache-hit }}
+              HIT_wasapi_exclusive: ${{ steps.wasapi_exclusive.outputs.cache-hit }}
+          run: node toolset/ci/nativeCache.js --inspect
+
+        - name: Start Rust installation
+          id: rust
+          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
+          shell: pwsh
+          run: ./toolset/ci/setupRust.ps1 Start
 
         - name: Restore WebHost build cache
           if: inputs.build == 'true'
@@ -53,32 +103,18 @@ runs:
                   src/main/lib/miniplayer/renderer
               key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-miniplayer-${{ steps.hashes.outputs.miniplayer }}
 
-        - name: Set up Rust native toolchains
-          if: inputs.build == 'true'
-          shell: pwsh
-          run: |
-              $toolchains = Get-ChildItem -Path 'native/*/rust/rust-toolchain.toml' | ForEach-Object {
-                $match = [regex]::Match((Get-Content -Raw -LiteralPath $_.FullName), 'channel\s*=\s*"([\d.]+)"')
-                if (-not $match.Success) { throw 'Missing pinned Rust toolchain.' }
-                $match.Groups[1].Value
-              } | Sort-Object -Unique
-              foreach ($toolchain in $toolchains) {
-                rustup toolchain install $toolchain --profile minimal --target x86_64-pc-windows-msvc
-                if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed.' }
-              }
-
         # The signing step changes copies under src/main/native_modules only.
         - name: Restore native Cargo cache
-          if: inputs.build == 'true'
+          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
           uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: |
                   ~/.cargo/registry
                   ~/.cargo/git
                   native/*/rust/target
-              key: native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.hashes.outputs.native }}
+              key: ${{ inputs.mode == 'release' && 'release-' || '' }}native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.hashes.outputs.native }}
               restore-keys: |
-                  native-cargo-${{ runner.os }}-${{ runner.arch }}-
+                  ${{ inputs.mode == 'release' && 'release-' || '' }}native-cargo-${{ runner.os }}-${{ runner.arch }}-
 
         - name: Configure Yarn cache
           shell: pwsh
@@ -114,3 +150,10 @@ runs:
               if ($LASTEXITCODE -ne 0) { throw 'Corepack setup failed.' }
               yarn install --immutable
               if ($LASTEXITCODE -ne 0) { throw 'Toolset dependency installation failed.' }
+
+        - name: Check parallel Rust installation
+          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
+          shell: pwsh
+          env:
+              RUST_WORKER: ${{ steps.rust.outputs.worker }}
+          run: ./toolset/ci/setupRust.ps1 Wait

@@ -9,7 +9,7 @@ const tagPath = `git/refs/tags/${tag}`;
 const getTag = async () => (await github(`git/ref/tags/${tag}`, { optional: true }))?.object.sha;
 const getRelease = () => github(`releases/tags/${tag}`, { optional: true });
 
-async function readCommit(release) {
+async function readMetadata(release) {
     if (!release || release.draft || !release.prerelease || release.tag_name !== tag) return null;
     const metadata = JSON.parse(await downloadAsset(release, 'build.json'));
     if (
@@ -24,25 +24,41 @@ async function readCommit(release) {
         const asset = release.assets.find((entry) => entry.name === name);
         if (!asset?.size || asset.state !== 'uploaded' || !/^sha256:[a-f0-9]{64}$/.test(asset.digest) || asset.digest !== metadata.digests?.[name]) return null;
     }
-    return metadata.commit;
+    return metadata;
 }
 
-async function publishedBase(head = 'HEAD') {
+async function readCommit(release) {
+    return (await readMetadata(release))?.commit;
+}
+
+async function publishedBuild(head) {
     try {
-        const [commit, tagged] = await Promise.all([getRelease().then(readCommit), getTag()]);
-        if (!commit || commit !== tagged) throw new Error('Unverified release');
-        execFileSync('git', ['merge-base', '--is-ancestor', commit, head]);
-        return commit;
+        const [metadata, tagged] = await Promise.all([getRelease().then(readMetadata), getTag()]);
+        if (!metadata || metadata.commit !== tagged) throw new Error('Unverified release');
+        execFileSync('git', ['merge-base', '--is-ancestor', metadata.commit, head]);
+        return metadata;
     } catch {
         console.warn('Cannot verify published development build or its ancestry. Checking and building the full tree.');
         return null;
     }
 }
 
+async function publishedBase(head = 'HEAD') {
+    return (await publishedBuild(head))?.commit ?? null;
+}
+
 async function reportBase() {
-    const base = await publishedBase();
+    const metadata = await publishedBuild('HEAD');
+    const base = metadata?.commit;
+    const native = {};
+    for (const name of require('./windowsNative.json')) {
+        const entry = metadata?.native?.[name];
+        if (/^[a-f0-9]{64}$/.test(entry?.key) && /^[a-f0-9]{64}$/.test(entry?.sha256)) {
+            native[name] = { key: entry.key, sha256: entry.sha256 };
+        }
+    }
     console.log(`Dev comparison base: ${base ?? 'full tree'}`);
-    await appendFile(process.env.GITHUB_OUTPUT, `base=${base ?? ''}\n`);
+    await appendFile(process.env.GITHUB_OUTPUT, `base=${base ?? ''}\nnative_manifest=${JSON.stringify(native)}\n`);
 }
 
 function checkoutSha() {
@@ -58,6 +74,7 @@ async function prepare() {
     const archive = path.resolve('builds/latest/app.asar');
     await require('7zip-min').pack(`${archive}.unpacked`, `${archive}.unpacked.zip`);
     await require('./windowsNative.js').verifyWindowsPackage(archive, { dev: true });
+    metadata.native = JSON.parse(await readFile(path.join(process.env.RUNNER_TEMP, 'pulsesync-native.json'), 'utf8'));
     metadata.digests = {};
     for (const name of files) metadata.digests[name] = digest(await readFile(`builds/latest/${name}`));
     await writeFile('builds/latest/build.json', JSON.stringify(metadata, null, 2));

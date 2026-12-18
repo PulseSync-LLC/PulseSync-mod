@@ -67,6 +67,7 @@ jobs:
               uses: ./.github/actions/setup-mod-build
               with:
                   mode: branch
+                  native-manifest: ${{ needs.checks.outputs.native_manifest }}
                   node-version: ${{ steps.node.outputs.node-version }}
 
             - name: Build Windows native modules
@@ -93,7 +94,7 @@ jobs:
                   node -e "const fs = require('fs'); const pkg = require('./src/package.json'); const metadata = require('./build.json'); Object.assign(pkg.modification, { branch: metadata.branch, commit: metadata.commit }); fs.writeFileSync('src/package.json', JSON.stringify(pkg, null, 4))"
 
             - name: Build install artifact
-              run: node toolset.js build --buildZstd
+              run: node toolset.js build --buildZstd --noNativeModules
 
             - name: Verify signed binaries and calculate digests
               run: node toolset/ci/branchRelease.js --prepare

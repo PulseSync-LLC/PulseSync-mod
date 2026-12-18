@@ -11,12 +11,13 @@ const targets = require('./windowsNative.json');
 
 async function buildWindowsNative() {
     const core = await require('../core.js').createToolsetCore();
+    if (process.env.PULSESYNC_NATIVE_HITS) return require('./nativeCache.js').prepare(core.buildUtils);
     const modules = await core.buildUtils.getNativeModuleBuildInfos();
     const outputs = new Set(modules.map(({ destArtifact }) => path.basename(destArtifact)));
     if (modules.length !== targets.length || outputs.size !== targets.length || targets.some((name) => !outputs.has(name))) {
         throw new Error('Review the PulseSync Windows signing targets before building native modules.');
     }
-    await core.buildUtils.buildNativeModules();
+    await core.buildUtils.buildNativeModules(modules);
 }
 
 async function verifyWindowsPackage(archive, { dev = false } = {}) {

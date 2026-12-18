@@ -14,6 +14,9 @@ on:
                 type: boolean
                 default: false
         outputs:
+            native_manifest:
+                description: Native input keys and unsigned SHA-256 from the verified dev release
+                value: ${{ jobs.checks.outputs.native_manifest }}
             build:
                 description: Whether the checked dev commit needs a Windows build
                 value: ${{ jobs.checks.outputs.build }}
@@ -31,6 +34,7 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 25
         outputs:
+            native_manifest: ${{ steps.published.outputs.native_manifest }}
             build: ${{ steps.changes.outputs.build }}
             native: ${{ steps.scope.outputs.native }}
         steps:

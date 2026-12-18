@@ -143,9 +143,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
         return modules.map(getNativeModuleBuildInfo);
     }
 
-    async function buildNativeModule(moduleName) {
-        const info = getNativeModuleBuildInfo(moduleName);
-
+    async function buildNativeModule(moduleName, info = getNativeModuleBuildInfo(moduleName)) {
         if (info.upToDate) {
             console.log(`Нативный модуль ${info.targetName} актуален, сборка пропущена`);
             return;
@@ -158,15 +156,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
             maxBuffer: 16 * 1024 * 1024,
         });
 
-        await fsp.mkdir(info.destDir, { recursive: true });
-        await fsp.copyFile(info.builtArtifact, info.destArtifact);
-
-        const jsDir = path.join(info.nativeDir, 'js');
-        if (fs.existsSync(jsDir)) {
-            for (const file of await fsp.readdir(jsDir)) {
-                await fsp.copyFile(path.join(jsDir, file), path.join(info.destDir, file));
-            }
-        }
+        await stageNativeModule(info.nativeDir, info.destArtifact, info.builtArtifact);
 
         fs.writeFileSync(
             info.metaPath,
@@ -184,11 +174,24 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
         console.log(`Модуль ${info.targetName} собран`);
     }
 
-    async function buildNativeModules() {
-        console.log('Собираю нативные модули');
-        const modules = await getNativeModuleBuildInfos();
+    async function stageNativeModule(nativeDir, destArtifact, binary) {
+        const destDir = path.dirname(destArtifact);
+        await fsp.mkdir(destDir, { recursive: true });
+        if (Buffer.isBuffer(binary)) await fsp.writeFile(destArtifact, binary);
+        else await fsp.copyFile(binary, destArtifact);
+        const jsDir = path.join(nativeDir, 'js');
+        if (fs.existsSync(jsDir)) {
+            for (const file of await fsp.readdir(jsDir)) {
+                await fsp.copyFile(path.join(jsDir, file), path.join(destDir, file));
+            }
+        }
+    }
 
-        const moduleBuilds = await Promise.allSettled(modules.map((moduleInfo) => buildNativeModule(moduleInfo.moduleName)));
+    async function buildNativeModules(modules) {
+        console.log('Собираю нативные модули');
+        modules ??= await getNativeModuleBuildInfos();
+
+        const moduleBuilds = await Promise.allSettled(modules.map((moduleInfo) => buildNativeModule(moduleInfo.moduleName, moduleInfo)));
         const buildErrors = moduleBuilds.filter((result) => result.status === 'rejected').map((result) => result.reason);
         if (buildErrors.length) {
             throw new AggregateError(buildErrors, `Не удалось собрать нативные модули: ${buildErrors.map((error) => error.message).join('; ')}`);
@@ -842,6 +845,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
         buildRuntime,
         buildWebHost,
         buildNativeModule,
+        stageNativeModule,
         buildNativeModules,
         cleanupBuildArtifacts,
         getMiniPlayerBuildInfo,

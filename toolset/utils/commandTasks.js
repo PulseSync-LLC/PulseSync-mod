@@ -163,7 +163,7 @@ function createModulesTask({ noNativeModules }) {
                                     title: moduleInfo.targetName,
                                     skip: () => (moduleInfo.upToDate ? 'модуль актуален' : false),
                                     task: async (innerCtx) => {
-                                        await innerCtx.core.buildUtils.buildNativeModule(moduleInfo.moduleName);
+                                        await innerCtx.core.buildUtils.buildNativeModule(moduleInfo.moduleName, moduleInfo);
                                     },
                                 })),
                                 'нативные модули',
