@@ -1,39 +1,42 @@
-name: Compress and Reupload Asset
+name: Repair release archives
 
 on:
-    release:
-        types: [published]
     workflow_dispatch:
+        inputs:
+            release_tag:
+                description: Published stable release tag (vMAJOR.MINOR.PATCH)
+                required: true
+                type: string
 
 concurrency:
-    group: compress-asset-release
-    cancel-in-progress: false
+    group: mod-release
+    queue: max
 
 permissions:
     contents: write
+    statuses: read
 
 jobs:
     compress_asset:
+        if: github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
         timeout-minutes: 30
         steps:
-            - uses: actions/checkout@v7.0.1
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
 
-            - uses: actions/setup-node@v7.1.0
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version: 22
 
-            - name: Install archive tools
+            - name: Install archive dependencies
               run: |
-                  sudo apt-get update
-                  sudo apt-get install -y gzip zstd
                   corepack enable
                   yarn install --immutable --mode=skip-build
 
-            - name: Verify ASAR, compress and compare both archives before uploading
+            - name: Verify and repair compressed ASAR assets
               env:
-                  RELEASE_TAG: ${{ github.event.release.tag_name }}
+                  RELEASE_TAG: ${{ inputs.release_tag }}
                   GH_TOKEN: ${{ github.token }}
               run: node toolset/ci/compressAsset.js

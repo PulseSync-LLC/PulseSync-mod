@@ -6,6 +6,7 @@ const semver = require('semver');
 const traverse = require('@babel/traverse').default;
 const generate = require('@babel/generator').default;
 const { collectCssClasses } = require('./cssClasses');
+const { collectDependencies } = require('./dependencies');
 const { collectRussianCatalogModules, readRussianLocalization } = require('./localization');
 
 const EXTRACTED = './extracted';
@@ -1357,6 +1358,7 @@ function createOutputJson(data, fileName) {
         createOutputJson(generateSimpleMobxConstructs(mobxConstructs), 'mobxConstructs.json');
         createOutputJson(mobxConstructs, 'detailedMobx.json');
         createOutputJson(cssClasses, 'cssClasses.json');
+        createOutputJson(collectDependencies(ROOT), 'dependencies.json');
         console.log(`💾 SVG-иконок сохранено: ${writeIconSvgFiles()}`);
         if (compiled) createOutputJson(compiled, 'formatted_ru.json');
         console.log(`\n💾 Результаты сохранёны в ${OUTPUT}`);

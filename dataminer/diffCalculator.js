@@ -8,7 +8,8 @@ const axios = require('axios');
 const FormData = require('form-data');
 const sharp = require('sharp');
 const { calculateCssClassesDiff, getCssPropertyChanges, formatCssChangeContext } = require('./cssClasses');
-dotenv.config();
+const { compareDependencies } = require('./dependencies');
+dotenv.config({ quiet: true });
 
 const webhookUrl = process.env.DISCORD_DATAMINER_WEBHOOK_URL ?? process.env.DISCORD_WEBHOOK_URL;
 const OUTPUT = path.join(__dirname, 'output');
@@ -87,6 +88,25 @@ function wrapDiffMarkdown(diff) {
 
 function formatDiffSection(title, diff) {
     return `## ${title}\n${wrapDiffMarkdown(diff)}`;
+}
+
+function formatDependencies(diff, details) {
+    if (!diff) return null;
+    const lines = [];
+    for (const item of diff.changed) {
+        const notes = [];
+        if (item.majorChanged) notes.push('смена основной версии');
+        if (item.outsideRange) notes.push(`вне ${item.range}`);
+        if (item.vendor) notes.push('vendor');
+        lines.push(`! ${item.name}  ${item.vanilla} → ${item.mod}${notes.length ? '  (' + notes.join(', ') + ')' : ''}`);
+    }
+    for (const item of diff.onlyVanilla) lines.push(`- ${item.name}  ${item.vanilla}  (только ЯМ)`);
+    if (details) {
+        for (const item of diff.onlyMod) lines.push(`+ ${item.name}  ${item.mod}  (только мод)`);
+        for (const item of diff.same) lines.push(`  ${item.name}  ${item.mod}${item.vendor ? '  (vendor)' : ''}`);
+    }
+    lines.push(`  Совпадают ${diff.same.length} · отличаются ${diff.changed.length} · только ЯМ ${diff.onlyVanilla.length} · только мод ${diff.onlyMod.length}`);
+    return formatDiffSection(`Прямые зависимости ЯМ ${diff.musicVersion} → PulseSync ${diff.modVersion}`, lines.join('\n'));
 }
 
 function formatDiff(diff) {
@@ -865,7 +885,7 @@ function getSortedVersionList() {
 }
 
 async function run(command, options) {
-    if (command) console.time(`${command} исполнен за`);
+    if (command && command !== 'deps') console.time(`${command} исполнен за`);
 
     const shouldSend = options.send ?? options.s ?? false;
     const shouldShowRaw = options.raw ?? options.r ?? false;
@@ -876,6 +896,18 @@ async function run(command, options) {
     }
     let oldVersion = (options.old ?? options._[1])?.replaceAll('.', '_');
     let newVersion = (options.new ?? options._[2])?.replaceAll('.', '_');
+
+    if (command === 'deps') {
+        const target = newVersion ?? getSortedVersionList()[0];
+        const version = target?.replaceAll('_', '.');
+        if (!semver.valid(version)) throw new Error('Укажите версию ЯМ через --new');
+        const diff = compareDependencies(path.join(OUTPUT, target), version);
+        if (!diff) throw new Error(`Для ЯМ ${version} нужен снимок dependencies.json или извлечённый оригинал @pure`);
+        const message = formatDependencies(diff, true);
+        console.log(shouldShowRaw ? JSON.stringify(diff, null, 2) : message);
+        if (shouldSend && !shouldShowRaw) await sendDiscordDiffMessages('Зависимости Яндекс Музыки и мода', message);
+        return;
+    }
 
     if (!oldVersion || !newVersion) {
         const sortedVersions = getSortedVersionList();
@@ -921,6 +953,7 @@ async function run(command, options) {
             const iconsDiff = getIconsDiff(oldFolder, newFolder);
             const mobxConstructsDiff = getMobxConstructsDiff(oldFolder, newFolder);
             const cssClassesDiff = getCssClassesDiff(oldFolder, newFolder);
+            const dependencies = compareDependencies(newFolder, newVersion.replaceAll('_', '.'));
 
             if (shouldShowRaw) {
                 console.log('Routes Diff:', JSON.stringify(routesDiff, null, 2));
@@ -930,6 +963,7 @@ async function run(command, options) {
                 console.log('Icons Diff:', JSON.stringify(iconsDiff, null, 2));
                 console.log('MobX Constructs Diff:', JSON.stringify(mobxConstructsDiff, null, 2));
                 console.log('CSS Classes Diff:', JSON.stringify(cssClassesDiff, null, 2));
+                if (dependencies) console.log('Dependencies:', JSON.stringify(dependencies, null, 2));
                 break;
             }
 
@@ -940,6 +974,7 @@ async function run(command, options) {
             const iconsDiffMessage = formatIconDiff(iconsDiff);
             const mobxConstructsDiffMessage = formatMobxDiff(mobxConstructsDiff);
             const cssClassesDiffMessage = formatCssClassesDiff(cssClassesDiff, shouldShowDetails);
+            const dependencyMessage = formatDependencies(dependencies, shouldShowDetails);
 
             if (
                 !routesDiffMessage &&
@@ -948,7 +983,8 @@ async function run(command, options) {
                 !ruLocalizationDiffMessage &&
                 !iconsDiffMessage &&
                 !mobxConstructsDiffMessage &&
-                !cssClassesDiffMessage
+                !cssClassesDiffMessage &&
+                !dependencyMessage
             ) {
                 console.log('Изменений не обнаружено.');
                 break;
@@ -961,8 +997,10 @@ async function run(command, options) {
             iconsDiffMessage && console.log(iconsDiffMessage);
             mobxConstructsDiffMessage && console.log(mobxConstructsDiffMessage);
             cssClassesDiffMessage && console.log(cssClassesDiffMessage);
+            dependencyMessage && console.log(dependencyMessage);
 
             if (shouldSend) {
+                if (dependencyMessage) await sendDiscordDiffMessages('Зависимости Яндекс Музыки и мода', dependencyMessage);
                 if (routesDiffMessage) {
                     await sendDiscordDiffMessages(`Эндпоинты изменились ${getVersionsString()}`, routesDiffMessage);
                 }
@@ -998,6 +1036,7 @@ async function run(command, options) {
 help - Отображает это сообщение
 diff - Сравнивает все категории
 css - Сравнивает только CSS-классы
+deps --new=<версия> - Сравнивает прямые зависимости ЯМ с текущим src/yarn.lock
             `);
             console.log('================================');
             console.log(`
@@ -1005,7 +1044,7 @@ css - Сравнивает только CSS-классы
 --old=<версия> --new=<версия> - Версии для сравнения; по умолчанию две последние
 --raw, -r - Вывести JSON без отправки
 --send, -s - Отправить дифф в Discord
---details - Показать полный дифф CSS-кода вместо списка свойств со значениями
+--details - Показать полный дифф CSS-кода и все прямые зависимости
             `);
             console.log('================================');
             console.log(`
@@ -1019,7 +1058,7 @@ css - Сравнивает только CSS-классы
 }
 
 const args = minimist(process.argv.slice(2));
-console.log(args);
+if (args._[0] !== 'deps') console.log(args);
 
 (async () => {
     await run(args._?.[0], args);

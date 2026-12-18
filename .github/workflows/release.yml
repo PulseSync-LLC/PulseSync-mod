@@ -11,6 +11,10 @@ on:
                 required: true
                 type: string
         secrets:
+            PULSESYNC_WINDOWS_PFX_BASE64:
+                required: true
+            PULSESYNC_WINDOWS_PFX_PASSWORD:
+                required: true
             SERVER_URL:
                 required: true
             AUTH_TOKEN:
@@ -23,24 +27,27 @@ on:
 
 concurrency:
     group: mod-release
-    cancel-in-progress: false
+    queue: max
 
 permissions:
-    contents: write
-    statuses: write
+    contents: read
 
 jobs:
     release:
+        permissions:
+            contents: write
+            statuses: write
         name: Build and publish ${{ inputs.release_tag || github.ref_name }}
         if: github.event_name != 'push' || github.event.deleted == false
         runs-on: windows-2025
         timeout-minutes: 90
         env:
             NO_COLOR: 1
+            RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
 
         steps:
             - name: Checkout tagged commit
-              uses: actions/checkout@v7.0.1
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ inputs.ref || github.sha }}
                   fetch-depth: 0
@@ -48,8 +55,7 @@ jobs:
 
             - name: Validate release tag and main ancestry
               shell: pwsh
-              env:
-                  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+              id: candidate
               run: |
                   if ($env:RELEASE_TAG -cnotmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
                     throw 'Release tags must use vMAJOR.MINOR.PATCH.'
@@ -71,120 +77,61 @@ jobs:
                   if ($LASTEXITCODE -ne 0) {
                     throw 'The tagged commit must belong to main.'
                   }
+                  Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "sha=$headCommit"
 
             - name: Set up Node.js
               id: node
-              uses: actions/setup-node@v7.1.0
+              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version: 22
 
-            - name: Inspect prepared spoof artifacts and checkpoints
+            - name: Inspect release artifacts and checkpoints
               id: spoof
-              if: inputs.ref != '' && hashFiles('toolset/ci/spoofRelease.js') != ''
+              if: hashFiles('toolset/ci/spoofRelease.js') != ''
               env:
                   GH_TOKEN: ${{ github.token }}
-                  SPOOF_REF: ${{ inputs.ref }}
-                  RELEASE_TAG: ${{ inputs.release_tag }}
+                  RELEASE_REF: ${{ steps.candidate.outputs.sha }}
               run: node toolset/ci/spoofRelease.js --inspect
 
             - name: Validate release secrets
+              if: steps.spoof.outputs.complete != 'true'
               shell: pwsh
               env:
-                  SERVER_URL: ${{ secrets.SERVER_URL }}
-                  AUTH_TOKEN: ${{ secrets.AUTH_TOKEN }}
-                  DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+                  HAS_DISCORD: ${{ secrets.DISCORD_WEBHOOK_URL != '' }}
+                  HAS_UPLOAD: ${{ secrets.SERVER_URL != '' && secrets.AUTH_TOKEN != '' }}
+                  HAS_SIGNING_KEY: ${{ secrets.PULSESYNC_WINDOWS_PFX_BASE64 != '' && secrets.PULSESYNC_WINDOWS_PFX_PASSWORD != '' }}
               run: |
-                  $required = @('DISCORD_WEBHOOK_URL')
-                  if ('${{ steps.spoof.outputs.upload }}' -ne 'false') { $required += @('SERVER_URL', 'AUTH_TOKEN') }
-                  $missing = @($required | Where-Object {
-                    [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_))
-                  })
-                  if ($missing.Count -gt 0) {
-                    throw "Missing required repository secrets: $($missing -join ', ')"
-                  }
+                  if ($env:HAS_DISCORD -ne 'true') { throw 'Discord webhook missing.' }
+                  if ('${{ steps.spoof.outputs.upload }}' -ne 'false' -and $env:HAS_UPLOAD -ne 'true') { throw 'Backend secrets missing.' }
+                  if ('${{ steps.spoof.outputs.build }}' -ne 'false' -and $env:HAS_SIGNING_KEY -ne 'true') { throw 'Signing secrets missing.' }
 
-            - name: Restore release toolset build cache
-              if: steps.spoof.outputs.build != 'false'
-              uses: actions/cache@v6.1.0
+            - name: Set up mod build
+              if: steps.spoof.outputs.complete != 'true'
+              uses: ./.github/actions/setup-mod-build
               with:
-                  path: |
-                      webModules/miniplayer/.build-meta.json
-                      src/main/lib/miniplayer/renderer
-                      webModules/pulsesyncWebHost/.build-meta.json
-                      webModules/pulsesyncWebHost/dist
-                      webModules/pulsesyncRuntime/.build-meta.json
-                      webModules/pulsesyncRuntime/dist
-                      src/main/native_modules
-                  key: release-toolset-${{ runner.os }}-${{ runner.arch }}-node22-${{ hashFiles('package.json', 'toolset/**/*.js', 'webModules/miniplayer/**', 'webModules/pulsesyncWebHost/**', 'webModules/pulsesyncRuntime/**', 'webModules/pulsesyncSettings/**', 'native/**') }}
-                  restore-keys: |
-                      release-toolset-${{ runner.os }}-${{ runner.arch }}-node22-
-
-            - name: Set up Rust native toolchains
-              if: steps.spoof.outputs.build != 'false'
-              shell: pwsh
-              run: |
-                  $toolchains = Get-ChildItem -Path 'native/*/rust/rust-toolchain.toml' | ForEach-Object {
-                    $match = [regex]::Match((Get-Content -Raw -LiteralPath $_.FullName), 'channel\s*=\s*"([\d.]+)"')
-                    if (-not $match.Success) { throw 'Missing pinned Rust toolchain.' }
-                    $match.Groups[1].Value
-                  } | Sort-Object -Unique
-                  foreach ($toolchain in $toolchains) {
-                    rustup toolchain install $toolchain --profile minimal --target x86_64-pc-windows-msvc
-                    if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed.' }
-                  }
-
-            - name: Restore native Cargo cache
-              if: steps.spoof.outputs.build != 'false'
-              uses: actions/cache@v6.1.0
-              with:
-                  path: |
-                      ~/.cargo/registry
-                      ~/.cargo/git
-                      native/setIconicThumbnail/rust/target
-                      native/wasapiExclusive/rust/target
-                  key: native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/**/Cargo.lock', 'native/**/rust-toolchain.toml', 'native/**/Cargo.toml', 'native/**/build.rs', 'native/*/rust/src/**') }}
-                  restore-keys: |
-                      native-cargo-${{ runner.os }}-${{ runner.arch }}-
-
-            - name: Configure Yarn cache
-              shell: pwsh
-              run: |
-                  $yarnCache = Join-Path $env:RUNNER_TEMP 'pulsesync-yarn-cache'
-                  Add-Content -LiteralPath $env:GITHUB_ENV -Value "YARN_CACHE_FOLDER=$yarnCache" -Encoding utf8
-                  Add-Content -LiteralPath $env:GITHUB_ENV -Value "YARN_ENABLE_GLOBAL_CACHE=false" -Encoding utf8
-
-            - name: Restore Yarn package cache
-              uses: actions/cache@v6.1.0
-              with:
-                  path: ${{ env.YARN_CACHE_FOLDER }}
-                  key: mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-${{ hashFiles('yarn.lock', 'src/yarn.lock', 'src/vendor/**', 'webModules/*/yarn.lock') }}
-                  restore-keys: |
-                      mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-
-
-            - name: Restore node_modules cache
-              uses: actions/cache@v6.1.0
-              with:
-                  path: |
-                      node_modules
-                      src/node_modules
-                      webModules/miniplayer/node_modules
-                      webModules/pulsesyncSettings/node_modules
-                      webModules/pulsesyncWebHost/node_modules
-                      webModules/pulsesyncRuntime/node_modules
-                  key: mod-node-modules-v4-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-yarn4.18.1-${{ hashFiles('package.json', 'yarn.lock', 'src/package.json', 'src/yarn.lock', 'src/vendor/**', 'webModules/*/package.json', 'webModules/*/yarn.lock') }}
-
-            - name: Install dependencies
-              shell: pwsh
-              run: |
-                  corepack enable
-                  if ($LASTEXITCODE -ne 0) { throw 'Corepack setup failed.' }
-                  yarn install --immutable
-                  if ($LASTEXITCODE -ne 0) { throw 'Toolset dependency installation failed.' }
-                  yarn --cwd src install --immutable
-                  if ($LASTEXITCODE -ne 0) { throw 'Application dependency installation failed.' }
+                  mode: release
+                  node-version: ${{ steps.node.outputs.node-version }}
+                  build: ${{ steps.spoof.outputs.build != 'false' && 'true' || 'false' }}
 
             - name: Test release publication
+              if: steps.spoof.outputs.complete != 'true'
               run: yarn test:release
+
+            - name: Test playback and controls
+              if: steps.spoof.outputs.build != 'false'
+              run: yarn test:playback && yarn test:controls
+
+            - name: Build Windows native modules
+              if: steps.spoof.outputs.build != 'false'
+              run: node toolset/ci/windowsNative.js
+
+            - name: Sign PulseSync Windows binaries
+              if: steps.spoof.outputs.build != 'false'
+              shell: pwsh
+              env:
+                  PULSESYNC_WINDOWS_PFX_BASE64: ${{ secrets.PULSESYNC_WINDOWS_PFX_BASE64 }}
+                  PULSESYNC_WINDOWS_PFX_PASSWORD: ${{ secrets.PULSESYNC_WINDOWS_PFX_PASSWORD }}
+              run: ./toolset/ci/windowsNative.ps1 -Sign
 
             - name: Build release artifacts
               if: steps.spoof.outputs.build != 'false'
@@ -193,6 +140,7 @@ jobs:
             - name: Publish release
               if: steps.spoof.outcome == 'skipped'
               env:
+                  GH_TOKEN: ${{ github.token }}
                   SERVER_URL: ${{ secrets.SERVER_URL }}
                   AUTH_TOKEN: ${{ secrets.AUTH_TOKEN }}
                   DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -201,16 +149,15 @@ jobs:
                   GITHUB_REPO_NAME: ${{ github.event.repository.name }}
               run: yarn release
 
-            - name: Resume verified spoof publication
+            - name: Publish or resume verified release
               if: steps.spoof.outcome == 'success'
               env:
                   SERVER_URL: ${{ steps.spoof.outputs.upload == 'true' && secrets.SERVER_URL || '' }}
                   AUTH_TOKEN: ${{ steps.spoof.outputs.upload == 'true' && secrets.AUTH_TOKEN || '' }}
-                  DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+                  DISCORD_WEBHOOK_URL: ${{ steps.spoof.outputs.complete != 'true' && secrets.DISCORD_WEBHOOK_URL || '' }}
                   GH_TOKEN: ${{ github.token }}
                   GITHUB_TOKEN: ${{ github.token }}
                   GITHUB_REPO_OWNER: ${{ github.repository_owner }}
                   GITHUB_REPO_NAME: ${{ github.event.repository.name }}
-                  SPOOF_REF: ${{ inputs.ref }}
-                  RELEASE_TAG: ${{ inputs.release_tag }}
+                  RELEASE_REF: ${{ steps.candidate.outputs.sha }}
               run: node toolset/ci/spoofRelease.js

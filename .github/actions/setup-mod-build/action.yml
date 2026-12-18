@@ -1,0 +1,104 @@
+name: Set up mod build
+description: Restore build caches and install toolset dependencies on Windows
+inputs:
+    node-version:
+        description: Resolved Node.js version from setup-node
+        required: true
+    mode:
+        description: Web build cache namespace (branch or release)
+        required: true
+    build:
+        description: Whether this run builds new artifacts
+        default: 'true'
+runs:
+    using: composite
+    steps:
+        # WebHost uses the Runtime sources. Hash them before restoring Runtime outputs.
+        - name: Restore WebHost build cache
+          if: inputs.build == 'true'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: |
+                  webModules/pulsesyncWebHost/.build-meta.json
+                  webModules/pulsesyncWebHost/dist
+              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-host-${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncWebHost/**', 'webModules/pulsesyncSettings/**', 'webModules/pulsesyncRuntime/**') }}
+
+        - name: Restore Runtime build cache
+          if: inputs.build == 'true'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: |
+                  webModules/pulsesyncRuntime/.build-meta.json
+                  webModules/pulsesyncRuntime/dist
+              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-runtime-${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncRuntime/**') }}
+
+        - name: Restore mini-player build cache
+          if: inputs.build == 'true'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: |
+                  webModules/miniplayer/.build-meta.json
+                  src/main/lib/miniplayer/renderer
+              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-miniplayer-${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/miniplayer/**') }}
+
+        - name: Set up Rust native toolchains
+          if: inputs.build == 'true'
+          shell: pwsh
+          run: |
+              $toolchains = Get-ChildItem -Path 'native/*/rust/rust-toolchain.toml' | ForEach-Object {
+                $match = [regex]::Match((Get-Content -Raw -LiteralPath $_.FullName), 'channel\s*=\s*"([\d.]+)"')
+                if (-not $match.Success) { throw 'Missing pinned Rust toolchain.' }
+                $match.Groups[1].Value
+              } | Sort-Object -Unique
+              foreach ($toolchain in $toolchains) {
+                rustup toolchain install $toolchain --profile minimal --target x86_64-pc-windows-msvc
+                if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed.' }
+              }
+
+        # The signing step changes copies under src/main/native_modules only.
+        - name: Restore native Cargo cache
+          if: inputs.build == 'true'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: |
+                  ~/.cargo/registry
+                  ~/.cargo/git
+                  native/*/rust/target
+              key: native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/**') }}
+              restore-keys: |
+                  native-cargo-${{ runner.os }}-${{ runner.arch }}-
+
+        - name: Configure Yarn cache
+          shell: pwsh
+          run: |
+              $yarnCache = Join-Path $env:RUNNER_TEMP 'pulsesync-yarn-cache'
+              Add-Content -LiteralPath $env:GITHUB_ENV -Value "YARN_CACHE_FOLDER=$yarnCache" -Encoding utf8
+              Add-Content -LiteralPath $env:GITHUB_ENV -Value 'YARN_ENABLE_GLOBAL_CACHE=false' -Encoding utf8
+
+        - name: Restore Yarn package cache
+          if: inputs.build == 'true'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ${{ env.YARN_CACHE_FOLDER }}
+              key: mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-${{ hashFiles('yarn.lock', 'src/yarn.lock', 'src/vendor/**', 'webModules/*/yarn.lock') }}
+              restore-keys: |
+                  mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-
+
+        - name: Restore release recovery Yarn package cache
+          if: inputs.build == 'false'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ${{ env.YARN_CACHE_FOLDER }}
+              key: mod-yarn-recovery-v1-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-${{ hashFiles('yarn.lock') }}
+              restore-keys: |
+                  mod-yarn-recovery-v1-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-
+
+        - name: Install toolset dependencies
+          shell: pwsh
+          env:
+              ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          run: |
+              corepack enable
+              if ($LASTEXITCODE -ne 0) { throw 'Corepack setup failed.' }
+              yarn install --immutable
+              if ($LASTEXITCODE -ne 0) { throw 'Toolset dependency installation failed.' }

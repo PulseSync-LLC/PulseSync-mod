@@ -1,5 +1,6 @@
 const { execFileSync } = require('node:child_process');
-const { readFile, writeFile } = require('node:fs/promises');
+const { appendFile, readFile, writeFile } = require('node:fs/promises');
+const path = require('node:path');
 const { github, digest, downloadAsset, replaceAssets } = require('./githubAssets.js');
 
 const tag = 'branch-dev';
@@ -26,11 +27,11 @@ async function readCommit(release) {
     return metadata.commit;
 }
 
-async function publishedBase() {
+async function publishedBase(head = 'HEAD') {
     try {
         const commit = await readCommit(await getRelease());
         if (!commit || commit !== (await getTag())) throw new Error('Unverified release');
-        execFileSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD']);
+        execFileSync('git', ['merge-base', '--is-ancestor', commit, head]);
         return commit;
     } catch {
         console.warn('Cannot verify published development build or its ancestry. Building the full artifact.');
@@ -38,19 +39,45 @@ async function publishedBase() {
     }
 }
 
-async function publish() {
+function checkoutSha() {
     const sha = process.env.BUILD_SHA;
     if (!/^[a-f0-9]{40}$/.test(sha) || execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== sha) throw new Error('Unexpected checkout.');
+    return sha;
+}
+
+async function prepare() {
+    const sha = checkoutSha();
+    const metadata = JSON.parse(await readFile('build.json'));
+    if (metadata.commit !== sha || metadata.branch !== 'dev') throw new Error('Unexpected build metadata.');
+    const archive = path.resolve('builds/latest/app.asar');
+    await require('7zip-min').pack(`${archive}.unpacked`, `${archive}.unpacked.zip`);
+    await require('./windowsNative.js').verifyWindowsPackage(archive, { dev: true });
+    metadata.digests = {};
+    for (const name of files) metadata.digests[name] = digest(await readFile(`builds/latest/${name}`));
+    await writeFile('builds/latest/build.json', JSON.stringify(metadata, null, 2));
+}
+
+async function publish() {
+    const sha = checkoutSha();
     const currentHead = async () => (await github('git/ref/heads/dev')).object.sha;
     if ((await currentHead()) !== sha) {
         console.log('Skipping publication because dev has moved to a newer commit.');
         return;
     }
-    const metadata = JSON.parse(await readFile('build.json'));
-    if (metadata.commit !== sha || metadata.branch !== 'dev') throw new Error('Unexpected build metadata.');
-    metadata.digests = {};
-    for (const name of files) metadata.digests[name] = digest(await readFile(`builds/latest/${name}`));
-    await writeFile('build.json', JSON.stringify(metadata, null, 2));
+    const metadata = JSON.parse(await readFile('builds/latest/build.json'));
+    if (
+        metadata.commit !== sha ||
+        metadata.branch !== 'dev' ||
+        metadata.version !== require('../../package.json').version ||
+        metadata.yandexMusicVersion !== require('../../src/package.json').version
+    )
+        throw new Error('Unexpected build metadata.');
+    const sizes = [];
+    for (const name of files) {
+        const data = await readFile(`builds/latest/${name}`);
+        if (!data.length || digest(data) !== metadata.digests?.[name]) throw new Error(`Transferred artifact mismatch: ${name}`);
+        sizes.push(`- ${name} — ${(data.length / 1024 ** 2).toFixed(2)} MiB`);
+    }
 
     let release = await getRelease();
     if (release) {
@@ -59,35 +86,53 @@ async function publish() {
         release = await github('releases', { method: 'POST', json: { tag_name: tag, target_commitish: sha, name: 'dev', prerelease: true } });
     }
     const previousTag = await getTag();
-    await replaceAssets(release, [...files.map((name) => `builds/latest/${name}`), 'build.json'], {
-        async beforeSwap() {
-            if ((await currentHead()) !== sha) throw new Error('Development branch changed during upload.');
-            if ((await getTag()) !== previousTag) throw new Error('Development tag changed during upload.');
-        },
-        async verify(published) {
-            if ((await readCommit(published)) !== sha) throw new Error('Published build metadata does not match the artifacts.');
-            try {
-                if (previousTag !== sha) {
-                    if (previousTag) await github(tagPath, { method: 'PATCH', json: { sha, force: true } });
-                    else await github('git/refs', { method: 'POST', json: { ref: `refs/tags/${tag}`, sha } });
+    await replaceAssets(
+        release,
+        [...files, 'build.json'].map((name) => `builds/latest/${name}`),
+        {
+            async beforeSwap() {
+                if ((await currentHead()) !== sha) throw new Error('Development branch changed during upload.');
+                if ((await getTag()) !== previousTag) throw new Error('Development tag changed during upload.');
+            },
+            async verify(published) {
+                if ((await readCommit(published)) !== sha) throw new Error('Published build metadata does not match the artifacts.');
+                try {
+                    if (previousTag !== sha) {
+                        if (previousTag) await github(tagPath, { method: 'PATCH', json: { sha, force: true } });
+                        else await github('git/refs', { method: 'POST', json: { ref: `refs/tags/${tag}`, sha } });
+                    }
+                    if ((await getTag()) !== sha || (await readCommit(await getRelease())) !== sha) throw new Error('Development release verification failed.');
+                } catch (error) {
+                    if (previousTag && previousTag !== sha && (await getTag()) === sha) {
+                        await github(tagPath, { method: 'PATCH', json: { sha: previousTag, force: true } });
+                        if ((await getTag()) !== previousTag) throw new Error('Could not restore the development tag.', { cause: error });
+                    }
+                    throw error;
                 }
-                if ((await getTag()) !== sha || (await readCommit(await getRelease())) !== sha) throw new Error('Development release verification failed.');
-            } catch (error) {
-                if (previousTag && previousTag !== sha && (await getTag()) === sha) {
-                    await github(tagPath, { method: 'PATCH', json: { sha: previousTag, force: true } });
-                    if ((await getTag()) !== previousTag) throw new Error('Could not restore the development tag.', { cause: error });
-                }
-                throw error;
-            }
+            },
         },
-    });
+    );
     console.log(`Verified ${tag} at ${sha} with both release artifacts.`);
+    await appendFile(
+        process.env.GITHUB_STEP_SUMMARY,
+        [
+            `### Dev · ${metadata.version} · Яндекс Музыка ${metadata.yandexMusicVersion}`,
+            '',
+            `Коммит \`${sha}\` опубликован. Подписи и SHA-256 проверены.`,
+            '',
+            ...sizes,
+            '',
+        ].join('\n'),
+    );
 }
 
-if (require.main === module)
-    publish().catch((error) => {
+if (require.main === module) {
+    const command = process.argv[2];
+    if (!['--prepare', '--publish'].includes(command)) throw new Error('Specify --prepare or --publish.');
+    (command === '--prepare' ? prepare() : publish()).catch((error) => {
         console.error(error.message);
         process.exitCode = 1;
     });
+}
 
 module.exports = { publishedBase };

@@ -19,8 +19,28 @@ function output(values) {
     }
 }
 
+function writePatchNotes(previousVersion, targetVersion, mainBase) {
+    const file = path.join(root, 'PATCHNOTES.md');
+    const notes = fs.readFileSync(file, 'utf8').trim();
+    const lastTag = git('describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', '--always', mainBase);
+    const alreadyPublished = /^v\d+\.\d+\.\d+$/.test(lastTag) && git('show', `${lastTag}:PATCHNOTES.md`) === notes.replaceAll('\r\n', '\n');
+    const heading = alreadyPublished || !notes ? '# Что нового' : notes;
+    fs.writeFileSync(file, `${heading}\n- Версия Яндекс Музыки обновлена с ${previousVersion} до ${targetVersion}\n`, 'utf8');
+}
+
+function pushRelease() {
+    const { SPOOF_MAIN_BASE: base, SPOOF_REF: ref, RELEASE_TAG: tag } = process.env;
+    if (!/^[a-f0-9]{40}$/.test(base) || git('rev-parse', 'HEAD') !== ref || git('show', '-s', '--format=%P', ref) !== base) {
+        throw new Error('The prepared release must have exactly the original main commit as its parent.');
+    }
+    if (!/^v\d+\.\d+\.\d+$/.test(tag) || tag !== `v${readPackage('package.json').version}` || git('rev-parse', `refs/tags/${tag}^{commit}`) !== ref) {
+        throw new Error('Unexpected release tag.');
+    }
+    git('push', '--atomic', `--force-with-lease=refs/heads/main:${base}`, 'origin', `${ref}:refs/heads/main`, `refs/tags/${tag}`);
+}
+
 async function repeatSpoof(ref, tag, devBase, supportsCheckpoints, { publishedBase, inspect, github }) {
-    const buildDev = devBase === ref && (await publishedBase()) !== ref;
+    const buildDev = devBase === ref && (await publishedBase(ref)) !== ref;
     let publish;
     if (supportsCheckpoints) {
         const { plan } = await inspect(ref, tag);
@@ -33,14 +53,14 @@ async function repeatSpoof(ref, tag, devBase, supportsCheckpoints, { publishedBa
 }
 
 async function main() {
+    if (process.argv.includes('--push')) return pushRelease();
     if (process.argv.includes('--prepare-branch')) {
         git('fetch', 'origin', '--prune', '--tags');
         const devBase = git('rev-parse', 'origin/dev');
         const mainBase = git('rev-parse', 'origin/main');
         git('config', 'user.name', 'github-actions[bot]');
         git('config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com');
-        git('checkout', '-B', 'spoof-work', devBase);
-        git('rebase', mainBase);
+        git('checkout', '--detach', mainBase);
         output({ dev_base: devBase, main_base: mainBase });
         return;
     }
@@ -56,7 +76,7 @@ async function main() {
 
     const devBase = process.env.SPOOF_DEV_BASE;
     const mainBase = process.env.SPOOF_MAIN_BASE;
-    if (![devBase, mainBase].every((ref) => /^[a-f0-9]{40}$/.test(ref ?? ''))) {
+    if (![devBase, mainBase].every((ref) => /^[a-f0-9]{40}$/.test(ref ?? '')) || git('rev-parse', 'HEAD') !== mainBase) {
         throw new Error('Missing prepared source branch; run --prepare-branch before installing dependencies.');
     }
 
@@ -123,13 +143,11 @@ async function main() {
     }
 
     const modPackage = readPackage('package.json');
-    const mainPackage = JSON.parse(git('show', `${mainBase}:package.json`));
-    const baseVersion = semver.gt(mainPackage.version, modPackage.version) ? mainPackage.version : modPackage.version;
-    modPackage.version = semver.inc(baseVersion, 'patch');
+    modPackage.version = semver.inc(modPackage.version, 'patch');
     if (!modPackage.version || !stableVersion.test(modPackage.version)) throw new Error('Invalid mod release version.');
     fs.writeFileSync(path.join(root, 'package.json'), `${JSON.stringify(modPackage, null, 4)}\n`, 'utf8');
     await core.packageUtils.syncModVersion();
-    fs.writeFileSync(path.join(root, 'PATCHNOTES.md'), `# Что нового\n- Версия спуфнута c ${previousVersion} до ${targetVersion}\n`, 'utf8');
+    writePatchNotes(previousVersion, targetVersion, mainBase);
 
     const tag = `v${modPackage.version}`;
     const sourcesPath = 'toolset/ci/dataminer-sources.json';
@@ -143,23 +161,13 @@ async function main() {
     git('commit', '-m', `chore(spoof): update Yandex Music to ${targetVersion}`);
     const ref = git('rev-parse', 'HEAD');
     git('tag', tag, ref);
-    git(
-        'push',
-        '--atomic',
-        `--force-with-lease=refs/heads/dev:${devBase}`,
-        `--force-with-lease=refs/heads/main:${mainBase}`,
-        'origin',
-        'HEAD:refs/heads/dev',
-        'HEAD:refs/heads/main',
-        `refs/tags/${tag}`,
-    );
     const dataminer = semver.gt(latest.version, previousVersion)
         ? {
               dataminer_old_version: previousVersion,
               dataminer_new_version: latest.version,
           }
         : {};
-    output({ publish: 'true', build_dev: 'true', ref, release_tag: tag, ...dataminer });
+    output({ prepared: 'true', publish: 'true', ref, release_tag: tag, ...dataminer });
 }
 
 if (require.main === module)

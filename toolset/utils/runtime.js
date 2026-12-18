@@ -87,6 +87,7 @@ async function createRuntime() {
         },
         constants,
         env: {
+            githubActions: process.env.GITHUB_ACTIONS === 'true',
             webhookUrl: process.env.DISCORD_WEBHOOK_URL,
             serverUrl: process.env.SERVER_URL,
             githubToken: process.env.GITHUB_TOKEN,

@@ -222,6 +222,13 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
             if (asarAsset.digest !== `sha256:${await computeFileSha256(asarPath)}`) {
                 throw new Error(`ASAR не совпадает с опубликованным релизом ${tagName} или его checksum недоступен. Выпустите новую версию.`);
             }
+            if (runtime.env.githubActions) {
+                const { downloadAsset } = require('../ci/githubAssets.js');
+                for (const suffix of ['.zst', '.gz', '.unpacked.zip']) {
+                    await fsp.writeFile(asarPath + suffix, await downloadAsset({ assets }, path.basename(asarPath) + suffix));
+                }
+                await require('../ci/windowsNative.js').verifyWindowsPackage(asarPath);
+            }
             console.log(`Релиз GitHub ${tagName} уже опубликован с тем же ASAR, файлы сохранены`);
             return preparedRelease;
         }
@@ -230,21 +237,25 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
         const gzipPath = `${asarPath}.gz`;
         await pipeline(fs.createReadStream(asarPath), createGzip({ level: 9 }), fs.createWriteStream(gzipPath));
 
-        await uploadGitHubReleaseAssetWithRetry(octokit, owner, repo, release.id, asarPath, 'application/octet-stream');
-        await uploadGitHubReleaseAssetWithRetry(octokit, owner, repo, release.id, zstdPath, 'application/zstd');
-        await uploadGitHubReleaseAssetWithRetry(octokit, owner, repo, release.id, gzipPath, 'application/gzip');
-
         const asarUnpackedDirPath = getAsarUnpackedDirPath(asarPath);
+        preserveZip ||= runtime.env.githubActions;
         let tempZipPath = null;
 
         try {
             if (fs.existsSync(asarUnpackedDirPath)) {
                 tempZipPath = preserveZip ? `${asarPath}.unpacked.zip` : path.join(TEMP_DIR, 'app.asar.unpacked.zip');
                 await zipFolder(asarUnpackedDirPath, tempZipPath);
-                await uploadGitHubReleaseAssetWithRetry(octokit, owner, repo, release.id, tempZipPath, 'application/zip');
             } else {
                 console.warn(`Директория app.asar.unpacked не найдена, пропускаю: ${asarUnpackedDirPath}`);
             }
+            if (runtime.env.githubActions) {
+                if (!tempZipPath) throw new Error('Missing Windows helper archive.');
+                await require('../ci/windowsNative.js').verifyWindowsPackage(asarPath);
+            }
+            await uploadGitHubReleaseAssetWithRetry(octokit, owner, repo, release.id, asarPath, 'application/octet-stream');
+            await uploadGitHubReleaseAssetWithRetry(octokit, owner, repo, release.id, zstdPath, 'application/zstd');
+            await uploadGitHubReleaseAssetWithRetry(octokit, owner, repo, release.id, gzipPath, 'application/gzip');
+            if (tempZipPath) await uploadGitHubReleaseAssetWithRetry(octokit, owner, repo, release.id, tempZipPath, 'application/zip');
         } finally {
             if (!preserveZip && tempZipPath && fs.existsSync(tempZipPath)) {
                 await fsp.rm(tempZipPath, { force: true });
@@ -484,7 +495,7 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
             let unpackedReference;
             if (unpackedCount > 0) {
                 unpackedReference = await uploadUnpacked({
-                    sourcePath: verifiedAssets ? zipPath : resolvedUnpackedPath,
+                    sourcePath: verifiedAssets || runtime.env.githubActions ? zipPath : resolvedUnpackedPath,
                     endpointPath: '/cdn/upload/unpacked/release',
                     asarChecksum: rawChecksum,
                 });

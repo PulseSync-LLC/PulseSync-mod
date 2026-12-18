@@ -3,7 +3,17 @@ const fs = require('node:fs');
 const { isDeepStrictEqual } = require('node:util');
 
 const PACKAGE_BUILD_FIELDS = ['version', 'dependencies', 'devDependencies', 'optionalDependencies', 'resolutions', 'engines', 'packageManager'];
-const BUILD_CONFIG_FILES = new Set(['yarn.lock', '.npmrc', '.yarnrc', '.yarnrc.yml', '.gitattributes']);
+const BUILD_CONFIG_FILES = new Set([
+    'yarn.lock',
+    '.npmrc',
+    '.yarnrc',
+    '.yarnrc.yml',
+    '.gitattributes',
+    '.github/actions/setup-mod-build/action.yml',
+    'toolset/ci/windowsNative.js',
+    'toolset/ci/windowsNative.json',
+    'toolset/ci/windowsNative.ps1',
+]);
 const PACKAGING_CODE =
     /^toolset(?:\.js|\/(?:core|commands\/build|utils\/(?:buildUtils|commandTasks|incrementalAsar|packageUtils|runtime|options|zstdUtils|integrityUtils))\.js)$/;
 

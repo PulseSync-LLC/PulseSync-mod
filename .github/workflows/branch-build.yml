@@ -10,16 +10,28 @@ on:
             ref:
                 required: true
                 type: string
-
-concurrency:
-    group: branch-build-${{ inputs.ref && 'dev' || github.ref_name }}
-    cancel-in-progress: false
+            base:
+                required: false
+                type: string
+        secrets:
+            PULSESYNC_WINDOWS_PFX_BASE64:
+                required: true
+            PULSESYNC_WINDOWS_PFX_PASSWORD:
+                required: true
 
 permissions:
-    contents: write
+    contents: read
 
 jobs:
+    checks:
+        if: inputs.ref != '' || github.ref == 'refs/heads/dev'
+        uses: ./.github/workflows/ci.yml
+        with:
+            ref: ${{ inputs.ref || github.sha }}
+            base: ${{ inputs.base || github.event.before || '' }}
+
     changes:
+        needs: checks
         name: Resolve development build scope
         if: inputs.ref != '' || github.ref_name == 'dev'
         runs-on: ubuntu-latest
@@ -30,14 +42,14 @@ jobs:
             build: ${{ steps.changes.outputs.build }}
         steps:
             - name: Checkout branch
-              uses: actions/checkout@v7.0.1
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ inputs.ref || github.sha }}
                   fetch-depth: 0
                   persist-credentials: false
 
             - name: Set up Node.js
-              uses: actions/setup-node@v7.1.0
+              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version: 22
 
@@ -46,15 +58,25 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
                   SPOOF_REF: ${{ inputs.ref }}
+                  BUILD_SHA: ${{ inputs.ref || github.sha }}
               run: |
-                  if [ -n "$SPOOF_REF" ]; then
+                  # Older checks may finish after a newer build has started.
+                  if [ -n "${BUILD_SHA:-}" ] && [ "$(git rev-parse refs/remotes/origin/dev)" != "$BUILD_SHA" ]; then
+                    echo 'build=false' >> "$GITHUB_OUTPUT"
+                    echo 'Skipping superseded dev commit.' >> "$GITHUB_STEP_SUMMARY"
+                  elif [ -n "$SPOOF_REF" ]; then
                     echo 'build=true' >> "$GITHUB_OUTPUT"
                   else
                     node toolset/utils/branchBuildChanges.js
                   fi
 
     build:
-        name: Build and publish dev
+        name: Build signed dev artifacts
+        concurrency:
+            group: mod-build-dev
+            cancel-in-progress: true
+        outputs:
+            artifact: ${{ steps.upload.outputs.artifact-id }}
         needs: changes
         if: needs.changes.outputs.build == 'true'
         runs-on: windows-2025
@@ -66,93 +88,32 @@ jobs:
 
         steps:
             - name: Checkout branch
-              uses: actions/checkout@v7.0.1
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ inputs.ref || github.sha }}
                   persist-credentials: false
 
             - name: Set up Node.js
               id: node
-              uses: actions/setup-node@v7.1.0
+              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version: 22
 
-            - name: Restore toolset build cache
-              uses: actions/cache@v6.1.0
+            - name: Set up mod build
+              uses: ./.github/actions/setup-mod-build
               with:
-                  path: |
-                      webModules/miniplayer/.build-meta.json
-                      src/main/lib/miniplayer/renderer
-                      webModules/pulsesyncWebHost/.build-meta.json
-                      webModules/pulsesyncWebHost/dist
-                      webModules/pulsesyncRuntime/.build-meta.json
-                      webModules/pulsesyncRuntime/dist
-                      src/main/native_modules
-                  key: branch-toolset-${{ runner.os }}-${{ runner.arch }}-node22-${{ hashFiles('package.json', 'toolset/**/*.js', 'webModules/miniplayer/**', 'webModules/pulsesyncWebHost/**', 'webModules/pulsesyncRuntime/**', 'webModules/pulsesyncSettings/**', 'native/**') }}
-                  restore-keys: |
-                      branch-toolset-${{ runner.os }}-${{ runner.arch }}-node22-
+                  mode: branch
+                  node-version: ${{ steps.node.outputs.node-version }}
 
-            - name: Set up Rust native toolchains
+            - name: Build Windows native modules
+              run: node toolset/ci/windowsNative.js
+
+            - name: Sign PulseSync Windows binaries
               shell: pwsh
-              run: |
-                  $toolchains = Get-ChildItem -Path 'native/*/rust/rust-toolchain.toml' | ForEach-Object {
-                    $match = [regex]::Match((Get-Content -Raw -LiteralPath $_.FullName), 'channel\s*=\s*"([\d.]+)"')
-                    if (-not $match.Success) { throw 'Missing pinned Rust toolchain.' }
-                    $match.Groups[1].Value
-                  } | Sort-Object -Unique
-                  foreach ($toolchain in $toolchains) {
-                    rustup toolchain install $toolchain --profile minimal --target x86_64-pc-windows-msvc
-                    if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed.' }
-                  }
-
-            - name: Restore native Cargo cache
-              uses: actions/cache@v6.1.0
-              with:
-                  path: |
-                      ~/.cargo/registry
-                      ~/.cargo/git
-                      native/setIconicThumbnail/rust/target
-                      native/wasapiExclusive/rust/target
-                  key: native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/**/Cargo.lock', 'native/**/rust-toolchain.toml', 'native/**/Cargo.toml', 'native/**/build.rs', 'native/*/rust/src/**') }}
-                  restore-keys: |
-                      native-cargo-${{ runner.os }}-${{ runner.arch }}-
-
-            - name: Configure Yarn cache
-              shell: pwsh
-              run: |
-                  $yarnCache = Join-Path $env:RUNNER_TEMP 'pulsesync-yarn-cache'
-                  Add-Content -LiteralPath $env:GITHUB_ENV -Value "YARN_CACHE_FOLDER=$yarnCache" -Encoding utf8
-                  Add-Content -LiteralPath $env:GITHUB_ENV -Value "YARN_ENABLE_GLOBAL_CACHE=false" -Encoding utf8
-
-            - name: Restore Yarn package cache
-              uses: actions/cache@v6.1.0
-              with:
-                  path: ${{ env.YARN_CACHE_FOLDER }}
-                  key: mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-${{ hashFiles('yarn.lock', 'src/yarn.lock', 'src/vendor/**', 'webModules/*/yarn.lock') }}
-                  restore-keys: |
-                      mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-
-
-            - name: Restore node_modules cache
-              uses: actions/cache@v6.1.0
-              with:
-                  path: |
-                      node_modules
-                      src/node_modules
-                      webModules/miniplayer/node_modules
-                      webModules/pulsesyncSettings/node_modules
-                      webModules/pulsesyncWebHost/node_modules
-                      webModules/pulsesyncRuntime/node_modules
-                  key: mod-node-modules-v4-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-yarn4.18.1-${{ hashFiles('package.json', 'yarn.lock', 'src/package.json', 'src/yarn.lock', 'src/vendor/**', 'webModules/*/package.json', 'webModules/*/yarn.lock') }}
-
-            - name: Install dependencies
-              shell: pwsh
-              run: |
-                  corepack enable
-                  if ($LASTEXITCODE -ne 0) { throw 'Corepack setup failed.' }
-                  yarn install --immutable
-                  if ($LASTEXITCODE -ne 0) { throw 'Toolset dependency installation failed.' }
-                  yarn --cwd src install --immutable
-                  if ($LASTEXITCODE -ne 0) { throw 'Application dependency installation failed.' }
+              env:
+                  PULSESYNC_WINDOWS_PFX_BASE64: ${{ secrets.PULSESYNC_WINDOWS_PFX_BASE64 }}
+                  PULSESYNC_WINDOWS_PFX_PASSWORD: ${{ secrets.PULSESYNC_WINDOWS_PFX_PASSWORD }}
+              run: ./toolset/ci/windowsNative.ps1 -Sign
 
             - name: Create build metadata
               shell: pwsh
@@ -170,10 +131,49 @@ jobs:
             - name: Build install artifact
               run: node toolset.js build --buildZstd
 
-            - name: Pack unpacked artifact
-              run: node -e "const path = require('path'); require('7zip-min').pack(path.resolve('builds/latest/app.asar.unpacked'), path.resolve('builds/latest/app.asar.unpacked.zip')).catch(error => { console.error(error); process.exit(1) })"
+            - name: Verify signed binaries and calculate digests
+              run: node toolset/ci/branchRelease.js --prepare
 
+            - name: Transfer the verified build
+              id: upload
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: dev-${{ env.BUILD_SHA }}-${{ github.run_attempt }}
+                  if-no-files-found: error
+                  compression-level: 0
+                  retention-days: 1
+                  path: |
+                      builds/latest/app.asar.zst
+                      builds/latest/app.asar.unpacked.zip
+                      builds/latest/build.json
+
+    publish:
+        name: Publish rolling prerelease
+        needs: build
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        permissions:
+            contents: write
+        concurrency:
+            group: mod-publish-dev
+            cancel-in-progress: false
+        env:
+            BUILD_SHA: ${{ inputs.ref || github.sha }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ env.BUILD_SHA }}
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 22
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                  artifact-ids: ${{ needs.build.outputs.artifact }}
+                  merge-multiple: true
+                  digest-mismatch: error
+                  path: builds/latest
             - name: Publish rolling prerelease
               env:
                   GH_TOKEN: ${{ github.token }}
-              run: node toolset/ci/branchRelease.js
+              run: node toolset/ci/branchRelease.js --publish

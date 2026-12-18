@@ -21,14 +21,15 @@ Identify the actual consumer and exact source tree before editing. `src/` is the
 
 | Area | Owner / source |
 | --- | --- |
-| CLI and build, extraction, migration, release workflows | `toolset.js`, `toolset/commands/`, `toolset/utils/` |
+| CLI, build, extraction and migration | `toolset.js`, `toolset/commands/`, `toolset/utils/` |
+| CI, Windows signing and publication | `.github/workflows/`, `.github/actions/setup-mod-build/`, `toolset/ci/`, `docs/ci.md` |
 | Electron main process, windows, tray, IPC, native integrations | `src/main/` |
 | Renderer assets, modified upstream application and bundled chunks | `src/app/`, including `src/app/_next/` |
 | PulseSync renderer runtime, audio, DOM, events and features | `webModules/pulsesyncRuntime/src/` |
 | WebHost, addon loading, isolated bridge, slots and system addons | `webModules/pulsesyncWebHost/src/` |
 | Settings UI, schema, controls, integrations and navigation | `webModules/pulsesyncSettings/src/` |
 | Mini-player React/Vite frontend | `webModules/miniplayer/src/` |
-| Windows taskbar thumbnail and WASAPI helpers | `native/setIconicThumbnail/`, `native/wasapiExclusive/` |
+| Windows hotkey helper, taskbar thumbnail and WASAPI | `native/globalShortcuts/`, `native/setIconicThumbnail/`, `native/wasapiExclusive/` |
 | Data comparison and maintenance | `dataminer/`, `docs/`, `patches/` |
 
 For settings, start with `schema/sections/` for declarations, `components/controls/` and `components/settings/` for shared UI, and `features/` for custom integrations. Prefer an existing shared control over a separate implementation.
@@ -40,6 +41,8 @@ For settings, start with `schema/sections/` for declarations, `components/contro
 - `pulsesyncRuntime` builds `dist/runtime.js`; the toolset copies its output into the selected application tree at `app/pulsesync-runtime/`.
 - Mini-player builds directly into `src/main/lib/miniplayer/renderer/`. Change its source in `webModules/miniplayer/`.
 - The toolset's renderer build cache includes settings sources as an input to WebHost. Use the existing build/install flow in `toolset/utils/buildUtils.js` and `toolset/utils/commandTasks.js`; do not manually patch generated copies or force cache invalidation without a reason.
+- Treat the root toolset, the application in `src/` and each web module as separate dependency trees. Application dependencies include both upstream and mod packages. Keep Dependabot scoped to GitHub Actions. Review upstream changes against the matching clean distribution before changing `src/package.json`, `src/yarn.lock` or `src/vendor/`. Spoof changes version metadata only.
+- Prepare stable Spoof releases from `main`. Synchronize into `dev` separately and preserve its pending patch notes. Keep the signing targets in `toolset/ci/windowsNative.json` restricted to PulseSync binaries and verify packaged files on fresh and resumed releases. Never print signing secrets or add them to caches.
 - `src/app/_next/` contains bundled upstream code that is deliberately edited by this mod. When the task belongs to a chunk, patch the exact active chunk narrowly and preserve its module/export and loading contracts. Do not rewrite bundler comma expressions merely to change formatter output.
 - Preserve Electron initialization order, IPC/event contracts, and the boundaries between the renderer runtime, WebHost and isolated addon bridge. Do not add a second integration path for behavior already owned by one of them.
 - Validate source changes and perform required generation for the requested deliverable. A local `dist/` build does not mean the installed application was updated; say which stage was completed.
@@ -53,6 +56,9 @@ The following are references, not a checklist to execute on every task:
 | Working directory | Command | Purpose / effects |
 | --- | --- | --- |
 | Repository root | `node toolset.js help` or `node toolset.js help build` | Inspect CLI commands and flags |
+| Repository root | `yarn test` | Run existing playback, controls and release regression suites |
+| Repository root | `node --test toolset/tests/controls.dom.js` | Optional DOM checks with Node 24 and the toolset, settings and mini-player dependencies installed |
+| Repository root | `node dataminer/diffCalculator.js deps --new=<version>` | Compare the vanilla dependency snapshot or local `extracted/<version>@pure` against `src/yarn.lock`. Use `--raw` for JSON. `--send` posts to Discord and requires authorization. |
 | Repository root | `yarn dev` | Starts the integrated development workflow: Vite/HMR, watch builds and Electron restarts; may install missing module dependencies |
 | `webModules/pulsesyncSettings/` | `yarn exec tsc -b`, `yarn lint` | Settings typecheck and Oxlint |
 | `webModules/pulsesyncSettings/` | `yarn build` | Standalone settings preview build |
@@ -68,7 +74,7 @@ Read the relevant script/command implementation before operations with external 
 - `buildModProd` runs `build -m`; `buildModTest` and `buildMin` run `build -m -d`. The `-m` flag enables minification, and `-d` replaces the installed application's archive. Source modernization and its CLI command/flag have been removed. Inspect script definitions and `build` flags rather than choosing by name.
 - `downloadLatest`, `onUpdate`, and `onUpdate:noAP` perform download/extraction/formatting/patching/rebuild stages. Run only the stages needed for the task.
 - `release` and `src/` package scripts have publishing effects (`electron-builder --publish always` in `src/`). Publication requires authorization.
-- Native package builds install dependencies and invoke `node-gyp`; use them only for relevant native work.
+- Windows native packages use `native/build-rust.js` and the Rust toolchain pinned in each module. From the affected `native/<module>/rust/`, run `cargo fmt --check` and `cargo check --locked --target x86_64-pc-windows-msvc` for validation. Full native builds write artifacts under `src/main/native_modules/`.
 
 ## Formatting and code style
 
@@ -86,7 +92,7 @@ Oxfmt is the formatter on `dev`. Use the nearest `.oxfmtrc.json`; do not reintro
 - Do not launch Electron for testing or validation, including hidden windows, temporary scripts, smoke checks, and toolset commands that start or restart Electron. Use static checks and existing tests that run without launching Electron.
 - Use the smallest relevant existing checks. For toolset JS, syntax-check touched files and inspect the relevant CLI path. For modified chunks, check syntax at the exact path. For web modules, use the relevant lint/typecheck/build commands above.
 - After settings changes, check settings itself and build WebHost when the task requires the production bundle. The settings preview alone does not verify integration into Yandex Music.
-- The root `test` script is a placeholder that exits with an error. Do not present it as a useful test suite.
+- For CI or publication changes, run `yarn test:release` and validate workflow YAML with actionlint. For DataMiner, compare real snapshots without `--send` and use a separate output directory when regenerating snapshots locally.
 - Static checks establish syntax/types/buildability, not live playback, clipboard behavior, addon activation, installed-app behavior, CI success or publication. Report runtime checks only if actually performed; identify any missing proof.
 - For documentation-only edits, check referenced paths, scripts, conflicting instructions and `git diff --check`. Do not start servers, build the app or run release workflows for prose changes.
 - Stop once the scoped checks pass; broaden validation only for a concrete unresolved risk or required gate.

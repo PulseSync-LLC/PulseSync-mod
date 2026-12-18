@@ -1,0 +1,153 @@
+name: CI
+
+on:
+    pull_request:
+        branches: [dev, main]
+    workflow_call:
+        inputs:
+            ref:
+                description: Full commit SHA to check
+                required: true
+                type: string
+            base:
+                description: Full base commit SHA for scoping checks
+                required: false
+                type: string
+
+permissions:
+    contents: read
+
+concurrency:
+    group: mod-ci-${{ github.event.pull_request.number || inputs.ref || github.sha }}
+    cancel-in-progress: true
+
+jobs:
+    checks:
+        name: JavaScript, web modules and workflow checks
+        runs-on: ubuntu-latest
+        timeout-minutes: 25
+        outputs:
+            native: ${{ steps.scope.outputs.native }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ inputs.ref || github.sha }}
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 24
+                  package-manager-cache: false
+
+            - name: Playback regression tests
+              run: npm run test:playback
+
+            - name: Controls regression tests
+              run: npm run test:controls
+
+            - name: Determine scope and check JavaScript syntax
+              id: scope
+              env:
+                  CI_REF: ${{ inputs.ref || github.sha }}
+                  CI_BASE: ${{ inputs.base || github.event.pull_request.base.sha || github.event.before }}
+              run: node toolset/ci/ciChanges.js
+
+            - name: Validate GitHub Actions workflows
+              if: steps.scope.outputs.workflows == 'true'
+              shell: bash
+              run: |
+                  archive=actionlint_1.7.12_linux_amd64.tar.gz
+                  curl --fail --silent --show-error --location --retry 3 \
+                    "https://github.com/rhysd/actionlint/releases/download/v1.7.12/$archive" \
+                    -o "$RUNNER_TEMP/$archive"
+                  printf '%s  %s\n' '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8' \
+                    "$RUNNER_TEMP/$archive" | sha256sum --check --strict
+                  tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" actionlint
+                  # GitHub supports concurrency.queue. actionlint 1.7.12 predates this option.
+                  "$RUNNER_TEMP/actionlint" -ignore 'unexpected key "queue" for "concurrency" section'
+
+            - name: Enable Yarn
+              if: steps.scope.outputs.release == 'true' || steps.scope.outputs.dom == 'true' || steps.scope.outputs.web != ''
+              run: corepack enable
+
+            - name: Install toolset test dependencies
+              if: steps.scope.outputs.release == 'true'
+              env:
+                  ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+              run: yarn install --immutable
+
+            - name: Release regression tests
+              if: steps.scope.outputs.release == 'true'
+              run: yarn test:release
+
+            - name: Install web module dependencies
+              if: steps.scope.outputs.web != ''
+              env:
+                  WEB_MODULES: ${{ steps.scope.outputs.web }}
+              shell: bash
+              run: |
+                  modules=" $WEB_MODULES "
+                  if [[ "$modules" == *' pulsesyncWebHost '* ]]; then
+                    modules="$modules pulsesyncSettings pulsesyncRuntime"
+                  fi
+                  read -r -a modules <<< "$modules"
+                  printf '%s\n' "${modules[@]}" | sort -u | while IFS= read -r module; do
+                    yarn --cwd "webModules/$module" install --immutable
+                  done
+
+            - name: Lint and typecheck changed web modules
+              if: steps.scope.outputs.web != ''
+              env:
+                  WEB_MODULES: ${{ steps.scope.outputs.web }}
+              shell: bash
+              run: |
+                  read -r -a modules <<< "$WEB_MODULES"
+                  for module in "${modules[@]}"; do
+                    yarn --cwd "webModules/$module" lint
+                    if [[ -f "webModules/$module/tsconfig.json" ]]; then
+                      yarn --cwd "webModules/$module" exec tsc -b
+                    fi
+                  done
+
+            - name: Controls DOM regression tests
+              if: steps.scope.outputs.dom == 'true'
+              continue-on-error: true
+              env:
+                  ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+              shell: bash
+              run: |
+                  if [[ ! -d node_modules ]]; then
+                    yarn install --immutable
+                  fi
+                  for module in miniplayer pulsesyncSettings; do
+                    if [[ ! -d "webModules/$module/node_modules" ]]; then
+                      yarn --cwd "webModules/$module" install --immutable
+                    fi
+                  done
+                  node --test toolset/tests/controls.dom.js
+
+    native:
+        name: Rust (${{ matrix.module }})
+        needs: checks
+        if: needs.checks.outputs.native != '[]'
+        runs-on: windows-2025
+        timeout-minutes: 20
+        strategy:
+            fail-fast: false
+            matrix:
+                module: ${{ fromJSON(needs.checks.outputs.native) }}
+        defaults:
+            run:
+                working-directory: native/${{ matrix.module }}/rust
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ inputs.ref || github.sha }}
+                  persist-credentials: false
+
+            - name: Check Rust formatting
+              run: cargo fmt --check
+
+            - name: Check Windows target
+              run: cargo check --locked --target x86_64-pc-windows-msvc

@@ -20,7 +20,7 @@
         "downloadLatest": "node toolset.js download",
         "migrateReport": "node toolset.js migrate-report",
         "migrateTodo": "node toolset.js migrate-todo",
-        "test": "echo \"Error: no test specified\" && exit 1",
+        "test": "yarn test:playback && yarn test:controls && yarn test:release",
         "test:release": "node --test toolset/tests/release.test.js toolset/tests/spoofRelease.test.js",
         "test:playback": "node --expose-gc --test toolset/tests/playback.test.js",
         "test:controls": "node --test toolset/tests/controls.test.js",

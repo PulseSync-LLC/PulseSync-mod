@@ -1,0 +1,11 @@
+version: 2
+updates:
+    - package-ecosystem: github-actions
+      directories:
+          - /
+          - /.github/actions/setup-mod-build
+      schedule:
+          interval: weekly
+      groups:
+          github-actions:
+              patterns: ['*']
