@@ -1,0 +1,39 @@
+name: Select Windows Node.js
+description: Reuse the runner's Node.js 22 x64 distribution with Corepack when available
+outputs:
+    node-version:
+        description: Resolved Node.js version including the v prefix
+        value: ${{ steps.local.outputs.version || steps.fallback.outputs.node-version }}
+runs:
+    using: composite
+    steps:
+        - name: Check preinstalled Node.js
+          id: local
+          shell: pwsh
+          run: |
+              $versions = Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TOOL_CACHE 'node') -Directory -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Name -match '^22\.\d+\.\d+$' -and [version]$_.Name -ge [version]'22.15.0' } |
+                  Sort-Object { [version]$_.Name } -Descending
+              foreach ($version in $versions) {
+                  $bin = Join-Path $version.FullName 'x64'
+                  $node = Join-Path $bin 'node.exe'
+                  if (!(Test-Path -LiteralPath $node -PathType Leaf) -or
+                      !(Test-Path -LiteralPath "$bin/corepack.cmd" -PathType Leaf) -or
+                      !(Test-Path -LiteralPath "$bin/npm.cmd" -PathType Leaf)) { continue }
+                  try {
+                      $runtime = & $node -p "process.version + '/' + process.arch"
+                      if ($LASTEXITCODE -ne 0 -or $runtime -ne "v$($version.Name)/x64") { continue }
+                  } catch { continue }
+                  Write-Host "Using preinstalled Node.js $runtime"
+                  Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin
+                  Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "version=v$($version.Name)"
+                  break
+              }
+              exit 0
+
+        - name: Install Node.js if missing
+          id: fallback
+          if: steps.local.outputs.version == ''
+          uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          with:
+              node-version: 22

@@ -2,9 +2,10 @@ const FormData = require('form-data');
 const { pipeline } = require('node:stream/promises');
 const { createGzip } = require('node:zlib');
 const { computeFileSha256, validateAsarUnpacked } = require('./asarUnpacked.js');
+const { packUnpackedZip } = require('./unpackedZip.js');
 
 function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) {
-    const { asar, fs, fsp, path, axios, sevenZip, Octokit, execSync, crypto } = runtime.deps;
+    const { asar, fs, fsp, path, axios, Octokit, execSync, crypto } = runtime.deps;
     const { DEFAULT_DIST_PATH, TEMP_DIR, PATCH_NOTES_PATH } = runtime.constants;
     const { webhookUrl, serverUrl, githubToken, githubOwnerEnv, githubRepoEnv, githubTagPrefix, authToken } = runtime.env;
 
@@ -78,15 +79,6 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
 
     function validateReleaseUnpacked(asarPath, unpackedPath) {
         return validateAsarUnpacked(asar, asarPath, unpackedPath);
-    }
-
-    async function zipFolder(folderPath, outputZipPath) {
-        if (!fs.existsSync(folderPath)) return null;
-        if (fs.existsSync(outputZipPath)) {
-            await fsp.rm(outputZipPath, { force: true });
-        }
-        await sevenZip.cmd(['a', outputZipPath, path.join(path.resolve(folderPath), '*')]);
-        return outputZipPath;
     }
 
     async function deleteReleaseAssetIfExists(octokit, owner, repo, releaseId, assetName) {
@@ -244,7 +236,7 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
         try {
             if (fs.existsSync(asarUnpackedDirPath)) {
                 tempZipPath = preserveZip ? `${asarPath}.unpacked.zip` : path.join(TEMP_DIR, 'app.asar.unpacked.zip');
-                await zipFolder(asarUnpackedDirPath, tempZipPath);
+                await packUnpackedZip(asarUnpackedDirPath, tempZipPath);
             } else {
                 console.warn(`Директория app.asar.unpacked не найдена, пропускаю: ${asarUnpackedDirPath}`);
             }
@@ -401,7 +393,7 @@ function createReleaseUtils(runtime, { packageUtils, extractUtils, zstdUtils }) 
             if (stat.isDirectory()) {
                 tempZipPath = path.join(TEMP_DIR, `app.asar.unpacked-${crypto.randomUUID()}.zip`);
                 console.log(`Упаковка директории app.asar.unpacked: ${resolvedSourcePath}`);
-                await zipFolder(resolvedSourcePath, tempZipPath);
+                await packUnpackedZip(resolvedSourcePath, tempZipPath);
                 uploadPath = tempZipPath;
             }
 

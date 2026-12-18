@@ -2,7 +2,7 @@ name: Set up mod build
 description: Restore build caches and install toolset dependencies on Windows
 inputs:
     node-version:
-        description: Resolved Node.js version from setup-node
+        description: Resolved Node.js version on the Windows runner
         required: true
     mode:
         description: Web build cache namespace (branch or release)
@@ -24,44 +24,9 @@ runs:
               NATIVE_MANIFEST: ${{ inputs.native-manifest }}
           run: node toolset/ci/nativeCache.js --keys
 
-        - name: Restore unsigned pulsesync_hotkeys
-          id: pulsesync_hotkeys
-          if: steps.keys.outputs.pulsesync_hotkeys != ''
-          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-          with:
-              path: temp/ci-native/pulsesync_hotkeys.exe
-              key: native-unsigned-v2-branch-pulsesync_hotkeys-${{ steps.keys.outputs.pulsesync_hotkeys }}
-
-        - name: Restore unsigned set_iconic_thumbnail
-          id: set_iconic_thumbnail
-          if: steps.keys.outputs.set_iconic_thumbnail != ''
-          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-          with:
-              path: temp/ci-native/set_iconic_thumbnail.node
-              key: native-unsigned-v2-branch-set_iconic_thumbnail-${{ steps.keys.outputs.set_iconic_thumbnail }}
-
-        - name: Restore unsigned wasapi_exclusive
-          id: wasapi_exclusive
-          if: steps.keys.outputs.wasapi_exclusive != ''
-          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-          with:
-              path: temp/ci-native/wasapi_exclusive.node
-              key: native-unsigned-v2-branch-wasapi_exclusive-${{ steps.keys.outputs.wasapi_exclusive }}
-
-        - name: Verify native cache against published digests
-          id: native
-          if: inputs.build == 'true' && inputs.mode == 'branch'
-          shell: bash
-          env:
-              NATIVE_MANIFEST: ${{ inputs.native-manifest }}
-              HIT_pulsesync_hotkeys: ${{ steps.pulsesync_hotkeys.outputs.cache-hit }}
-              HIT_set_iconic_thumbnail: ${{ steps.set_iconic_thumbnail.outputs.cache-hit }}
-              HIT_wasapi_exclusive: ${{ steps.wasapi_exclusive.outputs.cache-hit }}
-          run: node toolset/ci/nativeCache.js --inspect
-
         - name: Start Rust installation
           id: rust
-          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
+          if: inputs.build == 'true' && steps.keys.outputs.complete != 'true'
           shell: pwsh
           run: ./toolset/ci/setupRust.ps1 Start
 
@@ -76,51 +41,6 @@ runs:
                 echo "runtime=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncRuntime/**') }}"
                 echo "miniplayer=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/miniplayer/**') }}"
               } >> "$GITHUB_OUTPUT"
-
-        - name: Restore WebHost build cache
-          if: inputs.build == 'true'
-          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-          with:
-              path: |
-                  webModules/pulsesyncWebHost/.build-meta.json
-                  webModules/pulsesyncWebHost/dist
-              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-host-${{ steps.hashes.outputs.host }}
-
-        - name: Restore Runtime build cache
-          if: inputs.build == 'true'
-          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-          with:
-              path: |
-                  webModules/pulsesyncRuntime/.build-meta.json
-                  webModules/pulsesyncRuntime/dist
-              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-runtime-${{ steps.hashes.outputs.runtime }}
-
-        - name: Restore mini-player build cache
-          if: inputs.build == 'true'
-          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-          with:
-              path: |
-                  webModules/miniplayer/.build-meta.json
-                  src/main/lib/miniplayer/renderer
-              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-miniplayer-${{ steps.hashes.outputs.miniplayer }}
-
-        - name: Hash Cargo build inputs
-          id: cargo
-          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
-          shell: bash
-          run: echo "key=${{ hashFiles('native/*/rust/**', 'native/*/native-build.json', 'native/*/build-rust.js', 'native/build-rust.js', '.cargo/**') }}" >> "$GITHUB_OUTPUT"
-
-        - name: Restore native Cargo cache
-          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
-          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-          with:
-              path: |
-                  ~/.cargo/registry
-                  ~/.cargo/git
-                  native/*/rust/target
-              key: ${{ inputs.mode == 'release' && 'release-' || '' }}native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.cargo.outputs.key }}
-              restore-keys: |
-                  ${{ inputs.mode == 'release' && 'release-' || '' }}native-cargo-${{ runner.os }}-${{ runner.arch }}-
 
         - name: Configure Yarn cache
           shell: pwsh
@@ -157,9 +77,51 @@ runs:
               yarn install --immutable
               if ($LASTEXITCODE -ne 0) { throw 'Toolset dependency installation failed.' }
 
+        - name: Restore web and native build caches concurrently
+          if: inputs.build == 'true'
+          uses: ./.github/actions/build-caches
+          env:
+              WEB_PREFIX: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}
+              HOST_HASH: ${{ steps.hashes.outputs.host }}
+              RUNTIME_HASH: ${{ steps.hashes.outputs.runtime }}
+              MINIPLAYER_HASH: ${{ steps.hashes.outputs.miniplayer }}
+              NATIVE_KEYS: ${{ toJSON(steps.keys.outputs) }}
+
+        - name: Verify native cache against published digests
+          id: native
+          if: inputs.build == 'true' && inputs.mode == 'branch'
+          shell: bash
+          env:
+              NATIVE_MANIFEST: ${{ inputs.native-manifest }}
+          run: node toolset/ci/nativeCache.js --inspect
+
+        - name: Start Rust after an unexpected cache miss
+          id: late-rust
+          if: steps.native.outputs.build == 'true' && steps.rust.outputs.worker == ''
+          shell: pwsh
+          run: ./toolset/ci/setupRust.ps1 Start
+
+        - name: Hash Cargo build inputs
+          id: cargo
+          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
+          shell: bash
+          run: echo "key=${{ hashFiles('native/*/rust/**', 'native/*/native-build.json', 'native/*/build-rust.js', 'native/build-rust.js', '.cargo/**') }}" >> "$GITHUB_OUTPUT"
+
+        - name: Restore native Cargo cache
+          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: |
+                  ~/.cargo/registry
+                  ~/.cargo/git
+                  native/*/rust/target
+              key: ${{ inputs.mode == 'release' && 'release-' || '' }}native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.cargo.outputs.key }}
+              restore-keys: |
+                  ${{ inputs.mode == 'release' && 'release-' || '' }}native-cargo-${{ runner.os }}-${{ runner.arch }}-
+
         - name: Check parallel Rust installation
           if: inputs.build == 'true' && steps.native.outputs.build != 'false'
           shell: pwsh
           env:
-              RUST_WORKER: ${{ steps.rust.outputs.worker }}
+              RUST_WORKER: ${{ steps.rust.outputs.worker || steps.late-rust.outputs.worker }}
           run: ./toolset/ci/setupRust.ps1 Wait

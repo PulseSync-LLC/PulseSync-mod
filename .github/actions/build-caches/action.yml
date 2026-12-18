@@ -1,0 +1,7 @@
+name: Restore mod build caches
+description: Restore independent web and unsigned native outputs after the toolset install
+runs:
+    using: node24
+    main: restore.mjs
+    post: save.mjs
+    post-if: success()

@@ -88,7 +88,7 @@ async function prepare() {
     const metadata = JSON.parse(await readFile('build.json'));
     if (metadata.commit !== sha || metadata.branch !== 'dev') throw new Error('Unexpected build metadata.');
     const archive = path.resolve('builds/latest/app.asar');
-    await require('7zip-min').pack(`${archive}.unpacked`, `${archive}.unpacked.zip`);
+    await require('../utils/unpackedZip.js').packUnpackedZip(`${archive}.unpacked`, `${archive}.unpacked.zip`, { includeRoot: true });
     await require('./windowsNative.js').verifyWindowsPackage(archive, { dev: true });
     metadata.native = JSON.parse(await readFile(path.join(process.env.RUNNER_TEMP, 'pulsesync-native.json'), 'utf8'));
     metadata.digests = {};

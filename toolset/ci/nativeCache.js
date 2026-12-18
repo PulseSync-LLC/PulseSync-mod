@@ -112,12 +112,14 @@ if (require.main === module) {
     if (process.argv[2] === '--keys') {
         // A failed publication must not reserve the key for a future build of the same sources.
         const manifest = JSON.parse(process.env.NATIVE_MANIFEST || '{}');
+        let complete = true;
         for (const { id, key, artifactName } of modules()) {
             const prior = manifest[artifactName];
             if (prior?.key === key && /^[a-f0-9]{64}$/.test(prior.sha256)) {
                 fs.appendFileSync(process.env.GITHUB_OUTPUT, `${id}=${key}-${prior.sha256}\n`);
-            }
+            } else complete = false;
         }
+        fs.appendFileSync(process.env.GITHUB_OUTPUT, `complete=${complete}\n`);
     } else if (process.argv[2] === '--inspect') inspect();
     else throw new Error('Specify --keys or --inspect.');
 }

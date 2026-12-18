@@ -5,6 +5,7 @@ updates:
           - /
           - /.github/actions/pack-checkout
           - /.github/actions/setup-mod-build
+          - /.github/actions/windows-node
       schedule:
           interval: weekly
       groups:
