@@ -206,12 +206,16 @@ test('unsubscribed player callbacks are collectible after 100 and 500 transition
     }
     for (const count of [100, 400]) {
         for (let i = 0; i < count; i++) bind();
-        // V8 may keep the latest callback for each signal alive in the current stack.
-        await drain();
-        global.gc();
-        await drain();
-        global.gc();
-        assert.ok(refs.filter((entry) => entry.deref()).length <= 2);
+        // A successful deref() keeps its target alive until the end of the current turn.
+        // Give V8 separate turns to finish collection, allowing one recent callback per signal.
+        let retained;
+        for (let attempt = 0; attempt < 8; attempt++) {
+            await drain();
+            await global.gc({ type: 'major', execution: 'async' });
+            retained = refs.filter((entry) => entry.deref()).length;
+            if (retained <= 2) break;
+        }
+        assert.ok(retained <= 2, `Retained ${retained} of ${refs.length} unsubscribed callbacks after collection`);
         assert.equal(computed.value, 'track');
     }
 });
