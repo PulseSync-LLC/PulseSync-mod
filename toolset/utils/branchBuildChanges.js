@@ -37,10 +37,9 @@ function resolveBranchBuild({ eventName, beforeSha, git = (args) => execFileSync
     }
 }
 
-async function main() {
+function main() {
     const eventName = process.env.GITHUB_EVENT_NAME;
-    const beforeSha = eventName === 'push' ? await require('../ci/branchRelease.js').publishedBase() : null;
-    const build = resolveBranchBuild({ eventName, beforeSha });
+    const build = resolveBranchBuild({ eventName, beforeSha: process.env.CI_BASE });
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `build=${build}\n`);
     console.log(`Development artifact build: ${build ? 'enabled' : 'skipped'}`);
 }

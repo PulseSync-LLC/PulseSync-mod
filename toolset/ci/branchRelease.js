@@ -29,14 +29,20 @@ async function readCommit(release) {
 
 async function publishedBase(head = 'HEAD') {
     try {
-        const commit = await readCommit(await getRelease());
-        if (!commit || commit !== (await getTag())) throw new Error('Unverified release');
+        const [commit, tagged] = await Promise.all([getRelease().then(readCommit), getTag()]);
+        if (!commit || commit !== tagged) throw new Error('Unverified release');
         execFileSync('git', ['merge-base', '--is-ancestor', commit, head]);
         return commit;
     } catch {
-        console.warn('Cannot verify published development build or its ancestry. Building the full artifact.');
+        console.warn('Cannot verify published development build or its ancestry. Checking and building the full tree.');
         return null;
     }
+}
+
+async function reportBase() {
+    const base = await publishedBase();
+    console.log(`Dev comparison base: ${base ?? 'full tree'}`);
+    await appendFile(process.env.GITHUB_OUTPUT, `base=${base ?? ''}\n`);
 }
 
 function checkoutSha() {
@@ -91,8 +97,9 @@ async function publish() {
         [...files, 'build.json'].map((name) => `builds/latest/${name}`),
         {
             async beforeSwap() {
-                if ((await currentHead()) !== sha) throw new Error('Development branch changed during upload.');
-                if ((await getTag()) !== previousTag) throw new Error('Development tag changed during upload.');
+                const [head, tagged] = await Promise.all([currentHead(), getTag()]);
+                if (head !== sha) throw new Error('Development branch changed during upload.');
+                if (tagged !== previousTag) throw new Error('Development tag changed during upload.');
             },
             async verify(published) {
                 if ((await readCommit(published)) !== sha) throw new Error('Published build metadata does not match the artifacts.');
@@ -101,7 +108,8 @@ async function publish() {
                         if (previousTag) await github(tagPath, { method: 'PATCH', json: { sha, force: true } });
                         else await github('git/refs', { method: 'POST', json: { ref: `refs/tags/${tag}`, sha } });
                     }
-                    if ((await getTag()) !== sha || (await readCommit(await getRelease())) !== sha) throw new Error('Development release verification failed.');
+                    const [tagged, commit] = await Promise.all([getTag(), getRelease().then(readCommit)]);
+                    if (tagged !== sha || commit !== sha) throw new Error('Development release verification failed.');
                 } catch (error) {
                     if (previousTag && previousTag !== sha && (await getTag()) === sha) {
                         await github(tagPath, { method: 'PATCH', json: { sha: previousTag, force: true } });
@@ -127,9 +135,10 @@ async function publish() {
 }
 
 if (require.main === module) {
+    const commands = { '--base': reportBase, '--prepare': prepare, '--publish': publish };
     const command = process.argv[2];
-    if (!['--prepare', '--publish'].includes(command)) throw new Error('Specify --prepare or --publish.');
-    (command === '--prepare' ? prepare() : publish()).catch((error) => {
+    if (!Object.hasOwn(commands, command)) throw new Error('Specify --base, --prepare or --publish.');
+    commands[command]().catch((error) => {
         console.error(error.message);
         process.exitCode = 1;
     });

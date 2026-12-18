@@ -9,10 +9,14 @@ on:
                 description: Full commit SHA to check
                 required: true
                 type: string
-            base:
-                description: Full base commit SHA for scoping checks
-                required: false
-                type: string
+            force_build:
+                description: Always package the current dev head for Spoof or manual builds
+                type: boolean
+                default: false
+        outputs:
+            build:
+                description: Whether the checked dev commit needs a Windows build
+                value: ${{ jobs.checks.outputs.build }}
 
 permissions:
     contents: read
@@ -27,6 +31,7 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 25
         outputs:
+            build: ${{ steps.changes.outputs.build }}
             native: ${{ steps.scope.outputs.native }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,6 +45,20 @@ jobs:
                   node-version: 24
                   package-manager-cache: false
 
+            - name: Find verified dev comparison base
+              id: published
+              if: inputs.ref != ''
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: node toolset/ci/branchRelease.js --base
+
+            - name: Determine scope and check JavaScript syntax
+              id: scope
+              env:
+                  CI_REF: ${{ inputs.ref || github.sha }}
+                  CI_BASE: ${{ github.event.pull_request.base.sha || steps.published.outputs.base }}
+              run: node toolset/ci/ciChanges.js
+
             - name: Playback regression tests
               run: npm run test:playback
 
@@ -50,13 +69,6 @@ jobs:
 
             - name: Controls regression tests
               run: npm run test:controls
-
-            - name: Determine scope and check JavaScript syntax
-              id: scope
-              env:
-                  CI_REF: ${{ inputs.ref || github.sha }}
-                  CI_BASE: ${{ inputs.base || github.event.pull_request.base.sha || github.event.before }}
-              run: node toolset/ci/ciChanges.js
 
             - name: Validate GitHub Actions workflows
               if: steps.scope.outputs.workflows == 'true'
@@ -127,6 +139,26 @@ jobs:
                     fi
                   done
                   node --test toolset/tests/controls.dom.js
+
+            - name: Resolve development build scope
+              id: changes
+              if: inputs.ref != ''
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  BUILD_SHA: ${{ inputs.ref }}
+                  FORCE_BUILD: ${{ inputs.force_build }}
+                  CI_BASE: ${{ steps.published.outputs.base }}
+              run: |
+                  # The checkout may be stale by the time the checks finish.
+                  head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)
+                  if [ "$head" != "$BUILD_SHA" ]; then
+                    echo 'build=false' >> "$GITHUB_OUTPUT"
+                    echo 'Skipping superseded dev commit.' >> "$GITHUB_STEP_SUMMARY"
+                  elif [ "$FORCE_BUILD" = true ]; then
+                    echo 'build=true' >> "$GITHUB_OUTPUT"
+                  else
+                    node toolset/utils/branchBuildChanges.js
+                  fi
 
     native:
         name: Rust (${{ matrix.module }})

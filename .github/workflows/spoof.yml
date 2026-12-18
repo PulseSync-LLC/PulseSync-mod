@@ -101,7 +101,6 @@ jobs:
             contents: write
         outputs:
             ref: ${{ steps.sync.outputs.ref }}
-            base: ${{ steps.sync.outputs.base }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -188,7 +187,6 @@ jobs:
         uses: ./.github/workflows/branch-build.yml
         with:
             ref: ${{ needs.sync_dev.outputs.ref }}
-            base: ${{ needs.sync_dev.outputs.base }}
         secrets:
             PULSESYNC_WINDOWS_PFX_BASE64: ${{ secrets.PULSESYNC_WINDOWS_PFX_BASE64 }}
             PULSESYNC_WINDOWS_PFX_PASSWORD: ${{ secrets.PULSESYNC_WINDOWS_PFX_PASSWORD }}

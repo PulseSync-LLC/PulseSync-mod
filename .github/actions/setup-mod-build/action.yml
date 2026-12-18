@@ -13,7 +13,19 @@ inputs:
 runs:
     using: composite
     steps:
-        # WebHost uses the Runtime sources. Hash them before restoring Runtime outputs.
+        # Freeze source hashes before restore. Post-job cache saves must not walk node_modules, dist or Cargo targets.
+        - name: Hash build inputs
+          id: hashes
+          if: inputs.build == 'true'
+          shell: bash
+          run: |
+              {
+                echo "host=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncWebHost/**', 'webModules/pulsesyncSettings/**', 'webModules/pulsesyncRuntime/**') }}"
+                echo "runtime=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncRuntime/**') }}"
+                echo "miniplayer=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/miniplayer/**') }}"
+                echo "native=${{ hashFiles('native/**') }}"
+              } >> "$GITHUB_OUTPUT"
+
         - name: Restore WebHost build cache
           if: inputs.build == 'true'
           uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -21,7 +33,7 @@ runs:
               path: |
                   webModules/pulsesyncWebHost/.build-meta.json
                   webModules/pulsesyncWebHost/dist
-              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-host-${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncWebHost/**', 'webModules/pulsesyncSettings/**', 'webModules/pulsesyncRuntime/**') }}
+              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-host-${{ steps.hashes.outputs.host }}
 
         - name: Restore Runtime build cache
           if: inputs.build == 'true'
@@ -30,7 +42,7 @@ runs:
               path: |
                   webModules/pulsesyncRuntime/.build-meta.json
                   webModules/pulsesyncRuntime/dist
-              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-runtime-${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncRuntime/**') }}
+              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-runtime-${{ steps.hashes.outputs.runtime }}
 
         - name: Restore mini-player build cache
           if: inputs.build == 'true'
@@ -39,7 +51,7 @@ runs:
               path: |
                   webModules/miniplayer/.build-meta.json
                   src/main/lib/miniplayer/renderer
-              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-miniplayer-${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/miniplayer/**') }}
+              key: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-miniplayer-${{ steps.hashes.outputs.miniplayer }}
 
         - name: Set up Rust native toolchains
           if: inputs.build == 'true'
@@ -64,7 +76,7 @@ runs:
                   ~/.cargo/registry
                   ~/.cargo/git
                   native/*/rust/target
-              key: native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/**') }}
+              key: native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.hashes.outputs.native }}
               restore-keys: |
                   native-cargo-${{ runner.os }}-${{ runner.arch }}-
 

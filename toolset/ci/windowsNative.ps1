@@ -1,5 +1,6 @@
 [CmdletBinding(DefaultParameterSetName = 'Verify')]
 param(
+    [Parameter(Mandatory, ParameterSetName = 'CheckCertificate')][switch]$CheckCertificate,
     [Parameter(Mandatory, ParameterSetName = 'Sign')][switch]$Sign,
     [Parameter(Mandatory, ParameterSetName = 'Verify')][string]$VerifyDirectory
 )
@@ -10,7 +11,8 @@ $targets = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'windowsNative
 if (!$targets) { throw 'Missing PulseSync native signing targets.' }
 
 # Use the embedded Authenticode signature, including for PE files with a .node extension.
-Add-Type -TypeDefinition @'
+if (!$CheckCertificate) {
+    Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class PulseSyncWinTrust {
@@ -47,6 +49,7 @@ public static class PulseSyncWinTrust {
     }
 }
 '@
+}
 
 function Test-PulseSyncSignature([string]$FilePath) {
     # CERT_E_UNTRUSTEDROOT is expected only for the pinned self-signed client certificate.
@@ -59,7 +62,7 @@ function Test-PulseSyncSignature([string]$FilePath) {
 $certificate = $null
 $pfx = $null
 try {
-    if ($Sign) {
+    if ($Sign -or $CheckCertificate) {
         if (!$env:PULSESYNC_WINDOWS_PFX_BASE64 -or !$env:PULSESYNC_WINDOWS_PFX_PASSWORD) {
             throw 'Windows signing requires PULSESYNC_WINDOWS_PFX_BASE64 and PULSESYNC_WINDOWS_PFX_PASSWORD.'
         }
@@ -77,6 +80,10 @@ try {
         if ($certificate.Thumbprint -cne $expectedThumbprint -or !$certificate.HasPrivateKey -or
             $certificate.NotAfter -le [DateTime]::Now -or $certificate.NotBefore -gt [DateTime]::Now) {
             throw 'A valid private key for the pinned PulseSync client certificate is required.'
+        }
+        if ($CheckCertificate) {
+            Write-Host "Verified PulseSync signing certificate [$expectedThumbprint]"
+            return
         }
         $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '../..')).FullName
     } else {

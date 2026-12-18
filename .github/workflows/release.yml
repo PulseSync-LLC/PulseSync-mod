@@ -99,11 +99,17 @@ jobs:
               env:
                   HAS_DISCORD: ${{ secrets.DISCORD_WEBHOOK_URL != '' }}
                   HAS_UPLOAD: ${{ secrets.SERVER_URL != '' && secrets.AUTH_TOKEN != '' }}
-                  HAS_SIGNING_KEY: ${{ secrets.PULSESYNC_WINDOWS_PFX_BASE64 != '' && secrets.PULSESYNC_WINDOWS_PFX_PASSWORD != '' }}
               run: |
                   if ($env:HAS_DISCORD -ne 'true') { throw 'Discord webhook missing.' }
                   if ('${{ steps.spoof.outputs.upload }}' -ne 'false' -and $env:HAS_UPLOAD -ne 'true') { throw 'Backend secrets missing.' }
-                  if ('${{ steps.spoof.outputs.build }}' -ne 'false' -and $env:HAS_SIGNING_KEY -ne 'true') { throw 'Signing secrets missing.' }
+
+            - name: Validate Windows signing certificate
+              if: steps.spoof.outputs.complete != 'true' && steps.spoof.outputs.build != 'false'
+              shell: pwsh
+              env:
+                  PULSESYNC_WINDOWS_PFX_BASE64: ${{ secrets.PULSESYNC_WINDOWS_PFX_BASE64 }}
+                  PULSESYNC_WINDOWS_PFX_PASSWORD: ${{ secrets.PULSESYNC_WINDOWS_PFX_PASSWORD }}
+              run: ./toolset/ci/windowsNative.ps1 -CheckCertificate
 
             - name: Set up mod build
               if: steps.spoof.outputs.complete != 'true'

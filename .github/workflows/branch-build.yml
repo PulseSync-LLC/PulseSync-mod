@@ -10,9 +10,6 @@ on:
             ref:
                 required: true
                 type: string
-            base:
-                required: false
-                type: string
         secrets:
             PULSESYNC_WINDOWS_PFX_BASE64:
                 required: true
@@ -28,47 +25,7 @@ jobs:
         uses: ./.github/workflows/ci.yml
         with:
             ref: ${{ inputs.ref || github.sha }}
-            base: ${{ inputs.base || github.event.before || '' }}
-
-    changes:
-        needs: checks
-        name: Resolve development build scope
-        if: inputs.ref != '' || github.ref_name == 'dev'
-        runs-on: ubuntu-latest
-        timeout-minutes: 5
-        permissions:
-            contents: read
-        outputs:
-            build: ${{ steps.changes.outputs.build }}
-        steps:
-            - name: Checkout branch
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  ref: ${{ inputs.ref || github.sha }}
-                  fetch-depth: 0
-                  persist-credentials: false
-
-            - name: Set up Node.js
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-              with:
-                  node-version: 22
-
-            - name: Resolve development build scope
-              id: changes
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  SPOOF_REF: ${{ inputs.ref }}
-                  BUILD_SHA: ${{ inputs.ref || github.sha }}
-              run: |
-                  # Older checks may finish after a newer build has started.
-                  if [ -n "${BUILD_SHA:-}" ] && [ "$(git rev-parse refs/remotes/origin/dev)" != "$BUILD_SHA" ]; then
-                    echo 'build=false' >> "$GITHUB_OUTPUT"
-                    echo 'Skipping superseded dev commit.' >> "$GITHUB_STEP_SUMMARY"
-                  elif [ -n "$SPOOF_REF" ]; then
-                    echo 'build=true' >> "$GITHUB_OUTPUT"
-                  else
-                    node toolset/utils/branchBuildChanges.js
-                  fi
+            force_build: ${{ inputs.ref != '' || github.event_name == 'workflow_dispatch' }}
 
     build:
         name: Build signed dev artifacts
@@ -77,8 +34,8 @@ jobs:
             cancel-in-progress: true
         outputs:
             artifact: ${{ steps.upload.outputs.artifact-id }}
-        needs: changes
-        if: needs.changes.outputs.build == 'true'
+        needs: checks
+        if: needs.checks.outputs.build == 'true'
         runs-on: windows-2025
         timeout-minutes: 60
         env:
@@ -92,6 +49,13 @@ jobs:
               with:
                   ref: ${{ inputs.ref || github.sha }}
                   persist-credentials: false
+
+            - name: Validate Windows signing certificate
+              shell: pwsh
+              env:
+                  PULSESYNC_WINDOWS_PFX_BASE64: ${{ secrets.PULSESYNC_WINDOWS_PFX_BASE64 }}
+                  PULSESYNC_WINDOWS_PFX_PASSWORD: ${{ secrets.PULSESYNC_WINDOWS_PFX_PASSWORD }}
+              run: ./toolset/ci/windowsNative.ps1 -CheckCertificate
 
             - name: Set up Node.js
               id: node
@@ -164,9 +128,12 @@ jobs:
               with:
                   ref: ${{ env.BUILD_SHA }}
                   persist-credentials: false
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-              with:
-                  node-version: 22
+                  sparse-checkout-cone-mode: false
+                  sparse-checkout: |
+                      /package.json
+                      /src/package.json
+                      /toolset/ci/branchRelease.js
+                      /toolset/ci/githubAssets.js
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
               with:
                   artifact-ids: ${{ needs.build.outputs.artifact }}

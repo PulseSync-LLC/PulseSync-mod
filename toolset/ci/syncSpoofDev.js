@@ -55,8 +55,7 @@ async function main() {
         return;
     }
     if (head === dev && (await publishedBase(head)) === head) return;
-    const base = head === dev ? git('rev-parse', `${head}^1`) : dev;
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, `ref=${head}\nbase=${base}\n`);
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `ref=${head}\n`);
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Синхронизация ${tag}\n\nСборка dev из \`${head}\`.\n`);
 }
 
