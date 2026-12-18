@@ -3,6 +3,7 @@ updates:
     - package-ecosystem: github-actions
       directories:
           - /
+          - /.github/actions/pack-checkout
           - /.github/actions/setup-mod-build
       schedule:
           interval: weekly

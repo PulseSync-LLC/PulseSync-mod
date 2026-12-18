@@ -44,7 +44,31 @@ jobs:
             BUILD_BRANCH: dev
 
         steps:
-            - name: Checkout branch
+            - name: Download checked Git pack
+              id: source
+              if: needs.checks.outputs.checkout_artifact != ''
+              continue-on-error: ${{ github.run_attempt > 1 }}
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                  artifact-ids: ${{ needs.checks.outputs.checkout_artifact }}
+                  digest-mismatch: error
+                  merge-multiple: true
+                  path: ${{ runner.temp }}/checkout
+
+            - name: Checkout checked commit
+              if: steps.source.outcome == 'success'
+              shell: bash
+              run: |
+                  [[ "$BUILD_SHA" =~ ^[0-9a-f]{40}$ ]]
+                  git init --quiet
+                  echo "$BUILD_SHA" > .git/shallow
+                  git index-pack --strict --stdin < "$RUNNER_TEMP/checkout/checkout.pack"
+                  git checkout --quiet --detach "$BUILD_SHA"
+                  test "$(git rev-parse HEAD)" = "$BUILD_SHA"
+
+            # A rerun of just the Windows job may outlive the one-day source artifact.
+            - name: Checkout branch directly if the pack is unavailable
+              if: steps.source.outcome != 'success'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ inputs.ref || github.sha }}

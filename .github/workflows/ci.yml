@@ -14,6 +14,9 @@ on:
                 type: boolean
                 default: false
         outputs:
+            checkout_artifact:
+                description: Artifact ID of the checked commit for the Windows dev build
+                value: ${{ jobs.checks.outputs.checkout_artifact }}
             native_manifest:
                 description: Native input keys and unsigned SHA-256 from the verified dev release
                 value: ${{ jobs.checks.outputs.native_manifest }}
@@ -34,6 +37,7 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 25
         outputs:
+            checkout_artifact: ${{ steps.pack.outputs.artifact-id }}
             native_manifest: ${{ steps.published.outputs.native_manifest }}
             build: ${{ steps.changes.outputs.build }}
             native: ${{ steps.scope.outputs.native }}
@@ -41,7 +45,10 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ inputs.ref || github.sha }}
+                  # Keep ancestry and trees for the published base and PR diffs, but skip historical blobs.
                   fetch-depth: 0
+                  filter: blob:none
+                  show-progress: false
                   persist-credentials: false
 
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -164,6 +171,13 @@ jobs:
                     node toolset/utils/branchBuildChanges.js
                   fi
 
+            - name: Pack checked commit for Windows
+              id: pack
+              if: steps.changes.outputs.build == 'true'
+              uses: ./.github/actions/pack-checkout
+              with:
+                  sha: ${{ inputs.ref }}
+
     native:
         name: Rust (${{ matrix.module }})
         needs: checks
@@ -182,6 +196,9 @@ jobs:
               with:
                   ref: ${{ inputs.ref || github.sha }}
                   persist-credentials: false
+                  sparse-checkout: |
+                      .cargo
+                      native/${{ matrix.module }}
 
             - name: Check Rust formatting
               run: cargo fmt --check

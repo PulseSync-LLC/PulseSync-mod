@@ -9,6 +9,7 @@ const BUILD_CONFIG_FILES = new Set([
     '.yarnrc',
     '.yarnrc.yml',
     '.gitattributes',
+    '.github/actions/pack-checkout/action.yml',
     '.github/actions/setup-mod-build/action.yml',
     'toolset/ci/nativeCache.js',
     'toolset/ci/setupRust.ps1',

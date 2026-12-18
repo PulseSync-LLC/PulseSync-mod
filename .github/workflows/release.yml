@@ -51,6 +51,8 @@ jobs:
               with:
                   ref: ${{ inputs.ref || github.sha }}
                   fetch-depth: 0
+                  filter: blob:none
+                  show-progress: false
                   persist-credentials: false
 
             - name: Validate release tag and main ancestry
