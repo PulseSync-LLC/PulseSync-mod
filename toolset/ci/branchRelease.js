@@ -119,17 +119,18 @@ async function publish() {
         sizes.push(`- ${name} — ${(data.length / 1024 ** 2).toFixed(2)} MiB`);
     }
 
-    let release = await getRelease();
+    let [release, previousTag] = await Promise.all([getRelease(), getTag()]);
     if (release) {
         if (!release.prerelease || release.draft) throw new Error('Expected a published development prerelease.');
     } else {
         release = await github('releases', { method: 'POST', json: { tag_name: tag, target_commitish: sha, name: 'dev', prerelease: true } });
+        previousTag = await getTag();
     }
-    const previousTag = await getTag();
     await replaceAssets(
         release,
         [...files, 'build.json'].map((name) => `builds/latest/${name}`),
         {
+            reusable: files,
             async beforeSwap() {
                 const [head, tagged] = await Promise.all([currentHead(), getTag()]);
                 if (head !== sha) throw new Error('Development branch changed during upload.');

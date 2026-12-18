@@ -16,6 +16,8 @@ const BUILD_CONFIG_FILES = new Set([
     '.github/actions/build-caches/restore.mjs',
     '.github/actions/build-caches/save.mjs',
     'toolset/utils/unpackedZip.js',
+    'toolset/ci/branchRelease.js',
+    'toolset/ci/githubAssets.js',
     'toolset/ci/nativeCache.js',
     'toolset/ci/setupRust.ps1',
     'toolset/ci/windowsNative.js',
