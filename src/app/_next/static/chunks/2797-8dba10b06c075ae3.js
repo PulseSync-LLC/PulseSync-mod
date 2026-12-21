@@ -3492,35 +3492,11 @@
             // for PulseSync: BEGIN native pulseSyncGetActiveCastDeviceRow helper
             const pulseSyncGetActiveCastDeviceRow = (e, t) => (t ? e.find((e) => !e.isThisDevice && e.accountSpeaker?.id === t) : null);
             // for PulseSync: END native pulseSyncGetActiveCastDeviceRow helper
-            // for PulseSync: BEGIN native pulseSyncCastConnectDelay helper
-            const pulseSyncCastConnectDelay = (e) => new Promise((t) => setTimeout(t, e));
-            // for PulseSync: END native pulseSyncCastConnectDelay helper
             // for PulseSync: BEGIN native pulseSyncSelectYandexStationSpeaker helper
-            const pulseSyncSelectYandexStationSpeaker = async (e) => {
-                let t = null;
-                for (let a = 0; a <= 3; a += 1) {
-                    try {
-                        if (
-                            ((t = window.pulseSyncYandexStationCast?.activate
-                                ? await window.pulseSyncYandexStationCast.activate(e)
-                                : await window.musicDesktop?.pulsesync.station.selectSpeaker?.(e)),
-                            t?.ok)
-                        )
-                            return t;
-                    } catch (e) {
-                        t = {
-                            ok: !1,
-                            error: e,
-                        };
-                    }
-                    a < 3 && (await pulseSyncCastConnectDelay(600));
-                }
-                return (
-                    t ?? {
-                        ok: !1,
-                    }
-                );
-            };
+            const pulseSyncSelectYandexStationSpeaker = (e) =>
+                window.pulseSyncYandexStationCast?.activate
+                    ? window.pulseSyncYandexStationCast.activate(e)
+                    : window.musicDesktop?.pulsesync.station.selectSpeaker?.(e);
             // for PulseSync: END native pulseSyncSelectYandexStationSpeaker helper
             // for PulseSync: BEGIN native pulseSyncIsYandexStationCastEnabled helper
             const pulseSyncIsYandexStationCastEnabled = () => {
@@ -3576,6 +3552,7 @@
                     [j, S] = (0, pulseSyncPlayerReact.useState)(!1),
                     [castHoveredDeviceKey, setCastHoveredDeviceKey] = (0, pulseSyncPlayerReact.useState)(null),
                     [castEnabled, setCastEnabled] = (0, pulseSyncPlayerReact.useState)(pulseSyncIsYandexStationCastEnabled()),
+                    castSelectionRef = (0, pulseSyncPlayerReact.useRef)(0),
                     I = (0, pulseSyncPlayerReact.useRef)(null),
                     w = (0, pulseSyncPlayerReact.useRef)(null),
                     L = (0, pulseSyncPlayerReact.useCallback)(async () => {
@@ -3649,7 +3626,16 @@
                     const e = (e) => {
                         const t = e.detail?.enabled ?? pulseSyncIsYandexStationCastEnabled();
                         setCastEnabled(t);
-                        t ? (S(!1), void L()) : (M(), y([]), b(null), S(!1), P(!1));
+                        if (!t) {
+                            castSelectionRef.current += 1;
+                            A(null);
+                            C(null);
+                            M();
+                            y([]);
+                            b(null);
+                            S(!1);
+                            P(!1);
+                        }
                     };
                     return (
                         window.addEventListener('pulse-sync-yandex-station-cast-setting-change', e),
@@ -3657,7 +3643,7 @@
                             window.removeEventListener('pulse-sync-yandex-station-cast-setting-change', e);
                         }
                     );
-                }, [M, L]);
+                }, [M]);
                 (0, pulseSyncPlayerReact.useEffect)(() => () => clearTimeout(w.current), []);
                 (0, pulseSyncPlayerReact.useEffect)(() => {
                     if (!s) return;
@@ -3747,14 +3733,19 @@
                                                                   const t = !e.isThisDevice && !e.canUseLocal,
                                                                       a = e.isThisDevice ? void 0 : (e.accountSpeaker?.roomName ?? e.accountSpeaker?.householdName),
                                                                       r = e.accountSpeaker?.id,
-                                                                      isConnecting = !e.isThisDevice && x === r && g !== r,
-                                                                      hasConnectionError = !e.isThisDevice && f === r && g !== r,
+                                                                      selectionTarget = e.isThisDevice ? 'pulse-sync-this-device' : r,
+                                                                      isConnecting = x === selectionTarget && (e.isThisDevice || g !== r),
+                                                                      hasConnectionError = f === selectionTarget && (e.isThisDevice ? !!g : g !== r),
                                                                       isDisabled = t || !!x,
                                                                       isConnected = (e.isThisDevice && !g) || (!e.isThisDevice && g === r),
                                                                       i = e.isThisDevice
-                                                                          ? g
-                                                                              ? 'Отключить колонку'
-                                                                              : 'Сейчас выбрано'
+                                                                          ? isConnecting
+                                                                              ? 'Отключение...'
+                                                                              : hasConnectionError
+                                                                                ? 'Не удалось отключить колонку'
+                                                                                : g
+                                                                                  ? 'Отключить колонку'
+                                                                                  : 'Сейчас выбрано'
                                                                           : isConnecting
                                                                             ? 'Подключение...'
                                                                             : hasConnectionError
@@ -3779,30 +3770,34 @@
                                                                       onClick: isDisabled
                                                                           ? void 0
                                                                           : async () => {
-                                                                                if (e.isThisDevice) {
-                                                                                    window.pulseSyncYandexStationCast?.clear
-                                                                                        ? await window.pulseSyncYandexStationCast.clear()
-                                                                                        : await window.musicDesktop?.pulsesync.station.clearSpeaker?.();
-                                                                                    b(null);
-                                                                                    A(null);
-                                                                                    C(null);
-                                                                                    M();
-                                                                                    return;
-                                                                                }
-                                                                                const t = e.accountSpeaker?.id;
-                                                                                if (!t) return;
-                                                                                A(t);
+                                                                                if (!selectionTarget || !pulseSyncIsYandexStationCastEnabled()) return;
+                                                                                const selectionId = ++castSelectionRef.current;
+                                                                                A(selectionTarget);
                                                                                 C(null);
                                                                                 try {
-                                                                                    const e = await pulseSyncSelectYandexStationSpeaker(t);
-                                                                                    e?.ok
-                                                                                        ? (b(t), C(null), M())
-                                                                                        : (C(t), console.warn('Failed to select Yandex Station cast device', e));
-                                                                                } catch (e) {
-                                                                                    C(t);
-                                                                                    console.warn('Failed to select Yandex Station cast device', e);
+                                                                                    const result = e.isThisDevice
+                                                                                        ? await (window.pulseSyncYandexStationCast?.clear
+                                                                                              ? window.pulseSyncYandexStationCast.clear()
+                                                                                              : window.musicDesktop?.pulsesync.station.clearSpeaker?.())
+                                                                                        : await pulseSyncSelectYandexStationSpeaker(selectionTarget);
+                                                                                    if (
+                                                                                        selectionId !== castSelectionRef.current ||
+                                                                                        result?.code === 'STATION_SELECTION_SUPERSEDED'
+                                                                                    )
+                                                                                        return;
+                                                                                    if (!result?.ok) {
+                                                                                        C(selectionTarget);
+                                                                                        console.warn('Failed to select Yandex Station cast output', result);
+                                                                                        return;
+                                                                                    }
+                                                                                    b(e.isThisDevice ? null : selectionTarget);
+                                                                                    M();
+                                                                                } catch (error) {
+                                                                                    if (selectionId !== castSelectionRef.current) return;
+                                                                                    C(selectionTarget);
+                                                                                    console.warn('Failed to select Yandex Station cast output', error);
                                                                                 } finally {
-                                                                                    A(null);
+                                                                                    if (selectionId === castSelectionRef.current) A(null);
                                                                                 }
                                                                             },
                                                                       onMouseEnter: isDisabled ? void 0 : () => setCastHoveredDeviceKey(n),

@@ -1,6 +1,7 @@
 const electron = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { isDeepStrictEqual } = require('node:util');
 const store_js_1 = require('../store.js');
 const pulsesyncDevConfig_js_1 = require('../pulsesyncDevConfig.js');
 const hex2hsl = require('./hex2hsl.js');
@@ -13,7 +14,9 @@ class MiniPlayer {
         this.onPlayerActionCallback = null;
         this.lastPlayerState = null;
         this.lastSettingsState = null;
-        this.appliedMacPinState = null;
+        this.windowSettings = null;
+        this.appliedWindowSettings = null;
+        this.windowReady = false;
         this.handleMiniPlayerEvents();
     }
 
@@ -57,7 +60,7 @@ class MiniPlayer {
         const backgroundColor = trackColor && allowedTrackColors ? hex2hsl(trackColor, 20).css : '#141414';
 
         const miniPlayerWindow = new electron.BrowserWindow({
-            ...getMiniPlayerBounds(this.lastSettingsState?.miniplayer, electron.screen),
+            ...getMiniPlayerBounds(this.windowSettings, electron.screen),
             backgroundColor: backgroundColor,
             frame: isMacOS,
             resizable: true,
@@ -80,7 +83,6 @@ class MiniPlayer {
             },
         });
         this.window = miniPlayerWindow;
-        this.appliedMacPinState = null;
 
         if (isMacOS) miniPlayerWindow.setWindowButtonVisibility(true);
 
@@ -88,15 +90,15 @@ class MiniPlayer {
         const saveBounds = () => {
             clearTimeout(saveTimer);
             if (miniPlayerWindow.isDestroyed()) return;
-            const settings = this.lastSettingsState?.miniplayer;
+            const settings = this.windowSettings;
             if (!settings?.saveDimensions && !settings?.savePosition) return;
             const { x, y, width, height } = miniPlayerWindow.getNormalBounds();
             const changes = {
                 ...(settings.saveDimensions ? { width, height } : {}),
                 ...(settings.savePosition ? { x, y } : {}),
             };
-            for (const [key, value] of Object.entries(changes)) {
-                if (settings.window?.[key] !== value) store_js_1.set(`modSettings.miniplayer.window.${key}`, value);
+            if (Object.entries(changes).some(([key, value]) => settings.window?.[key] !== value)) {
+                store_js_1.set('modSettings.miniplayer.window', { ...settings.window, ...changes });
             }
         };
         const scheduleSave = () => {
@@ -109,6 +111,7 @@ class MiniPlayer {
 
         miniPlayerWindow.once('ready-to-show', () => {
             if (miniPlayerWindow.isDestroyed() || this.window !== miniPlayerWindow) return;
+            this.windowReady = true;
             if (isMacOS) {
                 this.applySettings();
                 miniPlayerWindow.show();
@@ -122,7 +125,8 @@ class MiniPlayer {
             clearTimeout(saveTimer);
             if (this.window === miniPlayerWindow) {
                 this.window = null;
-                this.appliedMacPinState = null;
+                this.windowReady = false;
+                this.appliedWindowSettings = null;
             }
         });
 
@@ -139,20 +143,20 @@ class MiniPlayer {
     }
 
     applySettings() {
-        if (!this.window || this.window.isDestroyed() || !this.lastSettingsState) return;
+        if (!this.windowReady || !this.window || this.window.isDestroyed()) return;
 
-        const alwaysOnTop = this.lastSettingsState.miniplayer?.window?.alwaysOnTop ?? true;
-        if (isMacOS) {
-            if (this.appliedMacPinState !== alwaysOnTop) {
-                this.appliedMacPinState = alwaysOnTop;
-                this.window.setAlwaysOnTop(alwaysOnTop, 'floating');
+        const alwaysOnTop = this.windowSettings?.window?.alwaysOnTop ?? true;
+        const skipTaskbar = alwaysOnTop && (this.windowSettings?.skipTaskbar ?? false);
+        const previous = this.appliedWindowSettings;
+        this.appliedWindowSettings = { alwaysOnTop, skipTaskbar };
+
+        if (previous?.alwaysOnTop !== alwaysOnTop) {
+            this.window.setAlwaysOnTop(alwaysOnTop, isMacOS ? 'floating' : 'normal');
+            if (isMacOS) {
                 this.window.setVisibleOnAllWorkspaces(alwaysOnTop, { visibleOnFullScreen: alwaysOnTop });
             }
-            return;
         }
-
-        this.window.setAlwaysOnTop(alwaysOnTop, 'normal');
-        this.window.setSkipTaskbar(alwaysOnTop ? (this.lastSettingsState.miniplayer?.skipTaskbar ?? false) : false, 'normal');
+        if (!isMacOS && previous?.skipTaskbar !== skipTaskbar) this.window.setSkipTaskbar(skipTaskbar, 'normal');
     }
 
     updatePlayerState(data) {
@@ -165,11 +169,25 @@ class MiniPlayer {
     }
 
     updateSettingsState(data) {
-        if (this.window && !this.window.isDestroyed()) {
-            this.window.webContents.send('MINIPLAYER_SETTINGS_STATE', data);
+        const { miniplayer = {}, playerBarEnhancement = {} } = data ?? {};
+        const { window, savePosition, saveDimensions, skipTaskbar } = miniplayer ?? {};
+        const previous = this.windowSettings;
+        this.windowSettings = { window, savePosition, saveDimensions, skipTaskbar };
+        if (previous?.window?.alwaysOnTop !== window?.alwaysOnTop || previous?.skipTaskbar !== skipTaskbar) {
+            this.applySettings();
         }
-        this.lastSettingsState = data;
-        this.applySettings();
+
+        const { disablePerTrackColors, alwaysShowPlayerTimestamps, changeDislikeButtonPos, playButtonType } = playerBarEnhancement ?? {};
+        const settings = {
+            miniplayer: { window: { alwaysOnTop: window?.alwaysOnTop }, alwaysShowPlayerTimestamps: miniplayer?.alwaysShowPlayerTimestamps },
+            playerBarEnhancement: { disablePerTrackColors, alwaysShowPlayerTimestamps, changeDislikeButtonPos, playButtonType },
+        };
+        if (isDeepStrictEqual(settings, this.lastSettingsState)) return;
+
+        this.lastSettingsState = settings;
+        if (this.window && !this.window.isDestroyed()) {
+            this.window.webContents.send('MINIPLAYER_SETTINGS_STATE', settings);
+        }
     }
 
     onPlayerAction(callback) {
@@ -189,7 +207,7 @@ class MiniPlayer {
     }
 
     togglePinned() {
-        if (this.lastSettingsState?.miniplayer?.window?.alwaysOnTop ?? true) {
+        if (this.windowSettings?.window?.alwaysOnTop ?? true) {
             store_js_1.set('modSettings.miniplayer.window.alwaysOnTop', false);
         } else {
             store_js_1.set('modSettings.miniplayer.window.alwaysOnTop', true);

@@ -1,11 +1,13 @@
 const { session: electronSession } = require('electron');
 const { EventEmitter } = require('events');
 const { DEFAULTS } = require('./constants.js');
+const { YandexGlagolError } = require('./errors.js');
 const { YandexStationService } = require('./YandexStationService.js');
 const { sanitizeJson } = require('./sanitize.js');
 
 const YANDEX_COOKIE_DOMAIN_PATTERN = /(^|\.)yandex\.|(^|\.)ya\.ru$/i;
 const COOKIE_REFRESH_DEBOUNCE_MS = 15000;
+const SELECTION_SUPERSEDED = { ok: false, code: 'STATION_SELECTION_SUPERSEDED', reason: 'Yandex Station selection was superseded' };
 const YANDEX_COOKIE_URLS = [
     'https://iot.quasar.yandex.ru',
     'https://quasar.yandex.net',
@@ -138,6 +140,10 @@ function getVolumePercent(volume) {
     return normalized === null ? null : Math.round(normalized * 100);
 }
 
+function hasSameLocalEndpoint(speaker, other) {
+    return speaker.localSpeaker.host === other.localSpeaker.host && speaker.localSpeaker.port === other.localSpeaker.port;
+}
+
 class YandexStationRuntime extends EventEmitter {
     constructor(options = {}) {
         super();
@@ -155,11 +161,15 @@ class YandexStationRuntime extends EventEmitter {
         this.localSpeakersCache = [];
         this.accountSpeakersPromise = null;
         this.localSpeakersPromise = null;
-        this.started = false;
         this.localSpeakersRefreshIntervalMs = options.localSpeakersRefreshIntervalMs ?? DEFAULTS.localSpeakersRefreshIntervalMs;
         this.localSpeakersRefreshInterval = null;
         this.localSpeakersLastLoggedCount = null;
         this.activeSpeakerId = null;
+        this.activeSpeaker = null;
+        this.speakerSelectionId = 0;
+        this.requestedSpeakerId = null;
+        this.playbackOperation = Promise.resolve();
+        this.suppressPlaybackEventsFor = null;
         this.cookieRefreshTimer = null;
         this.cookieChangedHandler = null;
         this.enabled = false;
@@ -177,13 +187,8 @@ class YandexStationRuntime extends EventEmitter {
     }
 
     start() {
-        if (this.started) {
-            this.enabled = true;
-            this.emitStateChanged();
-            return;
-        }
+        if (this.enabled) return;
 
-        this.started = true;
         this.enabled = true;
         this.runId += 1;
         this.accountSpeakersReady = false;
@@ -201,40 +206,28 @@ class YandexStationRuntime extends EventEmitter {
     }
 
     async stop() {
-        if (!this.started && !this.enabled) return;
+        if (!this.enabled) return;
 
-        try {
-            await this.clearSpeaker();
-        } catch (error) {
-            this.logger.warn?.(
-                'Yandex Station runtime stop clear failed',
-                sanitizeJson({
-                    code: error.code,
-                    statusCode: error.statusCode,
-                    endpoint: error.endpoint,
-                    message: error.message,
-                }),
-            );
-        }
-
+        const speaker = this.activeSpeaker && this.getCurrentSpeaker(this.activeSpeaker);
         this.enabled = false;
         this.runId += 1;
+        this.speakerSelectionId += 1;
+        this.requestedSpeakerId = null;
         this.dispose();
-        this.started = false;
         this.accountSpeakersCache = [];
         this.localSpeakersCache = [];
         this.localSpeakersLastLoggedCount = null;
         this.accountSpeakersPromise = null;
         this.localSpeakersPromise = null;
-        this.activeSpeakerId = null;
-        this.activeConnectionInfo = null;
-        this.stopActiveStateMonitor();
+        this.resetActiveSpeaker();
+        const pause = this.enqueuePlaybackOperation(() => this.restoreSpeakerPlayback(speaker, 'PAUSE'));
         this.accountSpeakersReady = false;
         this.localSpeakersReady = false;
         this.accountSpeakersRefreshing = false;
         this.localSpeakersRefreshing = false;
         this.logger.info?.('Yandex Station runtime stopped');
         this.emitStateChanged();
+        await pause;
     }
 
     getState() {
@@ -296,12 +289,25 @@ class YandexStationRuntime extends EventEmitter {
     }
 
     getActiveSpeaker() {
-        if (!this.activeSpeakerId) return null;
-
-        return this.getResolvedSpeakersCache().find((speaker) => speaker.accountSpeaker?.id === this.activeSpeakerId) ?? null;
+        return this.activeSpeakerId ? this.resolveSpeaker(this.activeSpeakerId) : null;
     }
 
-    async selectSpeaker(iotDeviceId) {
+    resolveSpeaker(iotDeviceId) {
+        return this.getResolvedSpeakersCache().find((speaker) => speaker.accountSpeaker?.id === iotDeviceId) ?? null;
+    }
+
+    getCurrentSpeaker(speaker) {
+        const resolved = this.resolveSpeaker(speaker.accountSpeaker.id);
+        return resolved?.canUseLocal ? resolved : speaker;
+    }
+
+    enqueuePlaybackOperation(operation) {
+        const result = this.playbackOperation.then(operation);
+        this.playbackOperation = result.catch(() => undefined);
+        return result;
+    }
+
+    async selectSpeaker(iotDeviceId, trackId) {
         if (!this.enabled) {
             return {
                 ok: false,
@@ -309,7 +315,9 @@ class YandexStationRuntime extends EventEmitter {
             };
         }
 
-        const speaker = this.getResolvedSpeakersCache().find((speaker) => speaker.accountSpeaker?.id === iotDeviceId);
+        const selectionId = ++this.speakerSelectionId;
+        this.requestedSpeakerId = iotDeviceId;
+        const speaker = this.resolveSpeaker(iotDeviceId);
 
         if (!speaker?.canUseLocal) {
             return {
@@ -318,73 +326,173 @@ class YandexStationRuntime extends EventEmitter {
             };
         }
 
+        if (this.activeSpeakerId === iotDeviceId) {
+            const activeSpeaker = this.activeSpeaker;
+            const result = await this.enqueuePlaybackOperation(() => {
+                if (selectionId !== this.speakerSelectionId) return SELECTION_SUPERSEDED;
+                if (this.activeSpeaker !== activeSpeaker) return null;
+                return {
+                    ok: true,
+                    speaker: cloneCache(this.getCurrentSpeaker(activeSpeaker)),
+                    volume: this.lastStationVolumePercent === null ? undefined : this.lastStationVolumePercent / 100,
+                };
+            });
+            if (result) return result;
+        }
+
+        if (trackId === null) {
+            return { ok: false, code: 'TRACK_ID_REQUIRED', reason: 'Track id is missing' };
+        }
+
         let warmUpResult;
 
         try {
             warmUpResult = await this.service.warmUpLocalSpeaker(speaker);
         } catch (error) {
-            this.logger.warn?.(
-                'Yandex Station speaker selection failed',
-                sanitizeJson({
-                    code: error.code,
-                    statusCode: error.statusCode,
-                    endpoint: error.endpoint,
-                    message: error.message,
-                }),
-            );
-
-            return {
-                ok: false,
-                code: error.code,
-                reason: error.message,
-            };
+            if (selectionId !== this.speakerSelectionId) return SELECTION_SUPERSEDED;
+            return this.reportCommandFailure('Yandex Station speaker selection failed', error);
         }
 
+        return await this.enqueuePlaybackOperation(() => this.handoffToSpeaker(selectionId, speaker, warmUpResult, trackId));
+    }
+
+    async handoffToSpeaker(selectionId, speaker, warmUpResult, trackId) {
+        if (selectionId !== this.speakerSelectionId) return SELECTION_SUPERSEDED;
+
+        const iotDeviceId = speaker.accountSpeaker.id;
+        const currentSpeaker = this.resolveSpeaker(iotDeviceId);
+        if (!currentSpeaker?.canUseLocal || !hasSameLocalEndpoint(currentSpeaker, speaker)) {
+            return { ok: false, reason: 'Yandex Station local endpoint changed during selection' };
+        }
+
+        const previousSpeaker = this.activeSpeaker;
+        const previousWasPlaying = previousSpeaker && (this.lastStationPlaybackState === 'playing' || (!this.lastStationPlaybackState && Boolean(trackId)));
+        let targetMayBePlaying = false;
+        let previousPauseAttempted = false;
+        let failure;
+
+        this.suppressPlaybackEventsFor = previousSpeaker;
+        try {
+            if (trackId) {
+                targetMayBePlaying = true;
+                try {
+                    await this.sendSpeakerCommand(currentSpeaker, 'PLAY_TRACK', { type: 'track', trackId });
+                } catch (error) {
+                    targetMayBePlaying = error.code !== 'GLAGOL_COMMAND_REJECTED';
+                    throw error;
+                }
+            }
+
+            if (selectionId === this.speakerSelectionId && previousSpeaker && !this.isActiveSpeakerPaused(previousSpeaker)) {
+                previousPauseAttempted = true;
+                await this.sendSpeakerCommand(previousSpeaker, 'PAUSE');
+                if (this.activeSpeaker === previousSpeaker) this.lastStationPlaybackState = 'paused';
+            }
+        } catch (error) {
+            failure = this.reportCommandFailure('Yandex Station speaker handoff failed', error);
+        }
+
+        if (failure || selectionId !== this.speakerSelectionId) {
+            if (targetMayBePlaying) await this.restoreSpeakerPlayback(currentSpeaker, 'PAUSE');
+            if (previousWasPlaying && this.activeSpeaker === previousSpeaker && this.requestedSpeakerId && previousPauseAttempted) {
+                await this.restoreSpeakerPlayback(previousSpeaker, 'PLAY');
+            }
+            this.suppressPlaybackEventsFor = null;
+            return selectionId === this.speakerSelectionId ? { ...failure, code: 'STATION_HANDOFF_FAILED' } : SELECTION_SUPERSEDED;
+        }
+
+        this.suppressPlaybackEventsFor = null;
         this.stopActiveStateMonitor();
         this.activeSpeakerId = iotDeviceId;
+        this.activeSpeaker = currentSpeaker;
         this.activeConnectionInfo = warmUpResult?.connectionInfo ?? null;
-        this.lastStationPlaybackState = extractStationPlaybackState(warmUpResult?.state) ?? null;
+        this.lastStationPlaybackState = trackId ? 'playing' : extractStationPlaybackState(warmUpResult?.state);
         this.lastStationVolumePercent = getVolumePercent(warmUpResult?.volume ?? extractStationVolume(warmUpResult?.state));
         this.startActiveStateMonitor();
         this.emitStateChanged();
 
         return {
             ok: true,
-            speaker: cloneCache(speaker),
+            speaker: cloneCache(currentSpeaker),
             state: warmUpResult?.state ? cloneCache(warmUpResult.state) : undefined,
             volume: warmUpResult?.volume,
+            trackStarted: Boolean(trackId),
         };
+    }
+
+    async sendSpeakerCommand(speaker, action, payload) {
+        const response = await this.service.sendLocalMediaCommand(this.getCurrentSpeaker(speaker), action, payload);
+        if (response?.ok === false || response?.status === 'error' || response?.error) {
+            throw new YandexGlagolError({
+                code: 'GLAGOL_COMMAND_REJECTED',
+                message: `Yandex Station rejected ${action}`,
+            });
+        }
+        return response;
+    }
+
+    async restoreSpeakerPlayback(speaker, action) {
+        if (!speaker) return;
+
+        try {
+            await this.sendSpeakerCommand(speaker, action);
+            if (this.activeSpeaker === speaker) {
+                this.lastStationPlaybackState = action === 'PAUSE' ? 'paused' : 'playing';
+            }
+        } catch (error) {
+            this.reportCommandFailure('Yandex Station playback cleanup failed', error, action);
+        }
+    }
+
+    reportCommandFailure(message, error, action) {
+        this.logger.warn?.(message, sanitizeJson({ action, code: error.code, statusCode: error.statusCode, endpoint: error.endpoint, message: error.message }));
+        return { ok: false, code: error.code, reason: error.message };
+    }
+
+    resetActiveSpeaker() {
+        this.activeSpeakerId = null;
+        this.activeSpeaker = null;
+        this.activeConnectionInfo = null;
+        this.stopActiveStateMonitor();
+    }
+
+    isActiveSpeakerPaused(speaker) {
+        return this.lastStationPlaybackState === 'paused' && hasSameLocalEndpoint(speaker, this.getCurrentSpeaker(speaker));
     }
 
     async clearSpeaker() {
-        const speaker = this.getActiveSpeaker();
-        if (speaker?.canUseLocal) {
-            try {
-                await this.service.sendLocalMediaCommand(speaker, 'PAUSE');
-            } catch (error) {
-                this.logger.warn?.(
-                    'Yandex Station speaker clear stop failed',
-                    sanitizeJson({
-                        code: error.code,
-                        statusCode: error.statusCode,
-                        endpoint: error.endpoint,
-                        message: error.message,
-                    }),
-                );
+        const selectionId = ++this.speakerSelectionId;
+        this.requestedSpeakerId = null;
+        return await this.enqueuePlaybackOperation(async () => {
+            if (selectionId !== this.speakerSelectionId) return SELECTION_SUPERSEDED;
+
+            const speaker = this.activeSpeaker;
+            if (speaker && !this.isActiveSpeakerPaused(speaker)) {
+                this.suppressPlaybackEventsFor = speaker;
+                try {
+                    await this.sendSpeakerCommand(speaker, 'PAUSE');
+                } catch (error) {
+                    const failure = this.reportCommandFailure('Yandex Station speaker clear failed', error, 'PAUSE');
+                    return selectionId === this.speakerSelectionId ? failure : SELECTION_SUPERSEDED;
+                } finally {
+                    this.suppressPlaybackEventsFor = null;
+                }
             }
-        }
 
-        this.activeSpeakerId = null;
-        this.activeConnectionInfo = null;
-        this.stopActiveStateMonitor();
-        this.emitStateChanged();
-
-        return {
-            ok: true,
-        };
+            if (this.activeSpeaker !== speaker) return SELECTION_SUPERSEDED;
+            this.resetActiveSpeaker();
+            this.emitStateChanged();
+            return { ok: true };
+        });
     }
 
-    async sendMediaCommand(action, payload = {}) {
+    async sendMediaCommand(action, payload = {}, expectedSpeakerId) {
+        const activeSpeaker = this.activeSpeaker;
+        const send = () => this.executeMediaCommand(activeSpeaker, expectedSpeakerId, action, payload);
+        return await (action === 'SET_VOLUME' ? send() : this.enqueuePlaybackOperation(send));
+    }
+
+    async executeMediaCommand(activeSpeaker, expectedSpeakerId, action, payload) {
         if (!this.enabled) {
             return {
                 ok: false,
@@ -392,8 +500,11 @@ class YandexStationRuntime extends EventEmitter {
             };
         }
 
-        const speaker = this.getActiveSpeaker();
+        if (this.activeSpeaker !== activeSpeaker || (expectedSpeakerId && expectedSpeakerId !== this.activeSpeakerId)) {
+            return { ok: false, reason: 'Active Yandex Station changed' };
+        }
 
+        const speaker = this.getActiveSpeaker();
         if (!speaker?.canUseLocal) {
             return {
                 ok: false,
@@ -402,7 +513,10 @@ class YandexStationRuntime extends EventEmitter {
         }
 
         try {
-            const response = await this.service.sendLocalMediaCommand(speaker, action, payload);
+            const response = await this.sendSpeakerCommand(speaker, action, payload);
+            if (this.activeSpeaker !== activeSpeaker) {
+                return { ok: false, reason: 'Active Yandex Station changed' };
+            }
             if (action === 'PLAY' || action === 'PAUSE' || action === 'PLAY_TRACK') {
                 this.lastStationPlaybackState = action === 'PAUSE' ? 'paused' : 'playing';
             }
@@ -415,22 +529,7 @@ class YandexStationRuntime extends EventEmitter {
                 response,
             };
         } catch (error) {
-            this.logger.warn?.(
-                'Yandex Station media command failed',
-                sanitizeJson({
-                    action,
-                    code: error.code,
-                    statusCode: error.statusCode,
-                    endpoint: error.endpoint,
-                    message: error.message,
-                }),
-            );
-
-            return {
-                ok: false,
-                code: error.code,
-                reason: error.message,
-            };
+            return this.reportCommandFailure('Yandex Station media command failed', error, action);
         }
     }
 
@@ -451,7 +550,7 @@ class YandexStationRuntime extends EventEmitter {
 
                 if (playbackState && playbackState !== this.lastStationPlaybackState) {
                     this.lastStationPlaybackState = playbackState;
-                    detail.playbackState = playbackState;
+                    if (this.suppressPlaybackEventsFor !== this.activeSpeaker) detail.playbackState = playbackState;
                 }
 
                 if (volumePercent !== null && volumePercent !== this.lastStationVolumePercent) {
@@ -472,6 +571,7 @@ class YandexStationRuntime extends EventEmitter {
         this.stateMonitorSocket = socket;
 
         socket.on('error', (error) => {
+            if (monitorToken !== this.stateMonitorToken) return;
             this.logger.debug?.('Yandex Station state monitor socket failed', sanitizeJson({ message: error.message }));
         });
 
@@ -496,11 +596,8 @@ class YandexStationRuntime extends EventEmitter {
         this.lastStationPlaybackState = null;
         this.lastStationVolumePercent = null;
 
-        if (socket) {
-            socket.removeAllListeners();
-            if (socket.readyState === 0 || socket.readyState === 1) {
-                socket.close();
-            }
+        if (socket?.readyState === 0 || socket?.readyState === 1) {
+            socket.close();
         }
     }
 
@@ -570,10 +667,10 @@ class YandexStationRuntime extends EventEmitter {
                 return this.accountSpeakersCache;
             } finally {
                 if (this.enabled && runId === this.runId) {
+                    this.accountSpeakersPromise = null;
                     this.accountSpeakersRefreshing = false;
                     this.emitStateChanged();
                 }
-                this.accountSpeakersPromise = null;
             }
         })();
 
@@ -623,10 +720,10 @@ class YandexStationRuntime extends EventEmitter {
                 return this.localSpeakersCache;
             } finally {
                 if (this.enabled && runId === this.runId) {
+                    this.localSpeakersPromise = null;
                     this.localSpeakersRefreshing = false;
                     this.emitStateChanged();
                 }
-                this.localSpeakersPromise = null;
             }
         })();
 

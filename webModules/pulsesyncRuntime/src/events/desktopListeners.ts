@@ -122,18 +122,32 @@ export function registerDesktopListeners(ensureApi: () => PulseSyncApi) {
             return;
         }
 
-        if (key !== YANDEX_STATION_CAST_SETTING_KEY) {
+        const settings = value as
+            | { enableYandexStationCast?: unknown; playerBarEnhancement?: { enableYandexStationCast?: unknown } }
+            | undefined;
+        let enabled;
+
+        if (key === YANDEX_STATION_CAST_SETTING_KEY) {
+            enabled = value !== false;
+        } else if (key === 'modSettings.playerBarEnhancement') {
+            enabled = settings?.enableYandexStationCast !== false;
+        } else if (key === 'modSettings') {
+            enabled = settings?.playerBarEnhancement?.enableYandexStationCast !== false;
+        } else {
             return;
         }
 
-        window.__pulseSyncYandexStationCastEnabled = value !== false;
-        window.dispatchEvent(
-            new CustomEvent('pulse-sync-yandex-station-cast-setting-change', { detail: { enabled: value !== false } }),
-        );
-
-        if (value === false) {
-            void ensureYandexStationCastBridge().clear();
+        if (window.__pulseSyncYandexStationCastEnabled === enabled) {
+            return;
         }
+
+        window.__pulseSyncYandexStationCastEnabled = enabled;
+
+        if (!enabled) {
+            ensureYandexStationCastBridge().resetLocalCast();
+        }
+
+        window.dispatchEvent(new CustomEvent('pulse-sync-yandex-station-cast-setting-change', { detail: { enabled } }));
     });
     desktop.station.onPlaybackState((payload: Record<string, any>) => {
         const bridge = ensureYandexStationCastBridge();

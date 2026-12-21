@@ -81,9 +81,9 @@ export type PulseSyncDesktopBridge = {
     };
     station: {
         getState: () => Promise<unknown>;
-        selectSpeaker: (deviceId: string) => Promise<StationResult>;
+        selectSpeaker: (deviceId: string, trackId?: string | null) => Promise<StationResult>;
         clearSpeaker: () => Promise<StationResult>;
-        control: (action: string, payload: Snapshot) => Promise<StationResult>;
+        control: (action: string, payload: Snapshot, speakerId?: string) => Promise<StationResult>;
         onState: Subscription<[state: unknown]>;
         onPlaybackState: Subscription<[state: Snapshot]>;
     };

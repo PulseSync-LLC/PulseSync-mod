@@ -13,6 +13,7 @@ type AudioMethod = (this: AudioNode, ...args: any[]) => unknown;
 
 const contextRefs = new Set<WeakRef<BaseAudioContext>>();
 const refsByContext = new WeakMap<BaseAudioContext, WeakRef<BaseAudioContext>>();
+const contextSinkOperations = new WeakMap<RuntimeAudioContext, Promise<void>>();
 const contextFinalizer = new FinalizationRegistry<WeakRef<BaseAudioContext>>((ref) => contextRefs.delete(ref));
 
 function getOriginalConnect() {
@@ -53,32 +54,52 @@ function rememberContextSinkId(context: RuntimeAudioContext, initialSinkId?: Aud
     }
 }
 
-async function applyContextSinkId(context: RuntimeAudioContext) {
-    if (context.state === 'closed') {
-        return false;
-    }
+function applyContextSinkId(context: RuntimeAudioContext) {
+    const generation = audioState.parkingGeneration;
+    const previousOperation = contextSinkOperations.get(context) ?? Promise.resolve();
+    const operation = previousOperation
+        .catch(() => undefined)
+        .then(async () => {
+            if (generation !== audioState.parkingGeneration || context.state === 'closed') {
+                return;
+            }
 
-    if (typeof context.setSinkId !== 'function') {
-        if (audioState.parkingRequested) {
-            throw new Error('AudioContext.setSinkId is unavailable; cannot release the exclusive endpoint');
-        }
+            const shouldPark = audioState.parkingRequested;
 
-        return false;
-    }
+            if (shouldPark) {
+                rememberContextSinkId(context);
+            }
 
-    rememberContextSinkId(context);
+            const sinkId = shouldPark ? { type: 'none' as const } : audioState.originalSinkIds.get(context);
 
-    const sinkId = audioState.parkingRequested
-        ? { type: 'none' as const }
-        : (audioState.originalSinkIds.get(context) ?? '');
+            if (sinkId === undefined) {
+                return;
+            }
 
-    if (areSinkIdsEqual(context.sinkId, sinkId)) {
-        return false;
-    }
+            if (typeof context.setSinkId !== 'function') {
+                if (shouldPark) {
+                    throw new Error('AudioContext.setSinkId is unavailable; cannot release the exclusive endpoint');
+                }
 
-    await context.setSinkId(sinkId);
+                return;
+            }
 
-    return true;
+            if (!areSinkIdsEqual(context.sinkId, sinkId)) {
+                await context.setSinkId(sinkId).catch((error: unknown) => {
+                    if (context.state !== 'closed') {
+                        throw error;
+                    }
+                });
+            }
+
+            if (!shouldPark) {
+                audioState.originalSinkIds.delete(context);
+            }
+        });
+
+    contextSinkOperations.set(context, operation);
+
+    return operation;
 }
 
 function reportParking(state: UnknownRecord) {
@@ -140,11 +161,20 @@ function registerContext(context: BaseAudioContext, initialSinkId?: AudioSinkId)
         return;
     }
 
-    rememberContextSinkId(context, initialSinkId);
+    if (initialSinkId !== undefined) {
+        rememberContextSinkId(context, initialSinkId);
+    }
+
+    if (!audioState.parkingRequested) {
+        return;
+    }
+
+    const generation = audioState.parkingGeneration;
+
     void applyContextSinkId(context).catch((error: unknown) => {
         console.warn('[PulseSync] Failed to park a new WebAudio context for WASAPI exclusive:', error);
 
-        if (audioState.parkingRequested && audioState.parkingSignature) {
+        if (generation === audioState.parkingGeneration && audioState.parkingSignature) {
             reportParking({
                 signature: audioState.parkingSignature,
                 ready: false,

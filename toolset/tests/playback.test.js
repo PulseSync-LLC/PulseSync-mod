@@ -39,6 +39,7 @@ function loadMain(file, globals = {}) {
                 };
             if (name.endsWith('LastFmApi')) return { LastFmApi: class {} };
             if (name.includes('store')) return store;
+            if (name === './yaspAudioFormat.js') return require('../../src/main/lib/yaspAudioFormat.js');
             if (['crypto', 'events'].includes(name)) return require(name);
             return {};
         },

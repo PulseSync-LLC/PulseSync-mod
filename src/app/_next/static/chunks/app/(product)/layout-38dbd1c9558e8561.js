@@ -15352,14 +15352,35 @@
                                     case 'SET_VOLUME':
                                         if (Number.isFinite(value)) e?.setExponentVolume(Math.min(Math.max(value, 0), 1));
                                         break;
+                                    // for PulseSync: BEGIN apply mini-player volume actions to the current player volume
+                                    case 'ADJUST_VOLUME': {
+                                        const currentVolume = e?.state.playerState.exponentVolume.value;
+                                        if (Number.isFinite(currentVolume) && Number.isFinite(value)) {
+                                            e.setExponentVolume(Math.min(Math.max(currentVolume + value, 0), 1));
+                                        }
+                                        break;
+                                    }
+                                    case 'TOGGLE_MUTE': {
+                                        const currentVolume = e?.state.playerState.exponentVolume.value;
+                                        if (currentVolume > 0) {
+                                            S.set(iH.c.YmPlayerPrevVolume, currentVolume, { expires: 365 });
+                                            e.setExponentVolume(0);
+                                        } else if (currentVolume === 0) {
+                                            const previousVolume = S.get(iH.c.YmPlayerPrevVolume);
+                                            S.remove(iH.c.YmPlayerPrevVolume);
+                                            e.setExponentVolume(Number.isFinite(previousVolume) && previousVolume > 0 && previousVolume <= 1 ? previousVolume : 1);
+                                        }
+                                        break;
+                                    }
+                                    // for PulseSync: END apply mini-player volume actions to the current player volume
                                     case 'SET_PROGRESS':
                                         if (Number.isFinite(value)) e?.setProgress(Math.max(value, 0));
                                     // for PulseSync: END desktop repeat, shuffle, like/dislike, volume and seek actions
                                 }
                             },
-                            // for PulseSync: BEGIN refresh the desktop action handler when track action callbacks change
-                            [e, likeTrack, dislikeTrack],
-                            // for PulseSync: END refresh the desktop action handler when track action callbacks change
+                            // for PulseSync: BEGIN refresh the desktop action handler when its dependencies change
+                            [e, likeTrack, dislikeTrack, S],
+                            // for PulseSync: END refresh the desktop action handler when its dependencies change
                         );
                         // for PulseSync: END desktop player action handler and native track like/dislike actions
                         // for PulseSync: BEGIN subscribe to desktop player actions

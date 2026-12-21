@@ -411,9 +411,14 @@ const handleApplicationEvents = (window) => {
             sendToApplicationRenderer(window, events_js_1.Events.NATIVE_AUDIO_OUTPUT_WASAPI_EXCLUSIVE_OUTPUT_STATE_CHANGED, state);
         }
     });
-    if (store_js_1.getModSettings()?.playerBarEnhancement?.enableYandexStationCast ?? true) {
-        yandexStationRuntime.start();
-    }
+    const syncYandexStationEnabled = () => {
+        if (store_js_1.getModSettings()?.playerBarEnhancement?.enableYandexStationCast !== false) {
+            yandexStationRuntime.start();
+        } else {
+            void yandexStationRuntime.stop();
+        }
+    };
+    syncYandexStationEnabled();
 
     updateGlobalShortcuts();
 
@@ -1306,12 +1311,8 @@ const handleApplicationEvents = (window) => {
         if (typeof key === 'string' && key.startsWith('modSettings.globalShortcuts.')) {
             updateGlobalShortcuts();
         }
-        if (key === 'modSettings.playerBarEnhancement.enableYandexStationCast') {
-            if (value) {
-                yandexStationRuntime.start();
-            } else {
-                void yandexStationRuntime.stop();
-            }
+        if (key === 'modSettings' || key === 'modSettings.playerBarEnhancement' || key === 'modSettings.playerBarEnhancement.enableYandexStationCast') {
+            syncYandexStationEnabled();
         }
         if (key === WASAPI_EXCLUSIVE_OUTPUT_ENABLED_SETTING_KEY || key === YASP_CHUNK_TAP_ENABLED_SETTING_KEY || key === 'modSettings.nativeAudioOutput.preloadWasapiExclusiveOutput') {
             nativeAudioOutput.applyWasapiExclusiveOutputSetting();
@@ -1544,13 +1545,18 @@ const sendRefreshRepositoryMeta = (window) => {
 exports.sendRefreshRepositoryMeta = sendRefreshRepositoryMeta;
 
 const sendNativeStoreUpdate = (key, value, window = undefined) => {
+    if (
+        key === 'modSettings' ||
+        key === 'modSettings.miniplayer' ||
+        key === 'modSettings.playerBarEnhancement' ||
+        (typeof key === 'string' && (key.startsWith('modSettings.miniplayer.') || key.startsWith('modSettings.playerBarEnhancement.')))
+    ) {
+        MiniPlayer.updateSettingsState(store_js_1.getModSettings());
+    }
     const win = window ?? mainWindow;
     if (win && win.webContents && typeof win.webContents.send === 'function') {
         sendToApplicationRenderer(win, events_js_1.Events.NATIVE_STORE_UPDATE, key, value);
         eventsLogger.info('Event sent', events_js_1.Events.NATIVE_STORE_UPDATE, key, key === CUSTOM_SHADER_SOURCE_KEY ? undefined : value);
-        if (key === 'modSettings' || (typeof key === 'string' && key.startsWith('modSettings.'))) {
-            MiniPlayer.updateSettingsState(store_js_1.getModSettings());
-        }
         if (key === 'modSettings' || key === 'modSettings.discordRPC' || (typeof key === 'string' && key.startsWith('modSettings.discordRPC.'))) {
             discordRichPresence_js_1.refreshSettings();
         }

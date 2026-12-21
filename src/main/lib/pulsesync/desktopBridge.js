@@ -39,9 +39,9 @@ const createPulseSyncDesktopBridge = (subscribe) => ({
     },
     station: {
         getState: () => ipcRenderer.invoke(Events.YANDEX_STATION_STATE),
-        selectSpeaker: (deviceId) => ipcRenderer.invoke(Events.YANDEX_STATION_SELECT_SPEAKER, deviceId),
+        selectSpeaker: (deviceId, trackId) => ipcRenderer.invoke(Events.YANDEX_STATION_SELECT_SPEAKER, deviceId, trackId),
         clearSpeaker: () => ipcRenderer.invoke(Events.YANDEX_STATION_CLEAR_SPEAKER),
-        control: (action, payload) => ipcRenderer.invoke(Events.YANDEX_STATION_CONTROL, action, payload),
+        control: (action, payload, speakerId) => ipcRenderer.invoke(Events.YANDEX_STATION_CONTROL, action, payload, speakerId),
         onState: (listener) => subscribe(Events.YANDEX_STATION_STATE, listener),
         onPlaybackState: (listener) => subscribe(Events.YANDEX_STATION_PLAYBACK_STATE, listener),
     },

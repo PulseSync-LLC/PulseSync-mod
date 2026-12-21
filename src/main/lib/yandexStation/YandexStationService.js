@@ -332,16 +332,7 @@ class YandexStationService {
 
     async warmUpLocalSpeaker(speaker) {
         const connectionInfo = await this.getGlagolConnectionInfo(speaker);
-        let stateSnapshot;
-
-        try {
-            stateSnapshot = await this.glagolClient.getStateSnapshot(connectionInfo);
-        } catch (error) {
-            this.logger.debug?.('Yandex Station local state snapshot skipped', {
-                code: error.code,
-                message: error.message,
-            });
-        }
+        const stateSnapshot = await this.glagolClient.getStateSnapshot(connectionInfo);
 
         try {
             await this.getGlagolLatencyMs(connectionInfo);
