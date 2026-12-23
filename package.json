@@ -10,6 +10,7 @@
     "main": "index.js",
     "scripts": {
         "dev": "node toolset.js dev",
+        "benchmark": "node toolset/benchmarks/cli.js",
         "update:ncs-catalog": "node toolset/utils/updateNcsCatalog.js",
         "release": "node toolset.js release",
         "buildMod": "node toolset.js build -d",

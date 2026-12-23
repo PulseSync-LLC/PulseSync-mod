@@ -220,6 +220,8 @@ const init = () => {
             useSyncLyrics: true,
             addM3UToPlaylists: false,
             concurrencyPreset: 'adaptive',
+            downloadConcurrency: 24,
+            speedLimitMbps: 0,
             ytDlpCookiesBrowserSource: null,
         },
         lrclib: {

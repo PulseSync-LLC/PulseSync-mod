@@ -22,6 +22,7 @@ Identify the actual consumer and exact source tree before editing. `src/` is the
 | Area | Owner / source |
 | --- | --- |
 | CLI, build, extraction and migration | `toolset.js`, `toolset/commands/`, `toolset/utils/` |
+| Isolated Electron downloader benchmarks | `toolset/benchmarks/cli.js`, `toolset/benchmarks/electron.js`, `toolset/benchmarks/downloader.js` |
 | CI, Windows signing and publication | `.github/workflows/`, `.github/actions/setup-mod-build/`, `toolset/ci/`, `docs/ci.md` |
 | Electron main process, windows, tray, IPC, native integrations | `src/main/` |
 | Renderer assets, modified upstream application and bundled chunks | `src/app/`, including `src/app/_next/` |
@@ -60,6 +61,8 @@ The following are references, not a checklist to execute on every task:
 | Repository root | `node --test toolset/tests/controls.dom.js` | Optional DOM checks with Node 24 and the toolset, settings and mini-player dependencies installed |
 | Repository root | `node dataminer/diffCalculator.js deps --new=<version>` | Compare the vanilla dependency snapshot or local `extracted/<version>@pure` against `src/yarn.lock`. Use `--raw` for JSON. `--send` posts to Discord and requires authorization. |
 | Repository root | `yarn dev` | Starts the integrated development workflow: Vite/HMR, watch builds and Electron restarts; may install missing module dependencies |
+| Repository root | `yarn benchmark login` / `yarn benchmark status` | Open the isolated sign-in window or check the saved benchmark session in the background |
+| Repository root | `yarn benchmark downloader --playlist <id-or-url> --concurrency 24 --runs 1` | Download the requested playlist into disposable storage. Use `adaptive` for adaptive concurrency or `--build builds/<name>/app.asar` for a trusted local build. |
 | `webModules/pulsesyncSettings/` | `yarn exec tsc -b`, `yarn lint` | Settings typecheck and Oxlint |
 | `webModules/pulsesyncSettings/` | `yarn build` | Standalone settings preview build |
 | `webModules/pulsesyncWebHost/` | `yarn build`, `yarn lint` | Production host and isolated bundles, including settings; Oxlint |
@@ -89,7 +92,10 @@ Oxfmt is the formatter on `dev`. Use the nearest `.oxfmtrc.json`; do not reintro
 
 ## Validation
 
-- Do not launch Electron for testing or validation, including hidden windows, temporary scripts, smoke checks, and toolset commands that start or restart Electron. Use static checks and existing tests that run without launching Electron.
+- Do not launch Electron for testing or validation, including hidden windows, temporary scripts, smoke checks and toolset commands that start or restart Electron, except for the isolated benchmark CLI below.
+- For user-requested downloader benchmarks on Windows, use only `yarn benchmark login`, `status` and `downloader` with the dedicated benchmark profile. Check `status` first. Only `login` may display a window. Tell the user when it is ready and let them sign in manually. Never ask for credentials, copy session data, attach a debugger, automate the sign-in UI, restart the regular player or replace its archive.
+- Keep the dedicated profile at `%USERPROFILE%\AppData\Local\PulseSync-Benchmarks\YandexMusic` between runs. Use only trusted mod code from `src/` or an explicitly selected local `builds/**/app.asar`. Leave the background window on the empty local benchmark page. Even the player's offline page executes sign-in logic that can clear the saved session.
+- The CLI copies FFmpeg from the Windows installation or falls back to `src/ffmpeg.exe`. Each series reuses one ordered playlist snapshot, disables MP3 conversion, synchronized lyrics and M3U files, and runs without a bandwidth limit. File hashing and cleanup are outside the timed interval. Compare playlist and output hashes, FFmpeg hashes, completed files and bytes in `builds/benchmarks/*.json` before comparing timings. Keep the profile and unrelated files when cleaning up. Never publish session data or signed stream URLs.
 - Use the smallest relevant existing checks. For toolset JS, syntax-check touched files and inspect the relevant CLI path. For modified chunks, check syntax at the exact path. For web modules, use the relevant lint/typecheck/build commands above.
 - After settings changes, check settings itself and build WebHost when the task requires the production bundle. The settings preview alone does not verify integration into Yandex Music.
 - For CI or publication changes, run `yarn test:release` and validate workflow YAML with actionlint. For DataMiner, compare real snapshots without `--send` and use a separate output directory when regenerating snapshots locally.

@@ -21,6 +21,7 @@ const { FfmpegWrapper } = require('./ffmpegWrapper.js');
 const { YtDlpWrapper } = require('./ytDlpWrapper.js');
 const { PipelineStage, throwIfAborted, sleep } = require('./pipelineStage.js');
 const { DownloadResources } = require('./downloadResources.js');
+const { readDownloadProfile, startDownloadTuning } = require('./downloadTuning.js');
 const { createDirIfNotExist } = require('../utils.js');
 
 const TMP_PATH = process.platform === 'linux' ? path.join(electron.app.getPath('userData'), 'temp') : path.join(electron.app.getAppPath(), '../../', '\\temp');
@@ -44,11 +45,11 @@ const DEFAULT_PIPELINE_OPTIONS = {
     downloadMaxConcurrency: 96,
     ffmpegMinConcurrency: 1,
     ffmpegMaxConcurrency: 6,
-    auxiliaryConcurrency: 8,
+    auxiliaryConcurrency: 12,
+    assetsMaxQueued: 32,
     auxiliaryTimeoutMs: 10000,
     auxiliaryRetries: 1,
     auxiliaryRetryDelayMs: 250,
-    maxBufferedBytes: 512 * 1024 * 1024,
 };
 const ADAPTIVE_CONCURRENCY_CAPS = {
     metadata: 16,
@@ -59,6 +60,8 @@ const DOWNLOAD_CONCURRENCY_PRESETS = {
     minimal: {
         metadataConcurrency: 4,
         downloadConcurrency: 4,
+        auxiliaryConcurrency: 4,
+        maxBufferedBytes: 512 * 1024 * 1024,
         ffmpegConcurrency: 1,
         adaptiveConcurrency: false,
     },
@@ -67,11 +70,21 @@ const DOWNLOAD_CONCURRENCY_PRESETS = {
         downloadConcurrency: 24,
         ffmpegConcurrency: 3,
         adaptiveConcurrency: true,
+        prioritizeLongTracks: true,
     },
     maximum: {
         metadataConcurrency: 16,
-        downloadConcurrency: 96,
+        downloadConcurrency: 48,
+        auxiliaryConcurrency: 16,
+        adaptiveDownloads: true,
         ffmpegConcurrency: 6,
+        adaptiveConcurrency: false,
+    },
+    custom: {
+        metadataConcurrency: 12,
+        downloadMinConcurrency: 1,
+        downloadConcurrency: 24,
+        ffmpegConcurrency: 3,
         adaptiveConcurrency: false,
     },
 };
@@ -119,14 +132,16 @@ function summarizeJobMetric(jobs, key) {
     };
 }
 
-function getFileInfoRequestOptions(useMP3, signal) {
+function getFileInfoRequestOptions(useMP3, signal, transports) {
     return {
         codecs: useMP3 ? ['mp3'] : undefined,
+        transports,
         signal,
     };
 }
 
 function getObservedDownloadBytes(jobs) {
+    if (jobs[0]?.resources) return jobs[0].resources.transferredBytes;
     return jobs.reduce((total, job) => {
         const downloadedBytes = Number.isFinite(job?.metrics?.downloadBytes) ? job.metrics.downloadBytes : 0;
         const currentBytes = Number.isFinite(job?.metrics?.downloadBytesCurrent) ? job.metrics.downloadBytesCurrent : 0;
@@ -194,6 +209,7 @@ function createDownloadError(trackId, error) {
     const wrappedError = new Error(`Failed to download track file: ${trackId}${suffix}`);
     if (error) {
         wrappedError.cause = error;
+        wrappedError.noRetry = error.noRetry;
     }
     return wrappedError;
 }
@@ -247,6 +263,7 @@ class TrackDownloader extends EventEmitter {
         this.window = window;
         this.logger = new Logger_js_1.Logger('TrackDownloaderLogger');
         this.activeAbortControllers = new Set();
+        this.bandwidthClock = { nextAt: 0 };
         this.coverCache = new Map();
         this.auxiliaryResources = new DownloadResources();
 
@@ -315,11 +332,12 @@ class TrackDownloader extends EventEmitter {
                     });
                 },
                 decryptor,
-                options,
+                { ...options, allowResume: data.transport === 'raw' },
             );
             const metrics = {
                 encrypted: isEncrypted,
                 downloadBytes: fileMetrics.bytes,
+                resumedFrom: fileMetrics.resumedFrom,
                 contentLength: fileMetrics.contentLength,
                 downloadMs: fileMetrics.downloadMs,
                 writeFinishMs: fileMetrics.writeFinishMs,
@@ -331,17 +349,18 @@ class TrackDownloader extends EventEmitter {
                 metrics,
             };
         } catch (e) {
-            this.logger.warn(`Track ${data.trackId} download${isEncrypted ? ' or decryption' : ''} failed`, {
-                error: e?.message ?? String(e),
-                code: e?.code,
-                phase: e?.phase,
-                downloadedBytes: e?.downloadedBytes,
-                contentLength: e?.contentLength,
-                elapsedMs: Date.now() - startedAt,
-                cause: e?.cause?.message,
-                causeCode: e?.cause?.code,
-                stack: e?.stack,
-            });
+            if (!options.signal?.aborted)
+                this.logger.warn(`Track ${data.trackId} download${isEncrypted ? ' or decryption' : ''} failed`, {
+                    error: e?.message ?? String(e),
+                    code: e?.code,
+                    phase: e?.phase,
+                    downloadedBytes: e?.downloadedBytes,
+                    contentLength: e?.contentLength,
+                    elapsedMs: Date.now() - startedAt,
+                    cause: e?.cause?.message,
+                    causeCode: e?.cause?.code,
+                    stack: e?.stack,
+                });
             return {
                 success: false,
                 error: e,
@@ -387,7 +406,7 @@ class TrackDownloader extends EventEmitter {
     }
 
     async getFinalTrackPath(data, fileExtension) {
-        const downloaderSettings = store_js_1.getModSettings()?.downloader;
+        const downloaderSettings = data.outputDir ? undefined : store_js_1.getModSettings()?.downloader;
         const defaultDirPath = downloaderSettings?.useDefaultPath && downloaderSettings?.defaultPath ? downloaderSettings.defaultPath : undefined;
         const outputDirPath = data.outputDir ?? defaultDirPath;
         const defaultFilepath = getTrackFilename(data.track) + '.' + fileExtension;
@@ -407,15 +426,11 @@ class TrackDownloader extends EventEmitter {
     async createTempDirPath(data) {
         if (!data?.trackId) return;
         if (!fsSync.existsSync(TMP_PATH)) {
-            await fs.mkdir(TMP_PATH);
+            await fs.mkdir(TMP_PATH, { recursive: true });
             this.logger.log('Created temp directory.');
         }
         const tempDirName = removeInvalidCharsFromFilename(data?.tempDirId ?? data?.trackId);
-        const dirPath = path.join(TMP_PATH, tempDirName);
-        await this.removeIfExistsDir(dirPath);
-        await fs.mkdir(dirPath);
-        this.logger.log('Created temp track directory.', dirPath);
-        return dirPath;
+        return fs.mkdtemp(path.join(TMP_PATH, tempDirName + '-'));
     }
 
     async downloadSingleTrack(
@@ -435,13 +450,34 @@ class TrackDownloader extends EventEmitter {
     }
 
     createPipelineOptions(options = {}) {
-        const concurrencyPresetName = options.concurrencyPreset ?? store_js_1.getModSettings()?.downloader?.concurrencyPreset ?? 'adaptive';
+        const settings = store_js_1.getModSettings()?.downloader ?? {};
+        const concurrencyPresetName = options.concurrencyPreset ?? settings.concurrencyPreset ?? 'adaptive';
         const concurrencyPreset = DOWNLOAD_CONCURRENCY_PRESETS[concurrencyPresetName] ?? DOWNLOAD_CONCURRENCY_PRESETS.adaptive;
         const pipelineOptions = {
             ...DEFAULT_PIPELINE_OPTIONS,
             ...concurrencyPreset,
+            concurrencyPreset: concurrencyPresetName,
             ...options,
         };
+        pipelineOptions.useMP3 = settings.useMP3 ?? false;
+        pipelineOptions.useSyncLyrics = settings.useSyncLyrics ?? true;
+        pipelineOptions.adaptiveDownloads =
+            options.adaptiveDownloads ?? options.adaptiveConcurrency ?? concurrencyPreset.adaptiveDownloads ?? pipelineOptions.adaptiveConcurrency;
+        pipelineOptions.rememberDownloads = concurrencyPresetName === 'adaptive' && pipelineOptions.adaptiveDownloads && options.downloadConcurrency === undefined;
+        if (pipelineOptions.rememberDownloads) {
+            pipelineOptions.downloadProfile = readDownloadProfile(pipelineOptions.useMP3);
+            const profile = pipelineOptions.downloadProfile;
+            pipelineOptions.downloadConcurrency = profile?.concurrency ?? pipelineOptions.downloadConcurrency;
+            if (profile && pipelineOptions.adaptiveResources !== false) {
+                pipelineOptions.metadataConcurrency = options.metadataConcurrency ?? profile.metadataConcurrency ?? pipelineOptions.metadataConcurrency;
+                pipelineOptions.auxiliaryConcurrency = options.auxiliaryConcurrency ?? profile.auxiliaryConcurrency ?? pipelineOptions.auxiliaryConcurrency;
+            }
+        } else if (concurrencyPresetName === 'custom') {
+            const count = options.downloadConcurrency ?? settings.downloadConcurrency;
+            pipelineOptions.downloadConcurrency = Number.isFinite(count) ? Math.floor(count) : 24;
+            const speed = options.speedLimitMbps ?? settings.speedLimitMbps;
+            pipelineOptions.speedLimitMbps = Number.isFinite(speed) ? clamp(speed, 0, 2500) : 0;
+        }
 
         ['metadata', 'download', 'ffmpeg'].forEach((stageName) => {
             const minKey = `${stageName}MinConcurrency`;
@@ -494,6 +530,7 @@ class TrackDownloader extends EventEmitter {
             const batch = {
                 id: `file-info:${i / FILE_INFO_BATCH_SIZE + 1}`,
                 trackIds,
+                resources: jobs[i].resources,
                 fileInfoBySourceTrackId: new Map(),
                 fileInfoByTrackId: new Map(),
                 promise: null,
@@ -512,6 +549,7 @@ class TrackDownloader extends EventEmitter {
             const batch = {
                 id: `metadata:${i / TRACK_META_BATCH_SIZE + 1}`,
                 trackIds,
+                resources: jobs[i].resources,
                 metadataBySourceTrackId: new Map(),
                 metadataByTrackId: new Map(),
                 promise: null,
@@ -574,9 +612,24 @@ class TrackDownloader extends EventEmitter {
         return preferredDownloadInfo;
     }
 
-    async fillFileInfoBatch(batch, { useMP3, signal, requestContext }) {
-        const batchResponse = await this.tracksAPI.getFileInfoBatch(batch.trackIds, { ...getFileInfoRequestOptions(useMP3, signal), requestContext });
-        const downloadInfos = this.getBatchDownloadInfos(batchResponse);
+    async fillFileInfoBatch(batch, { useMP3, signal, transports, requestContext }) {
+        const request = async (choice) => {
+            const response = await this.tracksAPI.getFileInfoBatch(batch.trackIds, { ...getFileInfoRequestOptions(useMP3, signal, choice), requestContext });
+            return this.getBatchDownloadInfos(response);
+        };
+        let downloadInfos;
+        if (batch.resources?.preferRaw && transports === undefined) {
+            try {
+                const raw = await request(['raw']);
+                if (raw.length === batch.trackIds.length && raw.every((info) => info?.url && info?.trackId)) downloadInfos = raw;
+            } catch (error) {
+                // A server can reject this transport. Authentication, throttling and
+                // network errors must still follow the normal shared retry policy.
+                if (![400, 422].includes(error.status)) throw error;
+            }
+            throwIfAborted(signal);
+        }
+        downloadInfos ??= await request(transports);
 
         downloadInfos.forEach((downloadInfo) => {
             if (!downloadInfo?.trackId) return;
@@ -584,13 +637,30 @@ class TrackDownloader extends EventEmitter {
         });
 
         batch.trackIds.forEach((sourceTrackId) => {
-            const sourceBaseTrackId = `${sourceTrackId}`.split(':')[0];
-            const downloadInfo = batch.fileInfoByTrackId.get(sourceBaseTrackId);
+            const trackId = String(sourceTrackId);
+            const downloadInfo = batch.fileInfoByTrackId.get(trackId) ?? batch.fileInfoByTrackId.get(trackId.split(':')[0]);
             if (downloadInfo) {
                 batch.fileInfoBySourceTrackId.set(sourceTrackId, downloadInfo);
             }
         });
 
+        // A catalog entry replaced by UGC has a different file ID. Only trust its
+        // position in a complete batch where all directly identifiable rows agree.
+        const replacements = new Map();
+        const ordered =
+            downloadInfos.length === batch.trackIds.length &&
+            downloadInfos.every((info, index) => {
+                const source = batch.trackIds[index];
+                const match = batch.fileInfoBySourceTrackId.get(source);
+                if (match) return String(match.trackId) === String(info?.trackId);
+                if (!info?.trackId || !/^\d+(?::\d+)?$/.test(source) || /^\d+(?::\d+)?$/.test(info.trackId)) return false;
+                // resources/v2 omits realId, including on catalog-to-UGC replacements.
+                if (info.realId != null && String(info.realId) !== String(info.trackId)) return false;
+                replacements.set(source, info);
+                return true;
+            });
+        const hasAnchor = batch.trackIds.length === 1 || batch.fileInfoBySourceTrackId.size > 0;
+        if (ordered && hasAnchor && replacements.size && batch.fileInfoByTrackId.size === batch.trackIds.length) batch.replacements = replacements;
         batch.ready = true;
         this.logger.info('Fetched track file info batch', { batchId: batch.id, tracks: batch.trackIds.length, resolved: downloadInfos.filter(Boolean).length });
     }
@@ -635,6 +705,7 @@ class TrackDownloader extends EventEmitter {
                 const startedAt = Date.now();
                 this.logger.info('Track metadata batch started', { ...requestContext, tracks: batch.trackIds.length });
                 try {
+                    await batch.resources?.waitForNetwork(signal);
                     await fetchBatch(requestContext);
                     this.logger.info('Track metadata batch finished', { ...requestContext, elapsedMs: Date.now() - startedAt });
                     return;
@@ -648,7 +719,8 @@ class TrackDownloader extends EventEmitter {
                         code: error?.code,
                         error: error?.message,
                     });
-                    if (status === 401 || status === 403) {
+                    if (status === 429) batch.resources?.pauseDownloads(error.retryAfterMs);
+                    if (status === 401 || status === 403 || (status === 429 && attempt >= METADATA_BATCH_RETRIES)) {
                         error.noRetry = true;
                         throw error;
                     }
@@ -665,21 +737,27 @@ class TrackDownloader extends EventEmitter {
         await batch.promise;
     }
 
-    async getJobFileInfo(job, { useMP3, signal }) {
+    async getJobFileInfo(job, { useMP3, signal, transports, metadata }) {
         const batch = job.fileInfoBatch;
+        const requestOptions = getFileInfoRequestOptions(useMP3, signal, transports);
         if (!batch) {
-            return this.selectDownloadInfo((await this.tracksAPI.getFileInfo(job.sourceTrackId, getFileInfoRequestOptions(useMP3, signal))).downloadInfo);
+            return this.selectDownloadInfo((await this.tracksAPI.getFileInfo(job.sourceTrackId, requestOptions)).downloadInfo);
         }
 
-        await this.ensureMetadataBatch(batch, (requestContext) => this.fillFileInfoBatch(batch, { useMP3, signal, requestContext }), signal);
+        await this.ensureMetadataBatch(batch, (requestContext) => this.fillFileInfoBatch(batch, { useMP3, signal, transports, requestContext }), signal);
 
         const trackId = `${job.sourceTrackId}`.split(':')[0];
         const downloadInfo = batch.fileInfoBySourceTrackId.get(job.sourceTrackId) ?? batch.fileInfoByTrackId.get(trackId);
         if (downloadInfo) return downloadInfo;
+        const replacement = batch.replacements?.get(job.sourceTrackId);
+        if (replacement) {
+            const track = await metadata;
+            if (track?.trackSource === 'OWN_REPLACED_TO_UGC' && String(track.id) === trackId) return replacement;
+        }
 
         this.logger.warn('Fetching track file info individually', { batchId: batch.id, trackId: job.sourceTrackId, batchFallback: batch.fallback ?? false });
         const singleInfo = this.selectDownloadInfo(
-            (await this.tracksAPI.getFileInfo(job.sourceTrackId, { ...getFileInfoRequestOptions(useMP3, signal), requestContext: { batchId: batch.id } })).downloadInfo,
+            (await this.tracksAPI.getFileInfo(job.sourceTrackId, { ...requestOptions, requestContext: { batchId: batch.id } })).downloadInfo,
         );
         if (singleInfo) batch.fileInfoBySourceTrackId.set(job.sourceTrackId, singleInfo);
         return singleInfo;
@@ -917,16 +995,19 @@ class TrackDownloader extends EventEmitter {
     }
 
     async cleanupJobTemp(job) {
-        if (!job?.tempDir) return true;
-
+        let removed = false;
         try {
+            // An aborted queue may still have in-flight sidecar writes.
+            await job.auxiliaryPromise;
+            if (!job.tempDir) return true;
             await this.removeIfExistsDir(job.tempDir);
-            return !fsSync.existsSync(job.tempDir);
+            removed = !fsSync.existsSync(job.tempDir);
+            return removed;
         } catch (error) {
             this.logger.warn(`Failed to cleanup temp directory for ${job.trackId}:`, error);
             return false;
         } finally {
-            job.resources?.setJobBytes(job, 0);
+            job.resources?.release(job, removed);
         }
     }
 
@@ -959,13 +1040,7 @@ class TrackDownloader extends EventEmitter {
     }
 
     createPipelineStages({ options, useMP3, downloadReporter, resources }) {
-        let downloadStage;
-        let ffmpegStage;
-
-        // Downstream push is awaited by upstream handlers. That is the backpressure boundary:
-        // when ffmpeg is full, download workers keep only their bounded temp files and stop
-        // accepting more metadata work until capacity opens again.
-        ffmpegStage = new PipelineStage({
+        const ffmpegStage = new PipelineStage({
             name: 'ffmpeg',
             concurrency: options.ffmpegConcurrency,
             maxQueued: options.ffmpegMaxQueued,
@@ -974,12 +1049,41 @@ class TrackDownloader extends EventEmitter {
             logger: this.logger,
             signal: options.signal,
             handler: async (job, { signal, metrics }) => {
-                await this.processFfmpegJob(job, { signal, metrics, reporter: downloadReporter });
+                await this.processFfmpegJob(job, { signal, metrics, reporter: downloadReporter, directTags: options.directTags, directFlacMp4: options.directFlacMp4 });
             },
         });
 
-        downloadStage = new PipelineStage({
+        // Assets start alongside audio. Wait for them here so a slow cover or
+        // lyrics response holds neither an audio slot nor a FFmpeg process.
+        const assetsStage = new PipelineStage({
+            name: 'assets',
+            concurrency: options.auxiliaryConcurrency * 2,
+            maxQueued: options.assetsMaxQueued,
+            retries: options.downloadRetries,
+            retryDelayMs: options.retryDelayMs,
+            logger: this.logger,
+            signal: options.signal,
+            handler: async (job, { signal, waitFor }) => {
+                const startedAt = Date.now();
+                job.auxiliaryPromise ??= this.fetchJobAssets(job, { ...options, signal, resources });
+                const [cover, lyrics] = await waitFor(job.auxiliaryPromise);
+                throwIfAborted(signal);
+                if (cover.status === 'rejected' || lyrics.status === 'rejected') {
+                    job.auxiliaryPromise = undefined;
+                    throw cover.reason ?? lyrics.reason;
+                }
+                Object.assign(job.metrics, cover.value, { auxiliaryWaitMs: Date.now() - startedAt });
+                job.lyricsMeta = lyrics.value;
+                this.updateJobProgress(job, 'download', 1, downloadReporter);
+                const queuedAt = Date.now();
+                await waitFor(ffmpegStage.push(job));
+                job.metrics.ffmpegQueueWaitMs = Date.now() - queuedAt;
+            },
+        });
+
+        const downloadStage = new PipelineStage({
             name: 'download',
+            priority: options.prioritizeLongTracks ? (job) => job.metadata?.durationMs ?? 0 : undefined,
             concurrency: options.downloadConcurrency,
             maxQueued: options.downloadMaxQueued,
             retries: options.downloadRetries,
@@ -991,7 +1095,7 @@ class TrackDownloader extends EventEmitter {
                     signal,
                     metrics,
                     reporter: downloadReporter,
-                    ffmpegStage,
+                    assetsStage,
                     waitFor,
                     resources,
                     options,
@@ -1012,6 +1116,7 @@ class TrackDownloader extends EventEmitter {
                     signal,
                     metrics,
                     useMP3,
+                    transports: options.transports,
                     reporter: downloadReporter,
                     downloadStage,
                     waitFor,
@@ -1019,7 +1124,7 @@ class TrackDownloader extends EventEmitter {
             },
         });
 
-        [metadataStage, downloadStage, ffmpegStage].forEach((stage) => {
+        [metadataStage, downloadStage, assetsStage, ffmpegStage].forEach((stage) => {
             this.attachStageLogging(stage);
             stage.on('failed', (job, error) => {
                 job.cleanupPromise = this.handleJobFailure(job, error, downloadReporter);
@@ -1029,6 +1134,7 @@ class TrackDownloader extends EventEmitter {
         return {
             metadataStage,
             downloadStage,
+            assetsStage,
             ffmpegStage,
         };
     }
@@ -1075,211 +1181,85 @@ class TrackDownloader extends EventEmitter {
                 coverFetch: summarizeJobMetric(jobs, 'coverFetchMs'),
                 coverWrite: summarizeJobMetric(jobs, 'coverWriteMs'),
                 lyrics: summarizeJobMetric(jobs, 'lyricsMs'),
+                resourceWait: summarizeJobMetric(jobs, 'resourceWaitMs'),
+                assetsQueueWait: summarizeJobMetric(jobs, 'assetsQueueWaitMs'),
                 auxiliaryWait: summarizeJobMetric(jobs, 'auxiliaryWaitMs'),
+                ffmpegQueueWait: summarizeJobMetric(jobs, 'ffmpegQueueWaitMs'),
                 downloadStage: summarizeJobMetric(jobs, 'downloadStageMs'),
                 ffmpeg: summarizeJobMetric(jobs, 'ffmpegMs'),
             },
         };
     }
 
-    startAdaptiveConcurrency(stages, options, jobs = []) {
+    startAdaptiveConcurrency({ metadataStage, downloadStage, ffmpegStage }, options, resources) {
         if (!options.adaptiveConcurrency) return () => {};
+        const stages = [
+            { stage: metadataStage, step: 2, increase: 0.85, decrease: 0.35 },
+            { stage: ffmpegStage, step: 1, increase: 0.75, decrease: 0.25 },
+        ].map((config) => ({ ...config, previous: config.stage.getStats(), lastChange: 0, idleWindows: 0 }));
 
-        const downstreamByStage = new Map([
-            ['metadata', stages.find((stage) => stage.name === 'download')],
-            ['download', stages.find((stage) => stage.name === 'ffmpeg')],
-        ]);
-
-        const stageConfigs = {
-            metadata: {
-                min: options.metadataMinConcurrency,
-                max: options.metadataMaxConcurrency,
-                step: 2,
-                increaseUtilization: 0.85,
-                decreaseUtilization: 0.35,
-                underutilizedWindowsToDecrease: 3,
-            },
-            download: {
-                min: options.downloadMinConcurrency,
-                max: options.downloadMaxConcurrency,
-                step: 8,
-                increaseUtilization: 0.85,
-                decreaseUtilization: 0.25,
-                underutilizedWindowsToDecrease: 3,
-                throughputGainThreshold: 0.06,
-                throughputMinBytesPerWindow: 8 * 1024 * 1024,
-                throughputWindowsToDecrease: 2,
-                errorRetriesToDecrease: 2,
-                errorRetryRateToDecrease: 0.04,
-                errorRetryRateMinJobs: 12,
-            },
-            ffmpeg: {
-                min: options.ffmpegMinConcurrency,
-                max: options.ffmpegMaxConcurrency,
-                step: 1,
-                increaseUtilization: 0.75,
-                decreaseUtilization: 0.25,
-                underutilizedWindowsToDecrease: 3,
-            },
-        };
-        const state = new Map(
-            stages.map((stage) => [
-                stage.name,
-                {
-                    stats: stage.getStats(),
-                    bytes: stage.name === 'download' ? getObservedDownloadBytes(jobs) : 0,
-                    throughput: 0,
-                    byteThroughput: 0,
-                    bestByteThroughput: 0,
-                    bestByteThroughputConcurrency: stage.concurrency,
-                    lastDirection: null,
-                    lastChangedAt: 0,
-                    underutilizedWindows: 0,
-                    throughputPlateauWindows: 0,
-                },
-            ]),
-        );
-
-        const tuneStage = (stage) => {
-            const config = stageConfigs[stage.name];
-            const stageState = state.get(stage.name);
-            if (!config || !stageState) return;
-
-            const stats = stage.getStats();
-            const previousStats = stageState.stats;
-            const durationMs = stats.durationMs - previousStats.durationMs;
-            if (durationMs <= 0) return;
-
-            const workerBusyMs = stats.workerBusyMs - previousStats.workerBusyMs;
-            const workerBlockedMs = stats.workerBlockedMs - previousStats.workerBlockedMs;
-            const totalWorkerMs = stats.totalWorkerMs - previousStats.totalWorkerMs;
-            const finishedJobs = stats.finishedJobs - previousStats.finishedJobs;
-            const failedJobs = stats.failedJobs - previousStats.failedJobs;
-            const retries = stats.retries - previousStats.retries;
-            const backpressureWaitMs = stats.backpressureWaitMs - previousStats.backpressureWaitMs;
-            const fullQueueWaits = stats.fullQueueWaits - previousStats.fullQueueWaits;
-            const utilization = totalWorkerMs > 0 ? workerBusyMs / totalWorkerMs : 0;
-            const downstream = downstreamByStage.get(stage.name);
-            const isBlocked =
-                stats.finalBlocked > 0 ||
-                (totalWorkerMs > 0 && workerBlockedMs / totalWorkerMs >= 0.05) ||
-                (downstream && downstream.queue.length >= downstream.maxQueued);
-            const throughput = finishedJobs / (durationMs / 1000);
-            const hasPressure = stats.finalQueued > 0 || stats.finalRunning >= stage.concurrency || backpressureWaitMs > 0 || fullQueueWaits > 0;
-            const hasErrors = failedJobs > 0 || retries > 0;
-            const errorWindowJobs = finishedJobs + failedJobs;
-            const retryRate = errorWindowJobs > 0 ? retries / errorWindowJobs : retries > 0 ? 1 : 0;
-            let shouldDecreaseOnErrors = false;
-            let shouldHoldOnErrors = false;
-            const isUnderutilized = !hasPressure && utilization <= config.decreaseUtilization && stats.finalRunning < stage.concurrency;
-            const now = Date.now();
-            const isCoolingDown = now - stageState.lastChangedAt < options.adaptiveConcurrencyCooldownMs;
-            let isBandwidthLimited = false;
-            let nextConcurrency = stage.concurrency;
-            let reason;
-
-            stageState.underutilizedWindows = isUnderutilized ? stageState.underutilizedWindows + 1 : 0;
-
-            if (hasErrors) {
-                if (stage.name === 'download') {
-                    const hasRetryBurst = retries >= config.errorRetriesToDecrease;
-                    const hasHighRetryRate = errorWindowJobs >= config.errorRetryRateMinJobs && retryRate >= config.errorRetryRateToDecrease;
-                    shouldDecreaseOnErrors = failedJobs > 0 || (hasRetryBurst && (hasHighRetryRate || errorWindowJobs < config.errorRetryRateMinJobs));
-                    shouldHoldOnErrors = !shouldDecreaseOnErrors;
-                } else {
-                    shouldDecreaseOnErrors = true;
-                }
-            }
-
-            if (stage.name === 'download') {
-                const observedBytes = getObservedDownloadBytes(jobs);
-                const bytesDelta = Math.max(0, observedBytes - stageState.bytes);
-                const byteThroughput = bytesDelta / (durationMs / 1000);
-                const hasThroughputSample = bytesDelta >= config.throughputMinBytesPerWindow;
-                const improvedThroughput =
-                    hasThroughputSample && (stageState.bestByteThroughput <= 0 || byteThroughput >= stageState.bestByteThroughput * (1 + config.throughputGainThreshold));
-
-                if (improvedThroughput) {
-                    stageState.bestByteThroughput = byteThroughput;
-                    stageState.bestByteThroughputConcurrency = stage.concurrency;
-                    stageState.throughputPlateauWindows = 0;
-                } else if (hasThroughputSample && hasPressure && stage.concurrency > stageState.bestByteThroughputConcurrency) {
-                    stageState.throughputPlateauWindows++;
-                } else if (!hasThroughputSample || !hasPressure) {
-                    stageState.throughputPlateauWindows = 0;
-                }
-
-                isBandwidthLimited = stageState.throughputPlateauWindows >= config.throughputWindowsToDecrease;
-                stageState.bytes = observedBytes;
-                stageState.byteThroughput = byteThroughput;
-            }
-
-            if (shouldDecreaseOnErrors && stage.concurrency > config.min) {
-                nextConcurrency = Math.max(config.min, stage.concurrency - config.step);
-                reason = 'errors';
-            } else if (stage.name === 'download' && isBandwidthLimited && !isCoolingDown && stage.concurrency > config.min) {
-                nextConcurrency = Math.max(config.min, stage.concurrency - config.step);
-                reason = 'bandwidth';
-            } else if (!isCoolingDown && !shouldHoldOnErrors) {
-                if (!isBlocked && hasPressure && utilization >= config.increaseUtilization && stage.concurrency < config.max) {
-                    nextConcurrency = Math.min(config.max, stage.concurrency + config.step);
-                    reason = 'pressure';
-                } else if (stageState.underutilizedWindows >= config.underutilizedWindowsToDecrease && stage.concurrency > config.min) {
-                    nextConcurrency = Math.max(config.min, stage.concurrency - config.step);
-                    reason = 'underutilized';
-                }
-            }
-
-            if (hasErrors) {
-                this.logger.warn('Track pipeline error window', {
-                    stage: stage.name,
-                    failedJobs,
-                    retries,
-                    retryRate: roundMetric(retryRate),
-                    finishedJobs,
-                    concurrency: stage.concurrency,
-                    nextConcurrency,
-                    action: reason ?? (shouldHoldOnErrors ? 'hold' : 'keep'),
-                    metrics: {
-                        durationMs,
-                        utilization: roundMetric(utilization),
-                        throughput: roundMetric(throughput),
-                        backpressureWaitMs,
-                        fullQueueWaits,
-                    },
-                });
-            }
-
-            if (nextConcurrency !== stage.concurrency) {
-                const previousConcurrency = stage.concurrency;
-                stage.setConcurrency(nextConcurrency, reason);
-                stageState.lastDirection = nextConcurrency > previousConcurrency ? 'up' : 'down';
-                stageState.lastChangedAt = now;
-                stageState.underutilizedWindows = 0;
-                stageState.throughputPlateauWindows = 0;
-            }
-
-            stageState.stats = stage.getStats();
-            stageState.throughput = throughput;
-        };
-
+        let lastLoop = performance.eventLoopUtilization();
         const interval = setInterval(() => {
-            if (options.signal?.aborted) return;
-            stages.forEach(tuneStage);
+            if (options.signal.aborted) return;
+            const loop = performance.eventLoopUtilization();
+            const loopLoad = performance.eventLoopUtilization(loop, lastLoop).utilization;
+            lastLoop = loop;
+            for (const state of stages) {
+                const { stage, previous, step } = state;
+                const current = stage.getStats();
+                state.previous = current;
+                const total = current.totalWorkerMs - previous.totalWorkerMs;
+                if (total <= 0) continue;
+                const busy = (current.workerBusyMs - previous.workerBusyMs) / total;
+                const blocked = (current.workerBlockedMs - previous.workerBlockedMs) / total;
+                const downstreamFull = stage === metadataStage && downloadStage.queue.length >= downloadStage.maxQueued;
+                const pressure =
+                    current.finalQueued > 0 ||
+                    current.finalRunning >= stage.concurrency ||
+                    current.backpressureWaitMs > previous.backpressureWaitMs ||
+                    current.fullQueueWaits > previous.fullQueueWaits;
+                const errors = current.failedJobs > previous.failedJobs || current.retries > previous.retries;
+                const tuneProcessing = stage === ffmpegStage && options.tuneProcessing;
+                const overloaded = tuneProcessing && (loopLoad > 0.9 || resources.diskCeiling < resources.reservedBytes);
+                if (tuneProcessing) {
+                    // A single busy interval can be a short burst of cover arrivals.
+                    state.busyWindows = current.finalQueued && busy > 0.8 && !overloaded ? (state.busyWindows ?? 0) + 1 : 0;
+                }
+                state.idleWindows = !pressure && busy <= state.decrease ? state.idleWindows + 1 : 0;
+                const now = Date.now();
+                if (!errors && now - state.lastChange < options.adaptiveConcurrencyCooldownMs) continue;
+
+                let reason;
+                if (errors) reason = 'errors';
+                else if (overloaded) reason = 'overload';
+                else if (tuneProcessing ? state.busyWindows >= 2 : pressure && busy >= state.increase && blocked < 0.05 && !downstreamFull) reason = 'pressure';
+                else if (state.idleWindows >= 3) reason = 'underutilized';
+                if (!reason) continue;
+
+                const next = clamp(
+                    stage.concurrency + (reason === 'pressure' ? step : -step),
+                    options[stage.name + 'MinConcurrency'],
+                    options[stage.name + 'MaxConcurrency'],
+                );
+                if (stage.concurrency === next) continue;
+                stage.setConcurrency(next, reason);
+                state.lastChange = now;
+                state.idleWindows = 0;
+            }
         }, options.adaptiveConcurrencyIntervalMs);
         interval.unref?.();
-
         return () => clearInterval(interval);
     }
 
-    async processMetadataJob(job, { signal, metrics, useMP3, reporter, downloadStage, waitFor }) {
+    async processMetadataJob(job, { signal, metrics, useMP3, transports, reporter, downloadStage, waitFor }) {
         throwIfAborted(signal);
         const metadataStartedAt = Date.now();
         this.updateJobStatus(job, 'fetching', { stage: 'metadata', metrics });
         this.updateJobProgress(job, 'metadata', 0.25, reporter);
 
         try {
-            const metadataResults = await Promise.allSettled([this.getJobFileInfo(job, { useMP3, signal }), this.getJobTrackMeta(job, { signal })]);
+            const metadata = this.getJobTrackMeta(job, { signal });
+            const metadataResults = await Promise.allSettled([this.getJobFileInfo(job, { useMP3, signal, transports, metadata }), metadata]);
             throwIfAborted(signal);
             const failedRequest = metadataResults.find((result) => result.status === 'rejected');
             if (failedRequest) throw failedRequest.reason;
@@ -1293,6 +1273,16 @@ class TrackDownloader extends EventEmitter {
             job.tempDirId = `${job.trackId}-${job.jobId}`;
             job.metadata = trackMeta;
             job.downloadUrl = trackDownloadInfo.url;
+            const hosts = new Set();
+            job.mirrors = [];
+            if (URL.canParse(job.downloadUrl)) hosts.add(new URL(job.downloadUrl).host);
+            for (const url of Array.isArray(trackDownloadInfo.urls) ? trackDownloadInfo.urls : []) {
+                if (url === job.downloadUrl || !URL.canParse(url)) continue;
+                const mirror = new URL(url);
+                if (mirror.protocol !== 'https:' || hosts.has(mirror.host)) continue;
+                hosts.add(mirror.host);
+                job.mirrors.push(url);
+            }
             job.codec = trackDownloadInfo.codec;
             job.bitrate = trackDownloadInfo.bitrate;
             job.transport = trackDownloadInfo.transport;
@@ -1322,7 +1312,7 @@ class TrackDownloader extends EventEmitter {
         const retryDelayMs = options.auxiliaryRetryDelayMs ?? DEFAULT_PIPELINE_OPTIONS.auxiliaryRetryDelayMs;
         return resources.runAuxiliary(async () => {
             for (let attempt = 0; ; attempt++) {
-                throwIfAborted(signal);
+                await resources.waitForNetwork(signal);
                 const controller = new AbortController();
                 const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
                 const timer = setTimeout(() => controller.abort(new Error(`${label} request timed out`)), timeoutMs);
@@ -1332,7 +1322,8 @@ class TrackDownloader extends EventEmitter {
                 } catch (error) {
                     throwIfAborted(signal);
                     this.logger.warn(`Failed to fetch track ${label}`, { attempt: attempt + 1, error: error?.message });
-                    if (attempt >= retries) return;
+                    if (error?.status === 429) resources.pauseDownloads(error.retryAfterMs);
+                    if (error?.noRetry || attempt >= retries) return;
                 } finally {
                     clearTimeout(timer);
                 }
@@ -1342,7 +1333,7 @@ class TrackDownloader extends EventEmitter {
     }
 
     async fetchTrackLyrics(trackId, track, options = {}) {
-        const useSyncLyrics = store_js_1.getModSettings()?.downloader?.useSyncLyrics ?? true;
+        const useSyncLyrics = options.useSyncLyrics ?? store_js_1.getModSettings()?.downloader?.useSyncLyrics ?? true;
         if (!useSyncLyrics || !track?.lyricsInfo?.hasAvailableSyncLyrics) return;
         return this.fetchOptionalAsset((signal) => this.tracksAPI.getSyncLyrics(trackId, { signal }), 'lyrics', options);
     }
@@ -1350,6 +1341,7 @@ class TrackDownloader extends EventEmitter {
     async fetchAndSaveTrackCover(track, tempDir, options = {}) {
         const coverMetrics = {
             coverBytes: 0,
+            coverCodec: null,
             coverFetchMs: 0,
             coverWriteMs: 0,
             coverSaved: false,
@@ -1363,6 +1355,7 @@ class TrackDownloader extends EventEmitter {
         if (coverBuffer) {
             throwIfAborted(options.signal);
             coverMetrics.coverBytes = coverBuffer.length;
+            coverMetrics.coverCodec = coverBuffer.length >= 3 && coverBuffer.readUIntBE(0, 3) === 0xffd8ff ? 'copy' : 'mjpeg';
             const coverWriteStartedAt = Date.now();
             await fs.writeFile(path.join(tempDir, '400x400.jpg'), coverBuffer);
             coverMetrics.coverWriteMs = Date.now() - coverWriteStartedAt;
@@ -1373,95 +1366,185 @@ class TrackDownloader extends EventEmitter {
         return coverMetrics;
     }
 
-    async processDownloadJob(job, { signal, metrics, reporter, ffmpegStage, waitFor, resources, options }) {
-        throwIfAborted(signal);
-        if (!job.downloadResult?.success) {
-            resources.setJobBytes(job, 0);
-            await waitFor(resources.waitForDownload(signal));
+    fetchJobAssets(job, options) {
+        const startedAt = Date.now();
+        const lyrics = this.fetchTrackLyrics(job.trackId, job.metadata, options).finally(() => {
+            job.metrics.lyricsMs = Date.now() - startedAt;
+        });
+        return Promise.allSettled([this.fetchAndSaveTrackCover(job.metadata, job.tempDir, options), lyrics]);
+    }
+
+    async downloadWithMirror(job, data, signal, transfer) {
+        const { resources } = job;
+        const controller = new AbortController();
+        const combined = AbortSignal.any([signal, controller.signal]);
+        const primaryFile = job.tempFile;
+        const mirrorFile = primaryFile + '.mirror';
+        let mirror, secondary;
+        const finish = (result) => {
+            if (result.success && mirror) controller.abort();
+            return result;
+        };
+        job.lastByteAt = Date.now();
+        job.sampleAt = job.lastByteAt;
+        job.sampleBytes = 0;
+        job.transferSize = undefined;
+        resources.tailCandidates.set(job, (slot, queueRate) => {
+            mirror = slot;
+            const idleMs = Date.now() - job.lastByteAt;
+            // Some file-info responses repeat one host. A fresh request can
+            // still finish while the original connection is stalled.
+            const alternate = job.mirrors.shift();
+            job.metrics.rescue = { idleMs, originalBytes: job.bufferedBytes ?? 0, sameHost: !alternate };
+            const source = { ...data, downloadURL: alternate ?? data.downloadURL };
+            const watch = data.transport === 'raw' ? resources.watchMirror(job, slot, queueRate, combined) : undefined;
+            secondary = this.downloadTrackFile(
+                source,
+                mirrorFile,
+                (_progress, _windowProgress, { downloadedBytes, totalBytes }) => resources.setJobBytes(slot, downloadedBytes, totalBytes),
+                { signal: combined, retrySignal: watch?.signal, beforeRetry: () => resources.waitForNetwork(combined) },
+            )
+                .finally(() => watch?.stop())
+                .then((result) => {
+                    if (result.error?.status === 429) resources.pauseDownloads(result.error.retryAfterMs);
+                    if (result.success && job.transferSize && result.metrics.downloadBytes !== job.transferSize) {
+                        return { success: false, error: new Error('Mirror content length mismatch') };
+                    }
+                    return finish(result);
+                });
+        });
+
+        let useMirror = false;
+        try {
+            const primary = finish(await transfer(undefined, combined));
+            if (!secondary) return primary;
+            if (primary.error?.status === 429) controller.abort();
+            const backup = await secondary;
+            useMirror = !primary.success && backup.success;
+            job.metrics.rescue.won = useMirror;
+            if (useMirror) {
+                job.tempFile = mirrorFile;
+                return backup;
+            }
+            return primary;
+        } finally {
+            resources.tailCandidates.delete(job);
+            if (mirror) {
+                controller.abort();
+                await Promise.allSettled([secondary]);
+                // Both streams are closed. A failed unlink is retried by normal temp directory cleanup.
+                await fs.rm(useMirror ? primaryFile : mirrorFile, { force: true }).catch(() => {});
+                resources.finishMirror(job, mirror, useMirror);
+            }
         }
-        const downloadStageStartedAt = Date.now();
+    }
+
+    async processDownloadJob(job, { signal, metrics, reporter, assetsStage, waitFor, resources, options }) {
+        throwIfAborted(signal);
+        const waitingAt = Date.now();
+        await waitFor(resources.waitForDownload(job, signal));
+        const startedAt = Date.now();
+        job.metrics.resourceWaitMs = (job.metrics.resourceWaitMs ?? 0) + startedAt - waitingAt;
         this.updateJobStatus(job, 'downloading', { stage: 'download', metrics });
 
         const data = this.getJobData(job);
-        job.outputFile = await this.getFinalTrackPath(data, job.fileExtension);
-        if (!job.outputFile) {
-            throw this.createNoRetryError(`Track download canceled: ${job.trackId}`);
-        }
-
+        job.outputFile ??= await this.getFinalTrackPath(data, job.fileExtension);
+        if (!job.outputFile) throw this.createNoRetryError(`Track download canceled: ${job.trackId}`);
         job.tempDir ??= await this.createTempDirPath(data);
-        if (!job.tempDir) {
-            throw new Error(`Failed to create temp directory for track: ${job.trackId}`);
-        }
+        if (!job.tempDir) throw new Error(`Failed to create temp directory for track: ${job.trackId}`);
 
         job.tempFile = path.join(job.tempDir, removeInvalidCharsFromFilename(`${job.trackId}.${job.codec}`));
         this.updateJobProgress(job, 'download', 0.05, reporter);
-
-        const auxiliaryOptions = { ...options, signal, resources };
-        job.lyricsPromise ??= (async () => {
-            const startedAt = Date.now();
-            try {
-                job.lyricsMeta = await this.fetchTrackLyrics(job.trackId, data.track, auxiliaryOptions);
-            } finally {
-                job.metrics.lyricsMs = Date.now() - startedAt;
-            }
-        })();
-        // Observe both promises immediately, and settle them before retry/cleanup.
-        const auxiliaryPromise = Promise.allSettled([this.fetchAndSaveTrackCover(data.track, job.tempDir, auxiliaryOptions), job.lyricsPromise]);
+        job.auxiliaryPromise ??= this.fetchJobAssets(job, { ...options, signal, resources });
 
         if (data.transport === 'encraw') {
             this.updateJobStatus(job, 'decrypting', { stage: 'download', metrics });
         }
 
-        if (!job.downloadResult?.success) {
-            resources.setJobBytes(job, 0);
-            job.metrics.downloadBytesCurrent = 0;
-            job.downloadResult = await this.downloadTrackFile(
+        let lastProgressAt = 0;
+        const transfer = (destination, transferSignal = signal) =>
+            this.downloadTrackFile(
                 data,
                 job.tempFile,
-                (progressRenderer, progressWindow, progressMetrics = {}) => {
-                    if (Number.isFinite(progressMetrics.downloadedBytes)) {
-                        job.metrics.downloadBytesCurrent = progressMetrics.downloadedBytes;
-                        job.metrics.contentLength = progressMetrics.totalBytes ?? job.metrics.contentLength;
-                        resources.setJobBytes(job, progressMetrics.downloadedBytes);
+                (progress, _windowProgress, { downloadedBytes, totalBytes } = {}) => {
+                    if (Number.isFinite(downloadedBytes)) {
+                        resources.setJobBytes(job, downloadedBytes, totalBytes);
                     }
-                    const downloadProgress = Math.min(Math.max(progressRenderer / 0.8, 0), 1);
-                    this.updateJobProgress(job, 'download', 0.05 + downloadProgress * 0.85, reporter);
+                    const now = Date.now();
+                    job.lastByteAt = now;
+                    job.transferSize = totalBytes;
+                    if (now - lastProgressAt < 150 && progress < 0.8) return;
+                    lastProgressAt = now;
+                    this.updateJobProgress(job, 'download', 0.05 + clamp(progress / 0.8, 0, 1) * 0.85, reporter);
                 },
-                { signal },
+                { signal: transferSignal, limitBytes: resources.limitBytes, destination },
             );
+        if (options.streamFlac && job.codec === 'flac-mp4' && !job.streamAttempted && (resources.streams ?? 0) < 2) {
+            job.streamAttempted = true;
+            resources.streams = (resources.streams ?? 0) + 1;
+            try {
+                const [cover, lyrics] = await waitFor(job.auxiliaryPromise);
+                if (cover.status === 'fulfilled' && lyrics.status === 'fulfilled') {
+                    await this.ffmpeg.writeTrackFile(data, job.outputFile, job.tempDir, job.tempFile, job.fileExtension, lyrics.value?.lrc, {
+                        signal,
+                        coverCodec: cover.value.coverCodec,
+                        streamTo: async (destination) => {
+                            job.downloadResult = await transfer(destination);
+                            if (!job.downloadResult.success) throw job.downloadResult.error;
+                        },
+                    });
+                    job.streamed = true;
+                }
+            } catch (error) {
+                throwIfAborted(signal);
+                if (job.downloadResult?.success === false) {
+                    resources.endTransfer(job);
+                    if (job.downloadResult.error?.status === 429) resources.pauseDownloads(job.downloadResult.error.retryAfterMs);
+                    throw job.downloadResult.error;
+                }
+                if (error.code && error.code !== 'EPIPE') throw error;
+                this.logger.warn('Streaming remux failed, falling back to a seekable input', { trackId: job.trackId, code: error.code });
+            } finally {
+                resources.streams--;
+            }
         }
-        const downloadResult = job.downloadResult;
-        const auxiliaryWaitStartedAt = Date.now();
-        const auxiliaryResults = await waitFor(auxiliaryPromise);
-        job.metrics.auxiliaryWaitMs = Date.now() - auxiliaryWaitStartedAt;
+        if (!job.streamed) {
+            const canRecover = options.recoverTail && !job.metrics.rescue && data.downloadURL.startsWith('https://');
+            job.downloadResult = canRecover ? await this.downloadWithMirror(job, data, signal, transfer) : await transfer();
+        }
+        const { success, error, metrics: audioMetrics } = job.downloadResult;
+        if (error?.status === 429) resources.pauseDownloads(error.retryAfterMs);
+        resources.endTransfer(job);
         throwIfAborted(signal);
-        const failedAsset = auxiliaryResults.find((result) => result.status === 'rejected');
-        if (failedAsset) throw failedAsset.reason;
-        const coverMetrics = auxiliaryResults[0].value;
-
-        job.metrics = {
-            ...job.metrics,
-            ...downloadResult.metrics,
-            ...coverMetrics,
-            downloadStageMs: Date.now() - downloadStageStartedAt,
-        };
-
-        if (!downloadResult.success) {
-            throw createDownloadError(job.trackId, downloadResult.error);
+        Object.assign(job.metrics, audioMetrics, { downloadStageMs: Date.now() - startedAt });
+        if (!success) {
+            const code = error?.cause?.code ?? error?.code;
+            if (options.recoverTail && job.mirrors?.length && ['ECONNRESET', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET'].includes(code)) {
+                job.downloadUrl = job.mirrors.shift();
+            }
+            throw createDownloadError(job.trackId, error);
         }
 
-        this.updateJobProgress(job, 'download', 1, reporter);
-        await waitFor(ffmpegStage.push(job));
+        const queuedAt = Date.now();
+        await waitFor(assetsStage.push(job));
+        job.metrics.assetsQueueWaitMs = Date.now() - queuedAt;
     }
 
-    async processFfmpegJob(job, { signal, metrics, reporter }) {
+    async processFfmpegJob(job, { signal, metrics, reporter, directTags, directFlacMp4 }) {
         throwIfAborted(signal);
         const ffmpegStartedAt = Date.now();
         this.updateJobStatus(job, 'ffmpeg', { stage: 'ffmpeg', metrics });
         this.updateJobProgress(job, 'ffmpeg', 0, reporter);
 
         try {
-            await this.ffmpeg.writeTrackFile(this.getJobData(job), job.outputFile, job.tempDir, job.tempFile, job.fileExtension, job.lyricsMeta?.lrc, { signal });
+            if (!job.streamed) {
+                await this.ffmpeg.writeTrackFile(this.getJobData(job), job.outputFile, job.tempDir, job.tempFile, job.fileExtension, job.lyricsMeta?.lrc, {
+                    signal,
+                    coverCodec: job.metrics.coverCodec,
+                    directTags,
+                    directFlacMp4,
+                });
+            }
         } finally {
             job.metrics = {
                 ...job.metrics,
@@ -1473,28 +1556,42 @@ class TrackDownloader extends EventEmitter {
         this.updateJobProgress(job, 'ffmpeg', 1, reporter);
         this.logger.info('Track downloaded', { trackId: job.trackId, outputFile: job.outputFile, metrics: job.metrics });
 
-        await this.cleanupJobTemp(job);
+        // Cleanup is bounded separately. Bytes stay reserved until the files
+        // have been removed, and runTrackPipeline awaits every cleanupPromise.
+        job.cleanupPromise = this.cleanupJobTemp(job);
+        await job.resources.scheduleCleanup(job.cleanupPromise);
     }
 
     async runTrackPipeline(trackIds, subDirName, callback, options = {}) {
         const pipelineOptions = this.createPipelineOptions(options);
-        const resources = new DownloadResources(pipelineOptions);
+        const resources = new DownloadResources(pipelineOptions, this.bandwidthClock);
+        const losslessBatch = trackIds.length > 1 && !pipelineOptions.useMP3;
+        resources.preferRaw = pipelineOptions.preferRaw ?? losslessBatch;
+        pipelineOptions.directFlacMp4 ??= losslessBatch;
+        pipelineOptions.recoverTail =
+            trackIds.length > pipelineOptions.downloadConcurrency &&
+            ['adaptive', 'maximum'].includes(pipelineOptions.concurrencyPreset) &&
+            !resources.limitBytes &&
+            !pipelineOptions.streamFlac;
+        const settings = store_js_1.getModSettings()?.downloader;
+        const outputRoot = pipelineOptions.outputDir ?? (settings?.useDefaultPath ? settings.defaultPath : undefined);
+        const normalizedSubDirName = subDirName ? removeInvalidCharsFromFilename(subDirName) : undefined;
+        const outputDir = outputRoot && normalizedSubDirName ? path.join(outputRoot, normalizedSubDirName) : outputRoot;
         const controller = pipelineOptions.signal ? null : new AbortController();
         pipelineOptions.signal = pipelineOptions.signal ?? controller.signal;
         if (controller) {
             this.activeAbortControllers.add(controller);
         }
 
-        const useMP3 = store_js_1.getModSettings()?.downloader?.useMP3 ?? false;
-        const normalizedSubDirName = subDirName ? removeInvalidCharsFromFilename(subDirName) : undefined;
+        const { useMP3 } = pipelineOptions;
 
         const jobs = trackIds.map((trackId, index) => ({
             jobId: `${index}:${trackId}`,
             trackId: `${trackId}`.split(':')[0],
             sourceTrackId: trackId,
             status: 'queued',
-            subDirName: normalizedSubDirName,
-            outputDir: pipelineOptions.outputDir,
+            subDirName: outputRoot ? undefined : normalizedSubDirName,
+            outputDir,
             retries: {},
             metrics: {},
             resources,
@@ -1511,14 +1608,15 @@ class TrackDownloader extends EventEmitter {
         this.createTrackMetaBatches(jobs);
         jobs.forEach((job) => this.updateJobProgress(job, 'metadata', 0, reporter));
 
-        const { metadataStage, downloadStage, ffmpegStage } = this.createPipelineStages({
+        const { metadataStage, downloadStage, assetsStage, ffmpegStage } = this.createPipelineStages({
             options: pipelineOptions,
             useMP3,
             downloadReporter: reporter,
             resources,
         });
-        const stages = [metadataStage, downloadStage, ffmpegStage];
-        const stopAdaptiveConcurrency = this.startAdaptiveConcurrency(stages, pipelineOptions, jobs);
+        const stages = [metadataStage, downloadStage, assetsStage, ffmpegStage];
+        const stopAdaptiveConcurrency = this.startAdaptiveConcurrency({ metadataStage, downloadStage, ffmpegStage }, pipelineOptions, resources);
+        const stopDownloads = startDownloadTuning(downloadStage, resources, pipelineOptions, TMP_PATH, metadataStage);
         const startedAt = performance.now();
         const cpuStartedAt = process.cpuUsage();
         const eventLoop = monitorEventLoopDelay({ resolution: 20 });
@@ -1526,18 +1624,29 @@ class TrackDownloader extends EventEmitter {
         let queueMetrics;
 
         try {
+            throwIfAborted(pipelineOptions.signal);
+            if (outputRoot && normalizedSubDirName && trackIds.length) await fs.mkdir(outputDir, { recursive: true });
+            await resources.refreshDiskSpace(fsSync.existsSync(TMP_PATH) ? TMP_PATH : path.dirname(TMP_PATH));
             for (const job of jobs) {
                 await metadataStage.push(job);
             }
 
             await metadataStage.onIdle();
             metadataStage.stopMetrics();
-            await downloadStage.onIdle();
+            if (pipelineOptions.recoverTail) await resources.drainDownloads(downloadStage, pipelineOptions.signal);
+            else await downloadStage.onIdle();
             downloadStage.stopMetrics();
+            await assetsStage.onIdle();
+            assetsStage.stopMetrics();
             await ffmpegStage.onIdle();
             ffmpegStage.stopMetrics();
         } finally {
             stopAdaptiveConcurrency();
+            try {
+                stopDownloads(!pipelineOptions.signal.aborted && jobs.every((job) => job.status === 'done'));
+            } catch (error) {
+                this.logger.warn('Failed to store download profile', { error: error.message });
+            }
             // Aborting push() can exit the producer loop while workers still
             // hold streams or files. Let them settle before removing inputs.
             await Promise.all(stages.map((stage) => stage.onIdle()));
@@ -1558,17 +1667,19 @@ class TrackDownloader extends EventEmitter {
                 'Track download benchmark ' +
                     JSON.stringify({
                         schemaVersion: 1,
-                        implementation: 'pipeline-v2',
+                        implementation: 'pipeline-v3',
                         playlistHash: createHash('sha256').update(JSON.stringify(trackIds)).digest('hex'),
                         elapsedMs: roundMetric(performance.now() - startedAt),
                         mainProcessCpuMs: roundMetric((cpu.user + cpu.system) / 1000),
                         eventLoopP99Ms: roundMetric(eventLoop.percentile(99) / 1e6),
                         eventLoopMaxMs: roundMetric(eventLoop.max / 1e6),
                         peakBufferedBytes: resources.peakBufferedBytes,
+                        transferredBytes: resources.transferredBytes,
+                        rateLimits: resources.rateLimits,
                         maxBufferedBytes: resources.maxBufferedBytes,
                         canceled: pipelineOptions.signal.aborted,
                         useMP3,
-                        useSyncLyrics: store_js_1.getModSettings()?.downloader?.useSyncLyrics ?? true,
+                        useSyncLyrics: pipelineOptions.useSyncLyrics,
                         concurrencyPreset: pipelineOptions.concurrencyPreset ?? store_js_1.getModSettings()?.downloader?.concurrencyPreset ?? 'adaptive',
                         ...queueMetrics,
                     }),
@@ -1727,7 +1838,10 @@ class TrackDownloader extends EventEmitter {
 
             const ffmpegStartedAt = Date.now();
             try {
-                await this.ffmpeg.writeTrackFile(data, finalTrackPath, tempDirPath, tempTrackPath, fileExtension, lyricsMeta?.lrc, options);
+                await this.ffmpeg.writeTrackFile(data, finalTrackPath, tempDirPath, tempTrackPath, fileExtension, lyricsMeta?.lrc, {
+                    ...options,
+                    coverCodec: coverMetrics.coverCodec,
+                });
             } finally {
                 trackMetrics.ffmpegMs = Date.now() - ffmpegStartedAt;
             }

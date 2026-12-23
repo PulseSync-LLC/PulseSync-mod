@@ -1,11 +1,15 @@
-import { defineSettingsSection } from '../types';
+import { defineSettingsSection, type SettingsSchemaContext } from '../types';
 
 const DOWNLOADER_PREFIX = 'modSettings.downloader.';
+const CONCURRENCY_PRESET_KEY = `${DOWNLOADER_PREFIX}concurrencyPreset`;
 const USE_MP3_KEY = `${DOWNLOADER_PREFIX}useMP3`;
 const USE_SYNC_LYRICS_KEY = `${DOWNLOADER_PREFIX}useSyncLyrics`;
 const ADD_M3U_KEY = `${DOWNLOADER_PREFIX}addM3UToPlaylists`;
 const USE_DEFAULT_PATH_KEY = `${DOWNLOADER_PREFIX}useDefaultPath`;
 const USE_CUSTOM_CACHE_PATH_KEY = `${DOWNLOADER_PREFIX}useCustomPathForSessionStorage`;
+
+const hideManualDownloadSettings = (context: SettingsSchemaContext) =>
+    context.getString(CONCURRENCY_PRESET_KEY) !== 'custom';
 
 export const playlistSchema = defineSettingsSection({
     title: 'Плейлисты',
@@ -25,27 +29,55 @@ export const downloaderSchema = defineSettingsSection({
     items: [
         {
             type: 'select',
-            key: `${DOWNLOADER_PREFIX}concurrencyPreset`,
+            key: CONCURRENCY_PRESET_KEY,
             defaultValue: 'adaptive',
-            title: 'Конкурентность загрузки',
+            title: 'Режим скачивания',
             options: [
                 {
                     value: 'minimal',
-                    label: 'Минимальная',
-                    description: 'Использует минимум ресурсов; (до ~50 мбит/с)',
+                    label: 'Минимальный',
+                    description: 'Скачивает до 4 треков одновременно, чтобы снизить нагрузку.',
                 },
                 {
                     value: 'adaptive',
-                    label: 'Адаптивная',
+                    label: 'Адаптивный',
                     description:
-                        'Рекомендуемый вариант. Автоматически подбирает потоки, в границах максимального и минимального пресета.',
+                        'Начинает с 24 загрузок, затем подбирает и запоминает оптимальное число для вашей сети.',
                 },
                 {
                     value: 'maximum',
-                    label: 'Максимальная',
-                    description: 'Использует максимум ресурсов. (до ~1 гбит/с)',
+                    label: 'Максимальный',
+                    description: 'Запускает больше загрузок сразу и снижает их число при ограничениях.',
+                },
+                {
+                    value: 'custom',
+                    label: 'Ручной',
+                    description: 'Вы задаёте число одновременных загрузок и общий лимит скорости.',
                 },
             ],
+        },
+        {
+            type: 'slider',
+            key: `${DOWNLOADER_PREFIX}downloadConcurrency`,
+            defaultValue: 24,
+            title: 'Одновременные загрузки',
+            description: 'Фиксированный лимит треков, которые можно скачивать одновременно.',
+            min: 1,
+            max: 96,
+            step: 1,
+            hiddenWhen: hideManualDownloadSettings,
+        },
+        {
+            type: 'slider',
+            key: `${DOWNLOADER_PREFIX}speedLimitMbps`,
+            defaultValue: 0,
+            title: 'Ограничение скорости скачивания',
+            description: 'Все загружаемые аудиофайлы делят этот лимит между собой.',
+            min: 0,
+            max: 2500,
+            step: 5,
+            valueLabel: (value) => (value === 0 ? 'Без ограничений' : `${value} Мбит/с`),
+            hiddenWhen: hideManualDownloadSettings,
         },
         {
             type: 'toggle',
