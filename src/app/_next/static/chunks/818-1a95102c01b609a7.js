@@ -521,32 +521,38 @@
                                       : {}),
                               }
                             : void 0,
-                        pulseSyncInjectTrackMenuItems = (items) =>
-                            pulseSyncTrackContext
-                                ? (window.pulsesyncApi?.injectNativeSlotItems?.('trackContextMenu', items, {
-                                      eventDetail: pulseSyncTrackContext,
-                                      renderItem: ({ key, payload, activate }) => {
-                                          const label = String(payload?.label ?? '').trim(),
-                                              icon = String(payload?.icon ?? '').trim();
-                                          if (!label || !icon) return null;
-                                          return (0, pulseSyncMenuJsx.jsx)(
-                                              pulseSyncMenuItems.Dr,
-                                              {
-                                                  icon: (0, pulseSyncMenuJsx.jsx)(pulseSyncMenuIcons.I, {
-                                                      variant: icon,
-                                                      size: 'xxs',
-                                                  }),
-                                                  onClick: () => {
-                                                      (activate(), eD(!1));
-                                                  },
-                                                  children: label,
-                                                  'data-pulsesync-addon-menu-item': '',
-                                              },
-                                              key,
-                                          );
-                                      },
-                                  }) ?? items)
-                                : items;
+                        pulseSyncInjectTrackMenuItems = (items) => {
+                            if (!pulseSyncTrackContext) return items;
+                            const inject = window.pulsesyncApi?.injectNativeSlotItems;
+                            if (!inject) return items;
+                            const tools = {
+                                eventDetail: pulseSyncTrackContext,
+                                renderItem: ({ key, payload, activate }) => {
+                                    const label = String(payload?.label ?? '').trim(),
+                                        icon = String(payload?.icon ?? '').trim();
+                                    if (!label || !icon) return null;
+                                    return (0, pulseSyncMenuJsx.jsx)(
+                                        pulseSyncMenuItems.Dr,
+                                        {
+                                            icon: (0, pulseSyncMenuJsx.jsx)(pulseSyncMenuIcons.I, {
+                                                variant: icon,
+                                                size: 'xxs',
+                                            }),
+                                            onClick: () => {
+                                                (activate(), eD(!1));
+                                            },
+                                            children: label,
+                                            'data-pulsesync-addon-menu-item': '',
+                                        },
+                                        key,
+                                    );
+                                },
+                            };
+                            const addonItems = inject('trackContextMenu', items, tools) ?? items;
+                            return eT.isNonUserGenerated && eT.isAvailable && !e8.isOfflineModeEnabled
+                                ? (inject('listeningTrackContextMenu', addonItems, tools) ?? addonItems)
+                                : addonItems;
+                        };
                     // for PulseSync WebHost: END track context and native addon menu item rendering
                     return e8.isOfflineModeEnabled
                         ? (0, s.jsxs)(p.W1, {
