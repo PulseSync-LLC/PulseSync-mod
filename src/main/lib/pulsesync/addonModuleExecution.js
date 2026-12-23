@@ -18,7 +18,7 @@ class AddonModuleExecutionStore {
         this.generations = new Map();
     }
 
-    activate({ senderId, runtimeId, binding, descriptors, development = false, activationId = crypto.randomUUID() }) {
+    activate({ senderId, runtimeId, binding, descriptors, development = false, modManagedSessionKey, activationId = crypto.randomUUID() }) {
         if (!Number.isSafeInteger(senderId) || typeof runtimeId !== 'string' || !runtimeId || typeof binding !== 'string' || !binding || binding.length > 16384) {
             throw moduleError('access-denied');
         }
@@ -59,6 +59,7 @@ class AddonModuleExecutionStore {
             senderId,
             runtimeId,
             development,
+            modManagedSessionKey,
             binding,
             descriptors: Object.freeze(pins),
             worldId: this.allocateWorld(),

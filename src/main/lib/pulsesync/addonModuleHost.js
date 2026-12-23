@@ -5,6 +5,7 @@ const { AddonModuleExecutionStore, MODULE_IPC, moduleError } = require('./addonM
 const { verifyModuleToken, assertAddonBinding, sha256 } = require('./addonModuleTrust.js');
 const { resolveCanonicalAddon, validateCanonicalAddonCode } = require('./isolatedAddonExecution.js');
 
+const MODULE_STATUS_INTERVAL_MS = 30_000;
 const localFingerprint = (addon) => sha256(JSON.stringify([addon.id, addon.catalogAddonId, addon.code, addon.securityManifest, addon.localModules]));
 
 class AddonModuleHost {
@@ -13,6 +14,8 @@ class AddonModuleHost {
         this.pending = new Map();
         this.manager = null;
         this.webContents = null;
+        this.statusTimer = null;
+        this.checkingStatus = false;
         this.verifyToken = (token, type) => verifyModuleToken(token, type, trustedKeys);
     }
 
@@ -23,6 +26,12 @@ class AddonModuleHost {
         this.webContents = webContents;
         const reconcile = () => this.reconcile();
         const invalidate = () => this.invalidateAll();
+        const disconnected = () => {
+            for (const pending of this.pending.values()) this.cancelPending(pending);
+            for (const activation of this.store.active.values()) {
+                if (!activation.modManagedSessionKey && !activation.development) this.invalidate(activation);
+            }
+        };
         const revoked = (activationId) => {
             for (const pending of this.pending.values()) {
                 if (pending.activationId === activationId) this.cancelPending(pending);
@@ -42,7 +51,7 @@ class AddonModuleHost {
         };
         const detach = () => {
             manager.off('module-context-changed', reconcile);
-            manager.off('disconnected', invalidate);
+            manager.off('disconnected', disconnected);
             manager.off('module-revoked', revoked);
             webContents.off('did-start-navigation', navigation);
             webContents.off('did-navigate', reset);
@@ -50,7 +59,7 @@ class AddonModuleHost {
             webContents.off('destroyed', destroyed);
         };
         manager.on('module-context-changed', reconcile);
-        manager.on('disconnected', invalidate);
+        manager.on('disconnected', disconnected);
         manager.on('module-revoked', revoked);
         webContents.on('did-start-navigation', navigation);
         webContents.on('did-navigate', reset);
@@ -61,7 +70,11 @@ class AddonModuleHost {
 
     invalidate(activation) {
         this.store.invalidate(activation);
-        if (!activation.development) void this.manager?.requestAddonModule({ operation: 'dispose', activationId: activation.activationId }).catch(() => {});
+        if (activation.modManagedSessionKey) {
+            void this.manager?.requestModModuleLifecycle('dispose', { activationId: activation.activationId }).catch(() => {});
+        } else if (!activation.development) {
+            void this.manager?.requestAddonModule({ operation: 'dispose', activationId: activation.activationId }).catch(() => {});
+        }
         if (this.webContents && !this.webContents.isDestroyed()) {
             void this.webContents
                 .executeJavaScriptInIsolatedWorld(activation.worldId, [
@@ -74,8 +87,41 @@ class AddonModuleHost {
     }
 
     invalidateAll() {
+        clearTimeout(this.statusTimer);
+        this.statusTimer = null;
         for (const pending of this.pending.values()) this.cancelPending(pending);
         for (const activation of this.store.active.values()) this.invalidate(activation);
+    }
+
+    scheduleManagedStatusCheck() {
+        if (this.statusTimer || this.checkingStatus || ![...this.store.active.values()].some((activation) => activation.modManagedSessionKey)) return;
+        this.statusTimer = setTimeout(() => {
+            this.statusTimer = null;
+            void this.checkManagedStatus();
+        }, MODULE_STATUS_INTERVAL_MS);
+        this.statusTimer.unref();
+    }
+
+    async checkManagedStatus() {
+        const manager = this.manager;
+        const managed = [...this.store.active.values()].filter((activation) => activation.modManagedSessionKey);
+        if (!managed.length) return;
+        this.checkingStatus = true;
+        try {
+            const result = await manager.requestModModuleLifecycle('status', { activationIds: managed.map((activation) => activation.activationId) });
+            if (manager !== this.manager || result === undefined) return;
+            const invalidated = new Set(result?.invalidatedActivationIds);
+            for (const activation of managed) {
+                if ((!result || invalidated.has(activation.activationId)) && this.store.capabilities.get(activation.capability) === activation) {
+                    this.invalidate(activation);
+                }
+            }
+        } catch {
+            // A temporary connection failure does not revoke a running module.
+        } finally {
+            this.checkingStatus = false;
+            this.scheduleManagedStatusCheck();
+        }
     }
 
     cancelPending(pending) {
@@ -141,8 +187,12 @@ class AddonModuleHost {
             });
             return { activation, init: { descriptors: activation.descriptors, errors: {}, development: true } };
         }
+        let modManagedSessionKey;
         try {
-            const response = await manager.requestAddonModule({ operation: 'resolve', addonId: addon.id, activationId });
+            const response = await manager.requestAddonModule({ operation: 'resolve', addonId: addon.id, activationId, modManaged: true });
+            if (typeof response.modManagedSessionKey === 'string' && /^[a-f0-9]{64}$/.test(response.modManagedSessionKey)) {
+                modManagedSessionKey = response.modManagedSessionKey;
+            }
             assertPending();
             const binding = this.verifyToken(response.releaseBinding, 'ps-addon-release-binding+jwt');
             assertAddonBinding(addon, binding);
@@ -165,7 +215,9 @@ class AddonModuleHost {
                 binding: response.releaseBinding,
                 descriptors: resolution.descriptors,
                 activationId,
+                modManagedSessionKey,
             });
+            this.scheduleManagedStatusCheck();
             return {
                 activation,
                 init: {
@@ -174,7 +226,11 @@ class AddonModuleHost {
                 },
             };
         } catch (error) {
-            void manager.requestAddonModule({ operation: 'dispose', activationId }).catch(() => {});
+            if (modManagedSessionKey) {
+                void manager.requestModModuleLifecycle('dispose', { activationId }).catch(() => {});
+            } else {
+                void manager.requestAddonModule({ operation: 'dispose', activationId }).catch(() => {});
+            }
             throw error;
         }
     }
@@ -230,6 +286,15 @@ class AddonModuleHost {
                     operation: payload.operation,
                     activationId: activation.activationId,
                     alias: payload.alias,
+                    ...(activation.modManagedSessionKey
+                        ? {
+                              modManaged: true,
+                              modManagedSessionKey: activation.modManagedSessionKey,
+                              addonId: activation.runtimeId,
+                              versionId: descriptor.versionId,
+                              sha256: descriptor.sha256,
+                          }
+                        : {}),
                 });
                 this.assertCurrent(activation);
                 const approval = this.verifyToken(response.approval, 'ps-addon-module-approval+jwt');

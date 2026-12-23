@@ -19,6 +19,7 @@ const { mergeWithSystem, isSystemId, sanitizeId: sanitizeIdFromSystem } = requir
 
 const USER_VALIDATION_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 const USER_VALIDATION_RETRY_DELAY_MS = 60 * 1000;
+const MOD_MODULE_LIFECYCLE_URL = 'https://ru-node-1.pulsesync.dev/extensions/modules/runtime/mod/';
 const ADDON_RECOVERY_STORE_KEY = 'pulsesyncAddonRecovery';
 const LEGACY_RECOVERY_MAX_JOURNAL = 128;
 const LEGACY_RECOVERY_MAX_AGE_MS = 60 * 1000;
@@ -951,6 +952,7 @@ class PulseSyncManager extends EventEmitter {
         });
 
         this.socket.on('AUTH_STATUS', async (payload) => {
+            if (payload?.pending === true) return;
             if (this.legacyPremiumTimer) {
                 clearTimeout(this.legacyPremiumTimer);
                 this.legacyPremiumTimer = null;
@@ -1322,6 +1324,26 @@ class PulseSyncManager extends EventEmitter {
         };
     }
 
+    async requestModModuleLifecycle(operation, body) {
+        const tokenData = store_js_1.get(store_js_2.StoreKeys.USER_VALIDATION_TOKEN);
+        if (!this.userValidationTokenValidated || !tokenData?.token || tokenData.expiresAt <= Date.now()) return null;
+        const revision = this.userValidationRevision;
+        const response = await fetch(new URL(operation, MOD_MODULE_LIFECYCLE_URL), {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${tokenData.token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            redirect: 'error',
+            signal: AbortSignal.timeout(5000),
+        });
+        const data = response.ok ? await response.json() : null;
+        if (revision !== this.userValidationRevision) return undefined;
+        if ([401, 403, 404].includes(response.status)) return null;
+        if (!response.ok || (operation === 'status' && !Array.isArray(data?.invalidatedActivationIds))) {
+            throw new Error(`PulseSync module ${operation} failed (HTTP ${response.status})`);
+        }
+        return data;
+    }
+
     async requestAddonModule(payload) {
         if (!this.isAuthorized || !this.socket?.connected) throw new Error('PulseSync modules: access-denied');
         let transportToken;
@@ -1332,13 +1354,15 @@ class PulseSyncManager extends EventEmitter {
         }
         if (!/^[a-f0-9]{64}$/.test(transportToken)) throw new Error('PulseSync modules: access-denied');
         const socket = this.socket;
+        const socketId = socket.id;
+        const isCurrentConnection = () => this.socket === socket && socket.connected && socket.id === socketId;
         const deadline = Date.now() + 20000;
         const response = await socket
             .timeout(Math.max(1, deadline - Date.now()))
             .emitWithAck('ADDON_MODULE_REQUEST', { ...payload, transportToken, deadline })
             .catch(() => {
-                if (payload.operation !== 'dispose') this.emit('module-revoked', payload.activationId);
-                if (payload.operation !== 'dispose' && socket.connected) {
+                if (payload.operation !== 'dispose' && (!payload.modManaged || isCurrentConnection())) this.emit('module-revoked', payload.activationId);
+                if (payload.operation !== 'dispose' && isCurrentConnection()) {
                     void socket
                         .timeout(20000)
                         .emitWithAck('ADDON_MODULE_REQUEST', { operation: 'dispose', activationId: payload.activationId, transportToken, deadline: Date.now() + 20000 })
@@ -1346,8 +1370,8 @@ class PulseSyncManager extends EventEmitter {
                 }
                 throw new Error('PulseSync modules: unavailable');
             });
-        if (!this.isAuthorized || this.socket !== socket || !socket.connected || Date.now() >= deadline) {
-            if (payload.operation !== 'dispose') {
+        if (!this.isAuthorized || !isCurrentConnection() || Date.now() >= deadline) {
+            if (payload.operation !== 'dispose' && (!payload.modManaged || isCurrentConnection())) {
                 this.emit('module-revoked', payload.activationId);
                 void this.requestAddonModule({ operation: 'dispose', activationId: payload.activationId }).catch(() => {});
             }
