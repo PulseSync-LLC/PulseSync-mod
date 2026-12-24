@@ -89,8 +89,6 @@ let isPlayerReady = false;
 let downloadQueue = Promise.resolve();
 let isGlobalShortcutsRecordingActive = false;
 let toastOperationNonce = 0;
-let isLastFmStartupAuthProbeHandled = false;
-let pendingLastFmStartupAuthErrorToast = false;
 let unsubscribePulseSyncValidationConnectionError = null;
 let unsubscribeYaspAudioFormatChanged = null;
 let unsubscribeWasapiExclusiveOutputStateChanged = null;
@@ -273,7 +271,6 @@ const handleApplicationEvents = (window) => {
     ipcRegistry?.dispose();
     ipcRegistry = createIpcEventRegistry(window);
     window.once('closed', ipcRegistry.dispose);
-    let isApplicationInitFinished = false;
     let applicationInitFinishedAt = 0;
     const updateBackgroundThrottling = () => {
         // Keep the window unthrottled until the initial load finishes, even when starting in the tray.
@@ -767,29 +764,7 @@ const handleApplicationEvents = (window) => {
         void sendFeaturesMetric(buildLastFmScrobblingStatePatch());
     });
 
-    ipcRegistry.handle('scrobble-lastfm-get-user', () => {
-        const lastFmScrobbler = getLastFmScrobbler();
-        const isStartupAuthProbe = !isLastFmStartupAuthProbeHandled;
-        const hasStoredSession = lastFmScrobbler.isLoggedIn();
-        isLastFmStartupAuthProbeHandled = true;
-
-        return lastFmScrobbler.api.getUserInfo().catch((error) => {
-            if (!isStartupAuthProbe || !hasStoredSession || error?.status !== 403) {
-                throw error;
-            }
-
-            if (isApplicationInitFinished) {
-                sendBasicToastCreate(window, 'lastFmStartupAuthError', 'Не удалось авторизоваться в LastFM. Подробнее на странице настроек скробблинга', 'Ясно');
-            } else {
-                pendingLastFmStartupAuthErrorToast = true;
-            }
-
-            return undefined;
-        });
-    });
-    ipcRegistry.handle('scrobble-lastfm-get-current-playing-track', (event, user) => {
-        return scrobbleManager_js_1.scrobblerManager.getScrobblerByType('Last.fm').api.getCurrentPlayingTrack(user);
-    });
+    ipcRegistry.handle('scrobble-lastfm-get-user', () => getLastFmScrobbler().getUserInfo());
     ipcRegistry.handle('openConfigFile', async () => {
         return await electron_1.shell.openPath(electron_1.app.getPath('userData') + '/config.json');
     });
@@ -1008,7 +983,6 @@ const handleApplicationEvents = (window) => {
         validationNotificationsReady = false;
         validationErrorToastPending = pulseSyncManager.userValidationConnectionError;
         clearTimeout(startupPlaybackTimer);
-        isApplicationInitFinished = Date.now() - applicationInitFinishedAt < 3000;
 
         (0, pulseSyncManager_js_1.readyEvent)();
         (0, deviceInfo_js_1.logHardwareInfo)();
@@ -1134,7 +1108,6 @@ const handleApplicationEvents = (window) => {
     ipcRegistry.on(events_js_1.Events.APPLICATION_INIT_FINISHED, () => {
         eventsLogger.info('Event received', events_js_1.Events.APPLICATION_INIT_FINISHED);
 
-        isApplicationInitFinished = true;
         applicationInitFinishedAt = Date.now();
         updateBackgroundThrottling();
         validationNotificationsReady = true;
@@ -1148,11 +1121,6 @@ const handleApplicationEvents = (window) => {
                 `Аддон «${recoveryNotice.name}» заблокирован после сбоя запуска. Повторить запуск можно на странице «Аддоны» в PulseSync.`,
                 'Ясно',
             );
-        }
-
-        if (pendingLastFmStartupAuthErrorToast) {
-            pendingLastFmStartupAuthErrorToast = false;
-            sendBasicToastCreate(window, 'lastFmStartupAuthError', 'Не удалось авторизоваться в LastFM. Подробнее на странице настроек скробблинга', 'Ясно');
         }
     });
     ipcRegistry.on(IpcChannel.APPLICATION_THEME, (event, theme) => {

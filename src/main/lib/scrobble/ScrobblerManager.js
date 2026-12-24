@@ -85,12 +85,6 @@ class ScrobblerManager {
             this.processPlayingState(playingState);
             return;
         }
-        if (sameTrack) {
-            for (const service of this.scrobblers) {
-                if (service.handleLikeState && service.isEnabled()) service.handleLikeState(playingState);
-            }
-        }
-
         if (sameTrack && samePlayingState) {
             const restarted = progress !== null && this.lastProcessedProgress !== null && progress < this.lastProcessedProgress;
             const restartedFromZero = progress === 0 && this.lastProcessedProgress && this.lastProcessedProgress > 0;

@@ -207,7 +207,6 @@ const init = () => {
             lastfm: {
                 enable: true,
                 fromYnison: false,
-                autoLike: false,
                 separatorType: 1,
             },
         },
@@ -275,7 +274,6 @@ const init = () => {
                 lastfm: {
                     enable: true,
                     fromYnison: false,
-                    autoLike: false,
                 },
             },
             true,
