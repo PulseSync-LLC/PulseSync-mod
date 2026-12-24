@@ -588,11 +588,26 @@ function getExperimentsDiff(oldFolder, newFolder) {
     return calculateArrayDiff(oldData, newData);
 }
 
+function normalizeRouteForComparison(route) {
+    if (typeof route !== 'string') return route;
+
+    // Compare only minified path parameters by position. Keep repeated references, query keys and bodies distinct.
+    const names = new Map();
+    return route.replace(/^[A-Z]+ [^?#\s]+/, (path) =>
+        path.replace(/\/:([A-Za-z_$])(?=\/|$)/g, (_, name) => {
+            if (!names.has(name)) names.set(name, names.size);
+            return `/:{${names.get(name)}}`;
+        }),
+    );
+}
+
 function getRoutesDiff(oldFolder, newFolder) {
     const oldData = readJson(path.join(oldFolder, 'simpleRoutes.json'));
     const newData = readJson(path.join(newFolder, 'simpleRoutes.json'));
 
-    return calculateObjectDiff(oldData, newData);
+    const diff = calculateObjectDiff(oldData, newData);
+    diff.changed = diff.changed.filter(({ oldValue, newValue }) => normalizeRouteForComparison(oldValue) !== normalizeRouteForComparison(newValue));
+    return diff;
 }
 
 function getPagesDiff(oldFolder, newFolder) {
@@ -676,11 +691,22 @@ function createMobxDiffItem(oldEntry, newEntry) {
     };
 }
 
+function getMobxDiffEntries(constructs) {
+    const entries = new Map();
+    for (const [key, value] of Object.entries(constructs)) {
+        // A named model can be bundled in multiple chunks. Keep distinct variants of the same model.
+        const name = isMinifiedMobxName(key) ? key : key.replace(/\s+\(\d+\)$/, '');
+        const signature = JSON.stringify([name, value]);
+        if (!entries.has(signature)) entries.set(signature, { key, name, value });
+    }
+    return entries;
+}
+
 function calculateMobxConstructsDiff(oldObj, newObj) {
-    const oldEntries = Object.entries(oldObj).map(([key, value]) => ({ key, value }));
-    const newEntries = Object.entries(newObj).map(([key, value]) => ({ key, value }));
-    const unmatchedOld = new Set(oldEntries);
-    const unmatchedNew = new Set(newEntries);
+    const oldEntries = getMobxDiffEntries(oldObj);
+    const newEntries = getMobxDiffEntries(newObj);
+    const unmatchedOld = new Set(oldEntries.values());
+    const unmatchedNew = new Set(newEntries.values());
     const matched = [];
 
     const match = (oldEntry, newEntry) => {
@@ -689,16 +715,16 @@ function calculateMobxConstructsDiff(oldObj, newObj) {
         matched.push([oldEntry, newEntry]);
     };
 
-    // Preserve exact identities first, including duplicate structures.
-    for (const oldEntry of oldEntries) {
-        const newEntry = newEntries.find((entry) => entry.key === oldEntry.key && JSON.stringify(entry.value) === JSON.stringify(oldEntry.value));
+    // Chunk order and the numeric suffix of a variant can change between builds.
+    for (const [signature, oldEntry] of oldEntries) {
+        const newEntry = newEntries.get(signature);
         if (newEntry) match(oldEntry, newEntry);
     }
 
     // Semantic names are stable enough to survive structural changes; short minified names are not.
     for (const oldEntry of [...unmatchedOld]) {
         if (isMinifiedMobxName(oldEntry.key)) continue;
-        const newEntry = [...unmatchedNew].find((entry) => entry.key === oldEntry.key);
+        const newEntry = [...unmatchedNew].find((entry) => entry.name === oldEntry.name);
         if (newEntry) match(oldEntry, newEntry);
     }
 

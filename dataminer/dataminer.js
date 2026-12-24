@@ -422,22 +422,19 @@ function getObjectExpressionKeys(node) {
         .filter(Boolean);
 }
 
-function getReturnedObjectExpression(fnNode) {
-    if (!fnNode) return null;
-    if ((fnNode.type === 'ArrowFunctionExpression' || fnNode.type === 'FunctionExpression') && fnNode.body?.type === 'ObjectExpression') return fnNode.body;
+function extractKeysFromMobxCallback(callback) {
+    if (!callback || (!callback.isArrowFunctionExpression() && !callback.isFunctionExpression())) return [];
 
-    if ((fnNode.type === 'ArrowFunctionExpression' || fnNode.type === 'FunctionExpression') && fnNode.body?.type === 'BlockStatement') {
-        for (const statement of fnNode.body.body) {
-            if (statement.type === 'ReturnStatement' && statement.argument?.type === 'ObjectExpression') return statement.argument;
-        }
-    }
+    const body = callback.node.body;
+    if (body.type !== 'BlockStatement') return getObjectExpressionKeys(body);
 
-    return null;
-}
+    const returned = body.body.find((statement) => statement.type === 'ReturnStatement')?.argument;
+    if (returned?.type !== 'Identifier') return getObjectExpressionKeys(returned);
 
-function extractKeysFromMobxCallback(argNode) {
-    const returnedObject = getReturnedObjectExpression(argNode);
-    return getObjectExpressionKeys(returnedObject);
+    // Self-referencing views and actions often return a local object instead of an inline literal.
+    const binding = callback.scope.getOwnBinding(returned.name);
+    if (!binding?.constant || !binding.path.isVariableDeclarator() || binding.path.node.id.type !== 'Identifier') return [];
+    return getObjectExpressionKeys(binding.path.node.init);
 }
 
 function normalizeIconSize(size) {
@@ -560,24 +557,22 @@ function extractIconUsageFromJsxElement(node, position) {
     return createIconUsage(variantNode, sizeNode, position);
 }
 
-function getMobxChainSteps(node) {
+function getMobxChainSteps(callPath) {
+    const node = callPath?.node;
     if (!node || node.type !== 'CallExpression' || node.callee?.type !== 'MemberExpression') return [];
 
     const method = getMemberPropertyName(node.callee);
 
     if (method === 'compose') {
-        return getMobxChainSteps(node.arguments?.[0]);
+        return getMobxChainSteps(callPath.get('arguments')[0]);
     }
 
-    const chain = getMobxChainSteps(node.callee.object);
-    if (MOBX_CHAIN_METHODS.has(method)) chain.push({ method, args: node.arguments, node });
+    const chain = node.callee.object.type === 'CallExpression' ? getMobxChainSteps(callPath.get('callee.object')) : [];
+    if (MOBX_CHAIN_METHODS.has(method)) chain.push({ method, args: node.arguments, callPath });
     return chain;
 }
 
 function isTopLevelMobxChainCall(callPath) {
-    const steps = getMobxChainSteps(callPath.node);
-    if (!steps.length) return false;
-
     const parent = callPath.parentPath;
     const grandParent = parent?.parentPath;
     if (
@@ -609,9 +604,9 @@ function getAssignedMobxName(callPath) {
 }
 
 function extractMobxConstruct(callPath, relPath) {
-    if (!isTopLevelMobxChainCall(callPath)) return null;
+    const steps = getMobxChainSteps(callPath);
+    if (!steps.length || !isTopLevelMobxChainCall(callPath)) return null;
 
-    const steps = getMobxChainSteps(callPath.node);
     const construct = {
         name: null,
         assignedName: getAssignedMobxName(callPath),
@@ -639,12 +634,8 @@ function extractMobxConstruct(callPath, relPath) {
             construct.props.push(...getObjectExpressionKeys(step.args?.[0]));
         }
 
-        if (step.method === 'views') {
-            construct.views.push(...extractKeysFromMobxCallback(step.args?.[0]));
-        }
-
-        if (step.method === 'actions') {
-            construct.actions.push(...extractKeysFromMobxCallback(step.args?.[0]));
+        if (step.method === 'views' || step.method === 'actions') {
+            construct[step.method].push(...extractKeysFromMobxCallback(step.callPath.get('arguments')[0]));
         }
 
         if (step.method === 'named') {
