@@ -646,11 +646,11 @@ export class IsolatedAddonRuntime {
                       ? [...request.args, this.addon.id]
                       : request.args
 
-            if (request.method === 'setNativeLyricsTimings') {
+            if (request.method === 'setNativeLyricsTimings' || request.method === 'setNativeLyricsOverride') {
                 args = [copyResourceData(request.args[0], 4 * 1024 * 1024), this.addon.id]
             }
 
-            if (request.method === 'clearNativeLyricsTimings') {
+            if (request.method === 'clearNativeLyricsTimings' || request.method === 'clearNativeLyricsOverride') {
                 args = [this.addon.id]
             }
 
@@ -1038,11 +1038,12 @@ export class IsolatedAddonRuntime {
         }
 
         this.runCleanup('native lyrics', () => {
-            const api = getPulseSyncApi(),
-                clear = api?.clearNativeLyricsTimings
+            const api = getPulseSyncApi()
 
-            if (typeof clear === 'function') {
-                Reflect.apply(clear, api, [this.addon.id])
+            for (const clear of [api?.clearNativeLyricsOverride, api?.clearNativeLyricsTimings]) {
+                if (typeof clear === 'function') {
+                    Reflect.apply(clear, api, [this.addon.id])
+                }
             }
         })
         this.runCleanup('metadata overrides', () => {

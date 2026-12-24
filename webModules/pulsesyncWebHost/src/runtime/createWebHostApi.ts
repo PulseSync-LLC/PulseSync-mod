@@ -33,6 +33,14 @@ export function createWebHostApi(): PulseSyncWebHostApi {
             }
 
             if (
+                ['setNativeLyricsOverride', 'clearNativeLyricsOverride'].every(
+                    method => typeof api?.[method] === 'function',
+                )
+            ) {
+                capabilities.push('native-lyrics-overrides-v1')
+            }
+
+            if (
                 [
                     'getFullscreenPlayerSnapshot',
                     'onFullscreenPlayerChange',

@@ -23,6 +23,7 @@ import type {
     LocalTracksApi,
 } from '@pulsesync/yamusic-types'
 
+import type { NativeLyricsOverride } from '../../shared/nativeLyrics'
 import type { ModSettingValue } from './runtime/addonModSettings'
 import type { NativeLyricsResult, PulseSyncResourceReadTarget } from '../../pulsesyncRuntime/src/features/resourceReads'
 export type PulseSyncResourcesApi = ResourceHooksApi & {
@@ -33,7 +34,11 @@ export type PulseSyncResourcesApi = ResourceHooksApi & {
 
 export type Cleanup = () => void
 export type PulseSyncApi = Record<string, unknown>
-export type PulseSyncWebHostClient = PulseSyncWebHostApiV1 & DownloadsClient
+export type PulseSyncWebHostClient = PulseSyncWebHostApiV1 &
+    DownloadsClient & {
+        setNativeLyricsOverride?: (lyrics: NativeLyricsOverride) => Promise<boolean>
+        clearNativeLyricsOverride?: () => Promise<boolean>
+    }
 
 export type PulseSyncAddonIdentity = {
     id: string
@@ -273,7 +278,10 @@ export type PulseSyncAddonApi = {
     readonly client: PulseSyncWebHostClient
     readonly pulsesyncApi: PulseSyncWebHostClient
     readonly player: PulseSyncPlayerApiV1
-    readonly nativeLyrics: NativeLyricsApi
+    readonly nativeLyrics: NativeLyricsApi & {
+        setLyrics?: (lyrics: NativeLyricsOverride) => Promise<boolean>
+        clearLyrics?: () => Promise<boolean>
+    }
     readonly fullscreenPlayer: FullscreenPlayerApi
     readonly localTracks: LocalTracksApi
     readonly downloads: DownloadsApi

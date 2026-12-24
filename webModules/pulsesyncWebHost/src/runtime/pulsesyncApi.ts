@@ -38,10 +38,11 @@ export function createAddonApi(
         'abort',
         () => {
             const api = getPulseSyncApi()
-            const clearLyrics = api?.clearNativeLyricsTimings
 
-            if (typeof clearLyrics === 'function') {
-                Reflect.apply(clearLyrics, api, [identity.id])
+            for (const clear of [api?.clearNativeLyricsOverride, api?.clearNativeLyricsTimings]) {
+                if (typeof clear === 'function') {
+                    Reflect.apply(clear, api, [identity.id])
+                }
             }
 
             const clearDownloads = api?.clearTrackDownloads

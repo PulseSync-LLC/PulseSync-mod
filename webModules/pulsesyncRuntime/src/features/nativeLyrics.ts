@@ -10,7 +10,9 @@ import {
     observeNativePlayer,
     type NativePlayerRoot,
 } from './nativePlayer';
+import type { NativeLyricsOverride } from '../../../shared/nativeLyrics';
 import { getPlayerSnapshot } from './addonCapabilities';
+import { getPlayerInstance } from '../core/values';
 
 type RowPatch = {
     row: Record<string, any>;
@@ -26,6 +28,17 @@ type Lease = {
 };
 
 const leases = new Map<string, Lease>();
+
+type OverrideLease = {
+    owner: string;
+    trackId: string;
+    root: NativePlayerRoot;
+    model: Record<string, any>;
+    unsubscribe?: () => void;
+    dispose: () => void;
+};
+
+let override: OverrideLease | undefined;
 let revision = 0;
 let previousKey = '';
 let previousModel: WeakRef<Record<string, any>> | undefined;
@@ -35,6 +48,11 @@ const ms = (seconds: unknown): number | null =>
 export function getNativeLyricsSnapshot(): NativeLyricsSnapshot {
     const root = getNativePlayerRoot(),
         model = root?.store.fullscreenPlayer?.syncLyrics;
+
+    if (override && (override.root !== root || override.model !== model || !model?.addonLyricsBackup)) {
+        override.dispose();
+    }
+
     const trackId = model?.currentTrackId == null ? null : String(model.currentTrackId);
 
     for (const [owner, lease] of leases) {
@@ -91,6 +109,169 @@ function ownerKey(owner: unknown) {
     }
 
     return owner;
+}
+
+function currentTrackId() {
+    return String(getPlayerSnapshot().track?.id ?? '');
+}
+
+function releaseOverride(lease: OverrideLease, resume: boolean) {
+    if (override !== lease) {
+        return false;
+    }
+
+    override = undefined;
+    lease.unsubscribe?.();
+    lease.root.cleanups.delete(lease.dispose);
+
+    if (lease.root.adapter.isAlive(lease.model) && lease.model.addonLyricsBackup) {
+        lease.model.clearAddonLyrics(resume && currentTrackId() === lease.trackId);
+    }
+
+    notifyNativePlayerChange();
+
+    return true;
+}
+
+export function clearNativeLyricsOverride(ownerId = 'global'): boolean {
+    const owner = ownerKey(ownerId);
+
+    return override?.owner === owner && releaseOverride(override, true);
+}
+
+function convertOverrideLines(lines: NativeLyricsOverride['lines']) {
+    let segments = 0;
+    let chars = 0;
+
+    return lines.map((line, index) => {
+        if (
+            !line ||
+            typeof line.text !== 'string' ||
+            !Number.isFinite(line.startMs) ||
+            line.startMs < 0 ||
+            (index > 0 && line.startMs <= lines[index - 1].startMs) ||
+            (line.words !== undefined && !Array.isArray(line.words))
+        ) {
+            throw new TypeError('Invalid addon lyric line');
+        }
+
+        const nextStart = lines[index + 1]?.startMs;
+        const end = line.endMs ?? nextStart;
+
+        if (
+            end !== undefined &&
+            (!Number.isFinite(end) || end < line.startMs || (nextStart !== undefined && end > nextStart))
+        ) {
+            throw new TypeError('Invalid addon lyric line end');
+        }
+
+        chars += line.text.length;
+        segments += line.words?.length ?? 0;
+
+        if (chars > 512 * 1024 || segments > 30_000) {
+            throw new RangeError('Addon lyrics are too large');
+        }
+
+        let previous = line.startMs;
+        const words = (line.words ?? []).map((word) => {
+            if (
+                !word ||
+                typeof word.text !== 'string' ||
+                !word.text.length ||
+                !Number.isFinite(word.startMs) ||
+                word.startMs < previous ||
+                (end !== undefined && word.startMs > end) ||
+                (word.endMs != null &&
+                    (!Number.isFinite(word.endMs) ||
+                        word.endMs < word.startMs ||
+                        (end !== undefined && word.endMs > end)))
+            ) {
+                throw new TypeError('Invalid addon lyric word');
+            }
+
+            previous = word.startMs;
+
+            return {
+                text: word.text,
+                fromSec: word.startMs / 1000,
+                toSec: word.endMs == null ? undefined : word.endMs / 1000,
+            };
+        });
+
+        if (words.length && words.map((word) => word.text).join('') !== line.text) {
+            throw new TypeError('Addon lyric words must match the line text');
+        }
+
+        return {
+            text: line.text,
+            fromSec: line.startMs / 1000,
+            toSec: end === undefined ? undefined : end / 1000,
+            words,
+        };
+    });
+}
+
+export function setNativeLyricsOverride(input: NativeLyricsOverride, ownerId = 'global'): boolean {
+    const owner = ownerKey(ownerId);
+
+    if (
+        !input ||
+        typeof input.trackId !== 'string' ||
+        !input.trackId ||
+        !Array.isArray(input.lines) ||
+        !input.lines.length ||
+        input.lines.length > 2000
+    ) {
+        throw new TypeError('Invalid addon lyrics');
+    }
+
+    const lines = convertOverrideLines(input.lines);
+    const root = getNativePlayerRoot();
+    const model = root?.store.fullscreenPlayer?.syncLyrics;
+
+    if (!root || typeof model?.setAddonLyrics !== 'function' || currentTrackId() !== input.trackId) {
+        return false;
+    }
+
+    getNativeLyricsSnapshot();
+
+    if (override && override.trackId !== input.trackId) {
+        override.dispose();
+    }
+
+    if ((override && override.owner !== owner) || [...leases.keys()].some((id) => id !== owner)) {
+        return false;
+    }
+
+    clearNativeLyricsTimings(owner);
+    model.setAddonLyrics(input.trackId, lines);
+
+    if (!override) {
+        const lease: OverrideLease = {
+            owner,
+            root,
+            model,
+            trackId: input.trackId,
+            dispose: () => releaseOverride(lease, false),
+        };
+
+        override = lease;
+        root.cleanups.add(lease.dispose);
+
+        const unsubscribe = getPlayerInstance()?.state?.queueState?.currentEntity?.onChange?.(() => {
+            if (currentTrackId() !== lease.trackId) {
+                lease.dispose();
+            }
+        });
+
+        if (typeof unsubscribe === 'function') {
+            lease.unsubscribe = unsubscribe;
+        }
+    }
+
+    notifyNativePlayerChange();
+
+    return true;
 }
 
 function same(a: unknown, b: unknown) {
@@ -173,6 +354,7 @@ export function setNativeLyricsTimings(input: NativeLyricsTimings, ownerId = 'gl
     if (
         !root ||
         !model ||
+        override ||
         snapshot.loadingState !== 'RESOLVE' ||
         snapshot.revision !== input.revision ||
         snapshot.trackId !== input.trackId ||

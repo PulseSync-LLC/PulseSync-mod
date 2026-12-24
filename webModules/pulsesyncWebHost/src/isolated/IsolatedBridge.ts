@@ -614,14 +614,12 @@ export class IsolatedBridge {
     }
 
     private callApi(method: string, args: unknown[]) {
-        if (
-            method === 'setMetadataOverrides' ||
-            method === 'setLibraryOverrides' ||
-            method === 'setNativeLyricsTimings'
-        ) {
+        const isLyricsWrite = method === 'setNativeLyricsTimings' || method === 'setNativeLyricsOverride'
+
+        if (method === 'setMetadataOverrides' || method === 'setLibraryOverrides' || isLyricsWrite) {
             try {
-                if (method === 'setLibraryOverrides' || method === 'setNativeLyricsTimings') {
-                    copyResourceData(args[0], method === 'setNativeLyricsTimings' ? 4 * 1024 * 1024 : undefined)
+                if (method === 'setLibraryOverrides' || isLyricsWrite) {
+                    copyResourceData(args[0], isLyricsWrite ? 4 * 1024 * 1024 : undefined)
                 } else {
                     assertMetadataSerializable(args[0])
                 }

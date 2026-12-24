@@ -154,9 +154,14 @@ export function createAddonClient(
                         lifetime?.throwIfAborted()
                     }
 
-                    if (property === 'setNativeLyricsTimings' || property === 'clearNativeLyricsTimings') {
+                    if (property === 'setNativeLyricsTimings' || property === 'setNativeLyricsOverride') {
                         lifetime?.throwIfAborted()
-                        args = property === 'setNativeLyricsTimings' ? [args[0], ownerId] : [ownerId]
+                        args = [args[0], ownerId]
+                    }
+
+                    if (property === 'clearNativeLyricsTimings' || property === 'clearNativeLyricsOverride') {
+                        lifetime?.throwIfAborted()
+                        args = [ownerId]
                     }
 
                     if (
@@ -262,6 +267,15 @@ export function createAddonNamespaces(
             onChange: listener => client.onNativeLyricsChange(listener),
             setTimings: timings => client.setNativeLyricsTimings(timings),
             clearTimings: () => client.clearNativeLyricsTimings(),
+            ...(typeof client.setNativeLyricsOverride === 'function' &&
+            typeof client.clearNativeLyricsOverride === 'function'
+                ? {
+                      setLyrics: async (
+                          lyrics: Parameters<NonNullable<PulseSyncAddonApi['nativeLyrics']['setLyrics']>>[0],
+                      ) => Boolean(await client.setNativeLyricsOverride?.(lyrics)),
+                      clearLyrics: async () => Boolean(await client.clearNativeLyricsOverride?.()),
+                  }
+                : {}),
         } satisfies PulseSyncAddonApi['nativeLyrics']),
         fullscreenPlayer: Object.freeze({
             getSnapshot: () => client.getFullscreenPlayerSnapshot(),

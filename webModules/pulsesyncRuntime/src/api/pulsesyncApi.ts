@@ -26,6 +26,8 @@ import {
     onNativeLyricsChange,
     setNativeLyricsTimings,
     clearNativeLyricsTimings,
+    setNativeLyricsOverride,
+    clearNativeLyricsOverride,
 } from '../features/nativeLyrics';
 import {
     getFullscreenPlayerSnapshot,
@@ -141,12 +143,19 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         return window.pulsesyncApi;
     }
 
-    const client: PublicPulseSyncApi & DownloadsClient & { navigate: typeof navigate } = {
+    const client: PublicPulseSyncApi &
+        DownloadsClient & {
+            navigate: typeof navigate;
+            setNativeLyricsOverride: typeof setNativeLyricsOverride;
+            clearNativeLyricsOverride: typeof clearNativeLyricsOverride;
+        } = {
         navigate,
         getNativeLyricsSnapshot,
         onNativeLyricsChange,
         setNativeLyricsTimings,
         clearNativeLyricsTimings,
+        setNativeLyricsOverride,
+        clearNativeLyricsOverride,
         getFullscreenPlayerSnapshot,
         onFullscreenPlayerChange,
         openFullscreenPlayer,

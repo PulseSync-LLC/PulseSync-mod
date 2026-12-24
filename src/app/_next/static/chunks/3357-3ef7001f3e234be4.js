@@ -12251,6 +12251,7 @@
                     .volatile(() => ({
                         requestToken: 0,
                         lrclibPreferenceCleanup: null,
+                        addonLyricsBackup: null,
                     }))
                     // for PulseSync: END lyrics request generation and preference subscription state
                     .views((e) => ({
@@ -12308,10 +12309,53 @@
                             reloadForLrclibPreference() {
                                 if (e.currentTrackId == null) return;
                                 const trackId = e.currentTrackId;
+                                // for PulseSync: BEGIN defer provider reload while an addon supplies lyrics
+                                if (e.addonLyricsBackup) {
+                                    e.addonLyricsBackup.reload = true;
+                                    return;
+                                }
+                                // for PulseSync: END defer provider reload while an addon supplies lyrics
                                 e.loadingState = V.G.IDLE;
                                 void e.getData(trackId);
                             },
                             // for PulseSync: END reload synchronized lyrics when provider preference changes
+                            // for PulseSync: BEGIN override synchronized lyrics for the active track
+                            setAddonLyrics(trackId, lines) {
+                                if (e.addonLyricsBackup && String(e.currentTrackId) !== trackId) e.clearAddonLyrics(false);
+                                if (!e.addonLyricsBackup) {
+                                    const sameTrack = String(e.currentTrackId) === trackId;
+                                    e.addonLyricsBackup = {
+                                        snapshot: sameTrack ? (0, D.dV)(e) : null,
+                                        reload: sameTrack && e.isLoading,
+                                    };
+                                }
+                                ++e.requestToken;
+                                e.currentTrackId = trackId;
+                                e.lines = (0, D.wg)(lines);
+                                e.major = null;
+                                e.writers = null;
+                                e.lyricId = null;
+                                e.externalLyricId = null;
+                                e.hasLyricsViewed = !0;
+                                e.loadingState = V.G.RESOLVE;
+                            },
+                            clearAddonLyrics(resume) {
+                                const backup = e.addonLyricsBackup;
+                                if (!backup) return;
+                                e.addonLyricsBackup = null;
+                                const trackId = e.currentTrackId;
+                                const previous = resume ? backup.snapshot : null;
+                                e.currentTrackId = previous?.currentTrackId ?? null;
+                                e.lines = previous?.lines ?? null;
+                                e.major = previous?.major ?? null;
+                                e.writers = previous?.writers ?? null;
+                                e.lyricId = previous?.lyricId ?? null;
+                                e.externalLyricId = previous?.externalLyricId ?? null;
+                                e.hasLyricsViewed = previous?.hasLyricsViewed ?? !1;
+                                e.loadingState = resume && !backup.reload ? previous?.loadingState ?? V.G.IDLE : V.G.IDLE;
+                                if (resume && trackId != null && (backup.reload || (e.isVisible && e.loadingState === V.G.IDLE))) void e.getData(trackId);
+                            },
+                            // for PulseSync: END override synchronized lyrics for the active track
                             setVisible() {
                                 e.isVisible = !0;
                             },
@@ -12336,6 +12380,12 @@
                                 // for PulseSync: BEGIN deduplicate synchronized lyric requests and assign a request generation
                                 let { tracksResource: i, modelActionsLogger: l } = (0, D._$)(e);
                                 if (!a || (e.isLoading && String(e.currentTrackId) === String(a))) return;
+                                // for PulseSync: BEGIN keep addon lyrics while the same track plays
+                                if (e.addonLyricsBackup) {
+                                    if (String(e.currentTrackId) === String(a)) return;
+                                    e.clearAddonLyrics(false);
+                                }
+                                // for PulseSync: END keep addon lyrics while the same track plays
                                 pulseSyncLrclib.setCurrentTrack(a);
                                 const requestToken = ++e.requestToken;
                                 let nativeError = new Error('Sync lyrics are not available');
