@@ -33,11 +33,11 @@ function loadMain(file, globals = {}) {
                 return {
                     default: class {
                         get() {
-                            return { key: 'dummy' };
+                            return { key: 'dummy', name: 'Listener' };
                         }
                     },
                 };
-            if (name.endsWith('LastFmApi')) return { LastFmApi: class {} };
+            if (name.endsWith('LastFmApi')) return loadMain('scrobble/services/lastfm/api/LastFmApi.js');
             if (name.includes('store')) return store;
             if (name === './yaspAudioFormat.js') return require('../../src/main/lib/yaspAudioFormat.js');
             if (['crypto', 'events'].includes(name)) return require(name);
@@ -61,7 +61,6 @@ const playback = (id, liked, status = 'playing') => ({
     isPlaying: status === 'playing',
     actionsStore: { isLiked: liked },
 });
-const remote = (name, loved) => ({ name, loved, artist: { name: 'artist' } });
 const drain = () => new Promise((resolve) => setImmediate(resolve));
 
 function setup() {
@@ -73,12 +72,22 @@ function setup() {
     const calls = [];
     const manager = new ScrobblerManager();
     const last = new LastFmScrobbler();
-    last.updateNowPlaying = async (track) => remote(track.title, '0');
-    last.sendScrobble = (track) => calls.push('last:' + track.id);
+    const methods = [];
+    last.api.request = async (method, params) => {
+        methods.push(method);
+        const result = { ignoredMessage: { code: '0' } };
+        if (method === 'track.updateNowPlaying') return { nowplaying: result };
+        if (method === 'track.scrobble') {
+            calls.push('last:' + params.track);
+            return { scrobbles: { scrobble: result } };
+        }
+        assert.fail('Unexpected Last.fm request: ' + method);
+    };
     manager.registerScrobbler(last, new PulseSyncScrobbler({ updateTrackInfo: (track) => calls.push('ps:' + track.id) }));
     return {
         manager,
         last,
+        methods,
         calls,
         advance: (seconds) => {
             now += seconds * 1000;
@@ -122,38 +131,31 @@ test('local end leaves remote playback intact, empty Ynison queue closes its own
     assert.equal(manager.currentTrackId, null);
 });
 
-test('like changes bypass the status throttle, serialize in-flight changes and skip repeats or absent flags', async () => {
-    const { manager, last, calls } = setup();
-    const pending = Promise.withResolvers();
-    last.api.like = (name) => {
-        calls.push('love:' + name);
-        return pending.promise;
+test('Last.fm uses only token and session requests for authentication and reads the stored username locally', async () => {
+    const { last, methods } = setup();
+    last.api.request = async (method, params) => {
+        methods.push(method);
+        if (method === 'auth.getToken') return { token: 'token' };
+        assert.equal(method, 'auth.getSession');
+        assert.equal(params.token, 'token');
+        return { session: { name: 'Listener', key: 'dummy' } };
     };
-    last.api.unlike = (name) => calls.push('unlove:' + name);
-    manager.processPlayingState(playback('A', false));
-    await drain();
-    for (const value of [true, true, undefined, '0', false]) manager.handlePlayingState(playback('A', value));
-    assert.deepEqual(calls, ['love:A']);
-    pending.resolve();
-    await drain();
-    manager.handlePlayingState(playback('A', false));
-    assert.deepEqual(calls, ['love:A', 'unlove:A']);
+
+    const token = await last.api.getToken();
+    const session = await last.api.getSession(token);
+    assert.deepEqual({ ...last.getUserInfo().user }, { name: session.name });
+    assert.deepEqual(methods, ['auth.getToken', 'auth.getSession']);
 });
 
-test('stale Last.fm replies and mismatches for the same artist cannot update another track', async () => {
-    const { manager, last, calls } = setup();
-    last.api.like = (name) => calls.push(name);
-    const pending = Promise.withResolvers();
-    last.updateNowPlaying = (track) => (track.id === 'A' ? pending.promise : Promise.resolve(remote('A', '0')));
-    manager.processPlayingState(playback('A', true));
-    manager.handlePlayingState(playback('B', true));
-    pending.resolve(remote('A', '0'));
+test('legacy autoLike and like changes leave Last.fm requests limited to now playing and scrobbling', async () => {
+    const { manager, methods, advance } = setup();
+    manager.processPlayingState(playback('A', false));
     await drain();
-    assert.deepEqual(calls, []);
-    clearTimeout(manager.debounceTimeout);
-    manager.processPlayingState(playback('B', true));
+    for (const liked of [true, true, undefined, '0', false]) manager.handlePlayingState(playback('A', liked));
+    advance(95);
+    manager.handlePlayingState(playback('A', false, 'ended'));
     await drain();
-    assert.deepEqual(calls, []);
+    assert.deepEqual(methods, ['track.updateNowPlaying', 'track.scrobble']);
 });
 
 function loadPlayerSignals() {
