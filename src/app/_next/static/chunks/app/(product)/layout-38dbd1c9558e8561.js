@@ -7395,7 +7395,7 @@
                         node[method](buffer);
                         return buffer;
                     };
-                    // Longer windows come from a silent analyser of their own, behind the loudness gain: the wave keeps its node and settings.
+                    // Tap the same pre-R128 signal for both window sizes without changing the wave analyser settings.
                     const addonAnalysers = new WeakMap();
                     const readTimeWindow = (size) => {
                         const graph = this.currentGraph;
@@ -7403,7 +7403,7 @@
                         if (!analysis) {
                             const node = graph.context.createAnalyser();
                             node.fftSize = 32768;
-                            graph.r128GainNode.connect(node);
+                            graph.analyserNode.connect(node);
                             analysis = { node, buffer: new Float32Array(node.fftSize) };
                             addonAnalysers.set(graph, analysis);
                         }
