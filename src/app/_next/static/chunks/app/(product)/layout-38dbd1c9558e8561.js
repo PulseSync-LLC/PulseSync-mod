@@ -7395,6 +7395,21 @@
                         node[method](buffer);
                         return buffer;
                     };
+                    // Longer windows come from a silent analyser of their own, behind the loudness gain: the wave keeps its node and settings.
+                    const addonAnalysers = new WeakMap();
+                    const readTimeWindow = (size) => {
+                        const graph = this.currentGraph;
+                        let analysis = addonAnalysers.get(graph);
+                        if (!analysis) {
+                            const node = graph.context.createAnalyser();
+                            node.fftSize = 32768;
+                            graph.r128GainNode.connect(node);
+                            analysis = { node, buffer: new Float32Array(node.fftSize) };
+                            addonAnalysers.set(graph, analysis);
+                        }
+                        analysis.node.getFloatTimeDomainData(analysis.buffer);
+                        return analysis.buffer.slice(-size);
+                    };
                     window.pulseSyncWebHost?.registerWaveAnalyser?.({
                         isAvailable: () => !!this.currentGraph?.analyserNode,
                         getProperties: () => {
@@ -7411,7 +7426,8 @@
                         getByteFrequencyData: () => readAnalyserData('getByteFrequencyData', Uint8Array, true),
                         getFloatFrequencyData: () => readAnalyserData('getFloatFrequencyData', Float32Array, true),
                         getByteTimeDomainData: () => readAnalyserData('getByteTimeDomainData', Uint8Array, false),
-                        getFloatTimeDomainData: () => readAnalyserData('getFloatTimeDomainData', Float32Array, false),
+                        getFloatTimeDomainData: (size) =>
+                            size > getAnalyserNode().fftSize ? readTimeWindow(size) : readAnalyserData('getFloatTimeDomainData', Float32Array, false),
                     });
                     // for PulseSync WebHost: END expose the current wave analyser to addons
                 }
