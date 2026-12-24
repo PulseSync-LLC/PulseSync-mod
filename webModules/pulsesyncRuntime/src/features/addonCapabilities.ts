@@ -55,9 +55,12 @@ function getCurrentTrack(): PulseSyncTrackMeta | null {
     return value && typeof value === 'object' ? cloneValue(value as PulseSyncTrackMeta) : null;
 }
 
-export function getPlayerSnapshot(): PulseSyncPlayerSnapshot {
+export function getPlayerSnapshot(): PulseSyncPlayerSnapshot & { sampledAt: number; playbackRate: number } {
     const player = getPlayerInstance();
     const progressValue = player?.state?.playerState?.progress?.value;
+    const sampledAt = performance.now();
+    const speed = player?.state?.playerState?.speed?.value;
+    const playbackRate = typeof speed === 'number' && Number.isFinite(speed) ? speed : 1;
     const progress =
         typeof progressValue === 'number'
             ? progressValue
@@ -70,6 +73,8 @@ export function getPlayerSnapshot(): PulseSyncPlayerSnapshot {
     return Object.freeze({
         status,
         isPlaying: status === 'playing',
+        sampledAt,
+        playbackRate,
         track,
         progress,
         duration: toFiniteNumber(track?.duration),
@@ -164,6 +169,7 @@ export function onPlayerSnapshotChange(listener: (snapshot: PulseSyncPlayerSnaps
     return subscribePlayer(emit, (player) => [
         player.state?.playerState?.status,
         player.state?.playerState?.progress,
+        player.state?.playerState?.speed,
         player.state?.playerState?.volume,
         player.state?.queueState?.currentEntity,
         player.state?.queueState?.repeat,

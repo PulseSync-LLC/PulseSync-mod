@@ -56,7 +56,8 @@ const readPropertyName = (node) => {
     if (!node || typeof node !== 'object') return null;
     const property = node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression' ? node.property : node;
     if (!property || typeof property !== 'object') return null;
-    if (property.type === 'Identifier') return property.name;
+    // In obj[key], key is a variable, not the literal name of a DOM property.
+    if (property.type === 'Identifier') return node.computed ? null : property.name;
     return readStaticString(property);
 };
 

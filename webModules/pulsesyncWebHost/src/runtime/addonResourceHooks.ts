@@ -5,6 +5,22 @@ export function createAddonResourceHooks(
     ownerId: string,
     lifetime: AbortSignal,
 ): PulseSyncResourcesApi {
+    async function readLyrics(
+        method: 'getNativeLyrics' | 'getNativeLyricsWithMetadata',
+        trackId: string,
+        format: string,
+    ) {
+        lifetime.throwIfAborted()
+
+        const api = getApi()
+
+        if (typeof api?.[method] !== 'function') {
+            throw new Error('Native lyrics API is unavailable')
+        }
+
+        return Reflect.apply(api[method], api, [trackId, format, lifetime])
+    }
+
     return Object.freeze({
         async read(target, request) {
             lifetime.throwIfAborted()
@@ -17,17 +33,8 @@ export function createAddonResourceHooks(
 
             return Reflect.apply(api.readResource, api, [target, request, lifetime])
         },
-        async getLyrics(trackId, format = 'LRC') {
-            lifetime.throwIfAborted()
-
-            const api = getApi()
-
-            if (typeof api?.getNativeLyrics !== 'function') {
-                throw new Error('Native lyrics API is unavailable')
-            }
-
-            return Reflect.apply(api.getNativeLyrics, api, [trackId, format, lifetime])
-        },
+        getLyrics: (trackId, format = 'LRC') => readLyrics('getNativeLyrics', trackId, format),
+        getLyricsWithMetadata: (trackId, format = 'LRC') => readLyrics('getNativeLyricsWithMetadata', trackId, format),
         async registerHook(target, hooks) {
             lifetime.throwIfAborted()
 

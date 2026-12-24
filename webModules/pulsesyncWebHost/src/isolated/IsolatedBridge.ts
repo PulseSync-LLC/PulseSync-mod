@@ -9,6 +9,7 @@ import { copyResourceData } from '../../../pulsesyncRuntime/src/features/resourc
 import type { PulseSyncAddonApi, PulseSyncApi, PulseSyncWebHostClient } from '../contracts'
 import type { PulseSyncPlayerSnapshot, PulseSyncQueueSnapshot, PulseSyncRouteSnapshot } from '@pulsesync/yamusic-types'
 import type { NativeLyricsSnapshot, FullscreenPlayerSnapshot, LocalTracksChange } from '@pulsesync/yamusic-types'
+import { MAX_MOD_SETTING_SUBSCRIPTIONS, isPublicModSetting, type ModSettingValue } from '../runtime/addonModSettings'
 import { createAddonAssets, createAddonIdentity, createAddonNamespaces } from '../runtime/addonResources'
 import { createAddonNet } from '../runtime/addonNet'
 import { createAddonLifecycle } from '../runtime/addonLifecycle'
@@ -186,6 +187,7 @@ export class IsolatedBridge {
     private readonly diagnosticQueue: DiagnosticEvent[] = []
     private diagnosticTimer = 0
     private readonly lifetime = new AbortController()
+    private readonly modSettingListeners = new Map<string, Set<(value: ModSettingValue | undefined) => void>>()
     private readonly settingsListeners = new Set<(value: Record<string, unknown>) => void>()
     private readonly currentTrackListeners = new Set<(track: Record<string, unknown> | null) => void>()
     private readonly pageEntityListeners = new Set<(snapshot: Record<string, unknown>) => void>()
@@ -320,6 +322,10 @@ export class IsolatedBridge {
                         ),
                     getLyrics: (trackId: string, format: 'LRC' | 'TEXT' = 'LRC') =>
                         this.callRequest('getLyrics', [trackId, format], 'resources') as Promise<string | null>,
+                    getLyricsWithMetadata: (trackId: string, format: 'LRC' | 'TEXT' = 'LRC') =>
+                        this.callRequest('getLyricsWithMetadata', [trackId, format], 'resources') as ReturnType<
+                            PulseSyncAddonApi['resources']['getLyricsWithMetadata']
+                        >,
                     registerHook: (target: PulseSyncResourceTarget, hooks: PulseSyncResourceHooks) =>
                         this.registerResourceHook(target, hooks),
                 },
@@ -331,6 +337,32 @@ export class IsolatedBridge {
             ...this.diagnostics.instrument(createAddonLifecycle(this.lifetime.signal), 'lifecycle', 'lifecycle'),
             settings: settingsStore,
             modSettings: Object.freeze({
+                onChange: (key: string, listener: (value: ModSettingValue | undefined) => void) => {
+                    if (!isPublicModSetting(key) || typeof listener !== 'function' || this.disposed) {
+                        return () => {}
+                    }
+
+                    let listeners = this.modSettingListeners.get(key)
+
+                    if (!listeners) {
+                        if (this.modSettingListeners.size >= MAX_MOD_SETTING_SUBSCRIPTIONS) {
+                            throw new RangeError('Too many mod setting subscriptions')
+                        }
+
+                        listeners = new Set()
+                        this.modSettingListeners.set(key, listeners)
+                    }
+
+                    const unsubscribe = this.subscribeEvent(key, listeners, listener)
+
+                    return () => {
+                        unsubscribe()
+
+                        if (!listeners.size && this.modSettingListeners.get(key) === listeners) {
+                            this.modSettingListeners.delete(key)
+                        }
+                    }
+                },
                 get: (key: string) =>
                     this.callRequest('get', [key], 'modSettings') as ReturnType<
                         PulseSyncAddonApi['modSettings']['get']
@@ -796,6 +828,16 @@ export class IsolatedBridge {
             return
         }
 
+        if (typeof message.type === 'string' && message.type.startsWith('modSettings.')) {
+            const { value } = message
+
+            if (value == null || typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
+                this.modSettingListeners.get(message.type)?.forEach(listener => listener(value))
+            }
+
+            return
+        }
+
         if (message.type === 'current-track-change') {
             const track =
                 message.value && typeof message.value === 'object' ? (message.value as Record<string, unknown>) : null
@@ -839,6 +881,15 @@ export class IsolatedBridge {
     }
 
     private readonly handleWindowError = (event: ErrorEvent) => {
+        // Chromium also delivers page-wide observer notifications to unrelated isolated worlds.
+        if (
+            event.error == null &&
+            (event.message === 'ResizeObserver loop completed with undelivered notifications.' ||
+                event.message === 'ResizeObserver loop limit exceeded')
+        ) {
+            return
+        }
+
         this.reportError('addon-execution-failed', event.error ?? new Error(event.message))
     }
 
@@ -885,6 +936,8 @@ export class IsolatedBridge {
         this.pendingCalls.clear()
         this.resourceHooks.clear()
         this.activeResourceCalls.clear()
+        this.modSettingListeners.forEach(listeners => listeners.clear())
+        this.modSettingListeners.clear()
         this.settingsListeners.clear()
         this.currentTrackListeners.clear()
         this.pageEntityListeners.clear()

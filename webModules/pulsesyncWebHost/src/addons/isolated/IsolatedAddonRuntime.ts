@@ -2,7 +2,12 @@ import { copyResourceData } from '../../../../pulsesyncRuntime/src/features/reso
 import { getPulseSyncApi, getPulseSyncClient } from '../../runtime/pulsesyncApi'
 import { scopeAddonCss } from './scopedStyle'
 import { createStorageHandler } from '../../runtime/addonStorage'
-import { readAddonModSetting } from '../../runtime/addonModSettings'
+import {
+    MAX_MOD_SETTING_SUBSCRIPTIONS,
+    isPublicModSetting,
+    readAddonModSetting,
+    subscribeAddonModSetting,
+} from '../../runtime/addonModSettings'
 import type { WebHostAddonAsset } from '../contracts'
 import { ISOLATED_ADDON_SCOPED_API_METHOD_SET } from './apiPolicy'
 import { createAddonDiagnosticConsole } from './addonDiagnostics'
@@ -340,7 +345,30 @@ export class IsolatedAddonRuntime {
 
         const message = parseEventDetail<{ event?: unknown; active?: unknown }>(event)
 
-        if (typeof message?.event !== 'string' || !(message.event in ISOLATED_SUBSCRIPTIONS)) {
+        if (isPublicModSetting(message?.event)) {
+            const key = message.event
+
+            this.subscriptionCleanups.get(key)?.()
+            this.subscriptionCleanups.delete(key)
+
+            if (
+                message.active === true &&
+                this.subscriptionCleanups.size <
+                    MAX_MOD_SETTING_SUBSCRIPTIONS + Object.keys(ISOLATED_SUBSCRIPTIONS).length
+            ) {
+                const cleanup = subscribeAddonModSetting(
+                    key,
+                    value => this.dispatch('event', { type: key, value }),
+                    this.resourceLifetime.signal,
+                )
+
+                this.subscriptionCleanups.set(key, cleanup)
+            }
+
+            return
+        }
+
+        if (typeof message?.event !== 'string' || !Object.hasOwn(ISOLATED_SUBSCRIPTIONS, message.event)) {
             return
         }
 
@@ -465,9 +493,14 @@ export class IsolatedAddonRuntime {
     }
 
     private handleResourceControl(method: string, args: unknown[]) {
-        if (method === 'read' || method === 'getLyrics') {
-            const api = getPulseSyncApi(),
-                handler = api?.[method === 'read' ? 'readResource' : 'getNativeLyrics']
+        if (method === 'read' || method === 'getLyrics' || method === 'getLyricsWithMetadata') {
+            const api = getPulseSyncApi()
+            const handler =
+                method === 'read'
+                    ? api?.readResource
+                    : method === 'getLyrics'
+                      ? api?.getNativeLyrics
+                      : api?.getNativeLyricsWithMetadata
 
             if (typeof handler !== 'function') {
                 throw new Error('Resource reads API is unavailable')
@@ -709,6 +742,10 @@ export class IsolatedAddonRuntime {
             )
             this.runtimeFailureTimestamps.push(now)
 
+            if (this.runtimeFailureTimestamps.length === 1) {
+                console.warn(`[PulseSync WebHost] ${this.addon.id}: ${failure.message}`, failure.stack ?? '')
+            }
+
             if (this.runtimeFailureTimestamps.length < RUNTIME_FAILURE_THRESHOLD) {
                 return
             }
@@ -827,6 +864,12 @@ export class IsolatedAddonRuntime {
                 status: this.destroyed ? 'cancelled' : 'completed',
             })
         } catch (error) {
+            if (this.destroyed) {
+                this.diagnostics.record({ operation: 'runtime.start', stage: 'lifecycle', status: 'cancelled' })
+
+                return
+            }
+
             const context = {
                 operation: 'runtime.start',
                 stage: 'lifecycle' as const,

@@ -236,7 +236,11 @@ function startAddon(addon: WebHostAsset) {
             dismissAddonFailure(addon.id)
             void reportRecoveryComplete(addon)
         },
-        error => handleAddonFailure(addon, runtime, getFailure(error)),
+        error => {
+            if (appliedAddons.get(addon.id)?.runtime === runtime) {
+                handleAddonFailure(addon, runtime, getFailure(error))
+            }
+        },
     )
 }
 

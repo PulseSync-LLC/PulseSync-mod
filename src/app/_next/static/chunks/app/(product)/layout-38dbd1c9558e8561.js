@@ -7384,26 +7384,44 @@
                         }));
                     // for PulseSync WebHost: BEGIN expose the current wave analyser to addons
                     this.currentGraph = this.graphs.find((graph) => graph.audioElement === e.value) ?? null;
-                    const getAnalyserNode = () => {
+                    // Both addon taps stay upstream of R128. Keep only scalar properties during track transitions.
+                    const maxTimeDomainSize = 32768;
+                    let lastProperties;
+                    const getProperties = () => {
                         const node = this.currentGraph?.analyserNode;
-                        if (!node) throw new Error('PulseSync Wave analyser is not ready');
-                        return node;
+                        if (!node) return lastProperties;
+                        lastProperties = {
+                            fftSize: node.fftSize,
+                            maxTimeDomainSize,
+                            r128Gain: this.currentGraph.r128GainNode.gain.value,
+                            frequencyBinCount: node.frequencyBinCount,
+                            minDecibels: node.minDecibels,
+                            maxDecibels: node.maxDecibels,
+                            smoothingTimeConstant: node.smoothingTimeConstant,
+                            sampleRate: node.context.sampleRate,
+                        };
+                        return lastProperties;
                     };
                     const readAnalyserData = (method, ArrayType, frequency) => {
-                        const node = getAnalyserNode();
+                        const node = this.currentGraph?.analyserNode;
+                        if (!node) {
+                            const size = frequency ? lastProperties?.frequencyBinCount : lastProperties?.fftSize;
+                            const silence = new ArrayType(size ?? 0);
+                            if (frequency && ArrayType === Float32Array) silence.fill(-Infinity);
+                            if (!frequency && ArrayType === Uint8Array) silence.fill(128);
+                            return silence;
+                        }
                         const buffer = new ArrayType(frequency ? node.frequencyBinCount : node.fftSize);
                         node[method](buffer);
                         return buffer;
                     };
-                    // Tap the same pre-R128 signal for both window sizes without changing the wave analyser settings.
                     const addonAnalysers = new WeakMap();
-                    const maxTimeDomainSize = 32768;
-                    const readTimeWindow = (size = getAnalyserNode().fftSize) => {
+                    const readTimeWindow = (size = this.currentGraph?.analyserNode?.fftSize ?? lastProperties?.fftSize ?? 0) => {
                         if (!Number.isInteger(size) || size < 0 || size > maxTimeDomainSize) {
                             throw new RangeError(`Expected an integer window size between 0 and ${maxTimeDomainSize}`);
                         }
-                        const wave = getAnalyserNode();
-                        if (size === 0) return new Float32Array(0);
+                        const wave = this.currentGraph?.analyserNode;
+                        if (!wave || size === 0) return new Float32Array(size);
                         if (size <= wave.fftSize) {
                             const samples = readAnalyserData('getFloatTimeDomainData', Float32Array, false);
                             return samples.length === size ? samples : samples.slice(-size);
@@ -7413,7 +7431,7 @@
                         if (!analysis) {
                             const node = graph.context.createAnalyser();
                             node.fftSize = maxTimeDomainSize;
-                            graph.analyserNode.connect(node);
+                            wave.connect(node);
                             analysis = { node, buffer: new Float32Array(node.fftSize) };
                             addonAnalysers.set(graph, analysis);
                         }
@@ -7422,18 +7440,7 @@
                     };
                     window.pulseSyncWebHost?.registerWaveAnalyser?.({
                         isAvailable: () => !!this.currentGraph?.analyserNode,
-                        getProperties: () => {
-                            const node = getAnalyserNode();
-                            return {
-                                fftSize: node.fftSize,
-                                maxTimeDomainSize,
-                                frequencyBinCount: node.frequencyBinCount,
-                                minDecibels: node.minDecibels,
-                                maxDecibels: node.maxDecibels,
-                                smoothingTimeConstant: node.smoothingTimeConstant,
-                                sampleRate: node.context.sampleRate,
-                            };
-                        },
+                        getProperties,
                         getByteFrequencyData: () => readAnalyserData('getByteFrequencyData', Uint8Array, true),
                         getFloatFrequencyData: () => readAnalyserData('getFloatFrequencyData', Float32Array, true),
                         getByteTimeDomainData: () => readAnalyserData('getByteTimeDomainData', Uint8Array, false),
@@ -16176,8 +16183,8 @@
                             }),
                         // for PulseSync: BEGIN register the native offline downloader for addon operations
                         (0, s.useEffect)(() => {
-                            const controller = q.tracksController;
-                            const tracks = q.store?.tracks;
+                            const controller = V.tracksController;
+                            const tracks = V.store?.tracks;
                             if (!controller || !tracks) return;
                             // for PulseSync: BEGIN register the current account local track catalog
                             const localRegistration =
@@ -16243,7 +16250,7 @@
                                 registration.cleanup?.();
                                 if (window.__pulseSyncPendingDownloadSource === registration) delete window.__pulseSyncPendingDownloadSource;
                             };
-                        }, [q.tracksController, q.store?.tracks, p.account.data.uid, p.hasPlus, p.isAuthorized, y.isOfflineModeEnabled]),
+                        }, [V.tracksController, V.store?.tracks, p.account.data.uid, p.hasPlus, p.isAuthorized, y.isOfflineModeEnabled]),
                         // for PulseSync: END register the native offline downloader for addon operations
                         (0, s.useEffect)(() => {
                             if (F) {

@@ -10,7 +10,7 @@ import {
 import { createAddonNet } from './addonNet'
 import { createAddonLifecycle } from './addonLifecycle'
 import { createAddonStorage, createStorageHandler } from './addonStorage'
-import { readAddonModSetting } from './addonModSettings'
+import { readAddonModSetting, subscribeAddonModSetting, type ModSettingValue } from './addonModSettings'
 
 export function getPulseSyncApi(): PulseSyncApi | undefined {
     return window.pulsesyncApi
@@ -101,6 +101,8 @@ export function createAddonApi(
 
                 return readAddonModSetting(key)
             },
+            onChange: (key: string, listener: (value: ModSettingValue | undefined) => void) =>
+                subscribeAddonModSetting(key, listener, lifetime),
         }),
         assets: createAddonAssets(identity.id, lifetime),
         net: createAddonNet(lifetime),

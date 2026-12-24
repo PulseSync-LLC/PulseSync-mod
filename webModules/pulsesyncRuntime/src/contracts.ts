@@ -55,6 +55,7 @@ export type PulseSyncApi = PublicPulseSyncApi &
         registerNativeResourceResolver: typeof import('./features/resourceReads').registerNativeResourceResolver;
         readResource: typeof import('./features/resourceReads').readResource;
         getNativeLyrics: typeof import('./features/resourceReads').getNativeLyrics;
+        getNativeLyricsWithMetadata: typeof import('./features/resourceReads').getNativeLyricsWithMetadata;
         isInternalResourceCall: typeof import('./features/resourceHooks').isInternalResourceCall;
         executeResourceCall: typeof import('./features/resourceHooks').executeResourceCall;
         registerResourceHook: typeof import('./features/resourceHooks').registerResourceHook;

@@ -1,5 +1,10 @@
 import { setLibraryOverrides, removeLibraryOverride, clearLibraryOverrides } from '../features/libraryOverrides';
-import { registerNativeResourceResolver, readResource, getNativeLyrics } from '../features/resourceReads';
+import {
+    registerNativeResourceResolver,
+    readResource,
+    getNativeLyrics,
+    getNativeLyricsWithMetadata,
+} from '../features/resourceReads';
 import {
     executeResourceCall,
     registerResourceHook,
@@ -487,6 +492,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         registerNativeResourceResolver,
         readResource,
         getNativeLyrics,
+        getNativeLyricsWithMetadata,
         isInternalResourceCall,
         executeResourceCall,
         registerResourceHook,

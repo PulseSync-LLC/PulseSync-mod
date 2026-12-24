@@ -26,10 +26,16 @@ class AddonModuleHost {
         this.webContents = webContents;
         const reconcile = () => this.reconcile();
         const invalidate = () => this.invalidateAll();
-        const disconnected = () => {
-            for (const pending of this.pending.values()) this.cancelPending(pending);
+        const disconnected = (_reason, interrupted = new Set()) => {
+            for (const pending of this.pending.values()) {
+                interrupted.add(pending.addon.id);
+                this.cancelPending(pending);
+            }
             for (const activation of this.store.active.values()) {
-                if (!activation.modManagedSessionKey && !activation.development) this.invalidate(activation);
+                if (!activation.modManagedSessionKey && !activation.development) {
+                    interrupted.add(activation.runtimeId);
+                    this.invalidate(activation);
+                }
             }
         };
         const revoked = (activationId) => {

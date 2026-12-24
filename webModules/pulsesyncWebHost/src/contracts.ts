@@ -23,10 +23,12 @@ import type {
     LocalTracksApi,
 } from '@pulsesync/yamusic-types'
 
-import type { PulseSyncResourceReadTarget } from '../../pulsesyncRuntime/src/features/resourceReads'
+import type { ModSettingValue } from './runtime/addonModSettings'
+import type { NativeLyricsResult, PulseSyncResourceReadTarget } from '../../pulsesyncRuntime/src/features/resourceReads'
 export type PulseSyncResourcesApi = ResourceHooksApi & {
     read: (target: PulseSyncResourceReadTarget, request: PulseSyncResourceRequest) => Promise<unknown>
     getLyrics: (trackId: string, format?: 'LRC' | 'TEXT') => Promise<string | null>
+    getLyricsWithMetadata: (trackId: string, format?: 'LRC' | 'TEXT') => Promise<NativeLyricsResult | null>
 }
 
 export type Cleanup = () => void
@@ -284,6 +286,7 @@ export type PulseSyncAddonApi = {
     readonly settings: PulseSyncAddonSettingsStore
     readonly modSettings: {
         get: (key: string) => Promise<string | number | boolean | null | undefined>
+        onChange: (key: string, listener: (value: ModSettingValue | undefined) => void) => Cleanup
     }
     readonly assets: PulseSyncAddonAssets
     readonly net: AddonNet

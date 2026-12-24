@@ -905,7 +905,20 @@ class PulseSyncManager extends EventEmitter {
                 this.legacyPremiumTimer = null;
             }
             void this.syncAuthorizationState('SOCKET_DISCONNECT');
-            this.emit('disconnected', reason);
+            // Remove only cancelled activations from the renderer. The next canonical snapshot
+            // must start them again even if the server sends exactly the same hash.
+            const interrupted = new Set();
+            this.emit('disconnected', reason, interrupted);
+            if (interrupted.size) {
+                this._webHostAddonsSnapshot = {
+                    ...this._webHostAddonsSnapshot,
+                    hash: '',
+                    addons: this._webHostAddonsSnapshot.addons.filter((addon) => !interrupted.has(addon.id)),
+                };
+                if (this.isAuthorized && !this.webContents.isDestroyed()) {
+                    this.webContents.send(Events.PULSESYNC_WEBHOST_ADDONS, this.getWebHostAddonsSnapshot());
+                }
+            }
             this.scheduleReconnect(reason);
         });
 
@@ -1357,10 +1370,16 @@ class PulseSyncManager extends EventEmitter {
         const socketId = socket.id;
         const isCurrentConnection = () => this.socket === socket && socket.connected && socket.id === socketId;
         const deadline = Date.now() + 20000;
+        // A load still needs a fresh signed approval. A lost acknowledgement on the same
+        // connection should reject that load without disposing unrelated modules.
+        const canRetryLoad = () => (payload.operation === 'load' || payload.operation === 'load-local') && this.isAuthorized && isCurrentConnection();
         const response = await socket
             .timeout(Math.max(1, deadline - Date.now()))
             .emitWithAck('ADDON_MODULE_REQUEST', { ...payload, transportToken, deadline })
             .catch(() => {
+                if (canRetryLoad()) {
+                    throw new Error('PulseSync modules: unavailable');
+                }
                 if (payload.operation !== 'dispose' && (!payload.modManaged || isCurrentConnection())) this.emit('module-revoked', payload.activationId);
                 if (payload.operation !== 'dispose' && isCurrentConnection()) {
                     void socket
@@ -1371,6 +1390,7 @@ class PulseSyncManager extends EventEmitter {
                 throw new Error('PulseSync modules: unavailable');
             });
         if (!this.isAuthorized || !isCurrentConnection() || Date.now() >= deadline) {
+            if (canRetryLoad()) throw new Error('PulseSync modules: unavailable');
             if (payload.operation !== 'dispose' && (!payload.modManaged || isCurrentConnection())) {
                 this.emit('module-revoked', payload.activationId);
                 void this.requestAddonModule({ operation: 'dispose', activationId: payload.activationId }).catch(() => {});

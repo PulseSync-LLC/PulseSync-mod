@@ -92,6 +92,22 @@ export class IsolatedTargetRegistry {
             ...slots.map(slot => this.resolveSlot(slot)),
             ...mounts.flatMap(mount => [...this.resolveMountTargets(mount.target), null]),
         ]
+
+        const slotAttributes = ['data-pulsesync-slot', 'data-pulsesync-slots', 'data-test-id', 'class', 'id']
+
+        // Plain class/id selectors do not depend on inline animation styles. Custom resolvers and
+        // complex selectors (including attribute and pseudo-class selectors) need the full observer.
+        const needsAllAttributes = mounts.some(({ target }) => {
+            if (typeof target === 'function') {
+                return true
+            }
+
+            const selector = typeof target === 'string' ? target : 'selector' in target ? target.selector : ''
+
+            return /[^a-zA-Z0-9_#.*>,+~\s-]/.test(selector)
+        })
+        const attributeFilter = needsAllAttributes ? undefined : slotAttributes
+
         let previous = resolve()
         let frame = 0
         const observer = new MutationObserver(records => {
@@ -127,17 +143,7 @@ export class IsolatedTargetRegistry {
                     childList: true,
                     subtree: true,
                     attributes: true,
-                    ...(mounts.length
-                        ? {}
-                        : {
-                              attributeFilter: [
-                                  'data-pulsesync-slot',
-                                  'data-pulsesync-slots',
-                                  'data-test-id',
-                                  'class',
-                                  'id',
-                              ],
-                          }),
+                    ...(attributeFilter ? { attributeFilter } : {}),
                 })
 
                 return
@@ -158,7 +164,7 @@ export class IsolatedTargetRegistry {
                 observer.observe(ancestor, {
                     childList: true,
                     attributes: true,
-                    attributeFilter: ['data-pulsesync-slot', 'data-pulsesync-slots', 'data-test-id', 'class', 'id'],
+                    attributeFilter: slotAttributes,
                 })
             }
         }
