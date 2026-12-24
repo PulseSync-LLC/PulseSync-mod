@@ -7395,12 +7395,38 @@
                         node[method](buffer);
                         return buffer;
                     };
+                    // Tap the same pre-R128 signal for both window sizes without changing the wave analyser settings.
+                    const addonAnalysers = new WeakMap();
+                    const maxTimeDomainSize = 32768;
+                    const readTimeWindow = (size = getAnalyserNode().fftSize) => {
+                        if (!Number.isInteger(size) || size < 0 || size > maxTimeDomainSize) {
+                            throw new RangeError(`Expected an integer window size between 0 and ${maxTimeDomainSize}`);
+                        }
+                        const wave = getAnalyserNode();
+                        if (size === 0) return new Float32Array(0);
+                        if (size <= wave.fftSize) {
+                            const samples = readAnalyserData('getFloatTimeDomainData', Float32Array, false);
+                            return samples.length === size ? samples : samples.slice(-size);
+                        }
+                        const graph = this.currentGraph;
+                        let analysis = addonAnalysers.get(graph);
+                        if (!analysis) {
+                            const node = graph.context.createAnalyser();
+                            node.fftSize = maxTimeDomainSize;
+                            graph.analyserNode.connect(node);
+                            analysis = { node, buffer: new Float32Array(node.fftSize) };
+                            addonAnalysers.set(graph, analysis);
+                        }
+                        analysis.node.getFloatTimeDomainData(analysis.buffer);
+                        return analysis.buffer.slice(-size);
+                    };
                     window.pulseSyncWebHost?.registerWaveAnalyser?.({
                         isAvailable: () => !!this.currentGraph?.analyserNode,
                         getProperties: () => {
                             const node = getAnalyserNode();
                             return {
                                 fftSize: node.fftSize,
+                                maxTimeDomainSize,
                                 frequencyBinCount: node.frequencyBinCount,
                                 minDecibels: node.minDecibels,
                                 maxDecibels: node.maxDecibels,
@@ -7411,7 +7437,7 @@
                         getByteFrequencyData: () => readAnalyserData('getByteFrequencyData', Uint8Array, true),
                         getFloatFrequencyData: () => readAnalyserData('getFloatFrequencyData', Float32Array, true),
                         getByteTimeDomainData: () => readAnalyserData('getByteTimeDomainData', Uint8Array, false),
-                        getFloatTimeDomainData: () => readAnalyserData('getFloatTimeDomainData', Float32Array, false),
+                        getFloatTimeDomainData: readTimeWindow,
                     });
                     // for PulseSync WebHost: END expose the current wave analyser to addons
                 }
