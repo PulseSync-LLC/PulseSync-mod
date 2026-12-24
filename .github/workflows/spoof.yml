@@ -15,19 +15,22 @@ concurrency:
     cancel-in-progress: false
 
 permissions:
-    contents: write
-    statuses: read
+    contents: read
 
 jobs:
     spoof:
         name: Prepare spoof release
+        if: github.ref == 'refs/heads/main'
+        permissions:
+            contents: write
+            statuses: read
         runs-on: windows-2025
         timeout-minutes: 60
         outputs:
             publish: ${{ steps.prepare.outputs.publish }}
+            sync_dev: ${{ steps.prepare.outputs.ref != '' && (steps.source.outputs.dev_base != steps.prepare.outputs.ref || steps.prepare.outputs.build_dev == 'true') }}
             ref: ${{ steps.prepare.outputs.ref }}
             release_tag: ${{ steps.prepare.outputs.release_tag }}
-            build_dev: ${{ steps.prepare.outputs.build_dev }}
             dataminer_old_version: ${{ steps.prepare.outputs.dataminer_old_version }}
             dataminer_new_version: ${{ steps.prepare.outputs.dataminer_new_version }}
         env:
@@ -35,13 +38,13 @@ jobs:
 
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v7.0.1
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: main
                   fetch-depth: 0
 
             - name: Set up Node.js
-              uses: actions/setup-node@v7.1.0
+              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version: 22
 
@@ -51,6 +54,8 @@ jobs:
 
             - name: Install dependencies
               shell: pwsh
+              env:
+                  ELECTRON_SKIP_BINARY_DOWNLOAD: 1
               run: |
                   corepack enable
                   if ($LASTEXITCODE -ne 0) { throw 'Corepack setup failed.' }
@@ -67,6 +72,48 @@ jobs:
                   SPOOF_MAIN_BASE: ${{ steps.source.outputs.main_base }}
               run: node toolset/ci/prepare-spoof.js
 
+            - name: Check release candidate before updating main
+              if: steps.prepare.outputs.prepared == 'true'
+              env:
+                  HAS_PUBLISH_SECRETS: ${{ secrets.SERVER_URL != '' && secrets.AUTH_TOKEN != '' && secrets.DISCORD_WEBHOOK_URL != '' }}
+              run: |
+                  if ($env:HAS_PUBLISH_SECRETS -ne 'true') { throw 'Release secrets are missing.' }
+                  yarn test:release
+
+            - name: Push only main and its release tag
+              if: steps.prepare.outputs.prepared == 'true'
+              env:
+                  SPOOF_MAIN_BASE: ${{ steps.source.outputs.main_base }}
+                  SPOOF_REF: ${{ steps.prepare.outputs.ref }}
+                  RELEASE_TAG: ${{ steps.prepare.outputs.release_tag }}
+              run: node toolset/ci/prepare-spoof.js --push
+
+    sync_dev:
+        name: Merge the stable release into dev
+        needs: spoof
+        if: needs.spoof.outputs.sync_dev == 'true'
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        permissions:
+            contents: write
+        outputs:
+            ref: ${{ steps.sync.outputs.ref }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: main
+                  fetch-depth: 0
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 22
+            - name: Preserve dev history and pending notes
+              id: sync
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  SPOOF_REF: ${{ needs.spoof.outputs.ref }}
+                  RELEASE_TAG: ${{ needs.spoof.outputs.release_tag }}
+              run: node toolset/ci/syncSpoofDev.js
+
     dataminer:
         name: Compare upstream sources
         needs: spoof
@@ -76,17 +123,19 @@ jobs:
             contents: read
         timeout-minutes: 35
         steps:
-            - uses: actions/checkout@v7.0.1
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ needs.spoof.outputs.ref }}
                   persist-credentials: false
 
-            - uses: actions/setup-node@v7.1.0
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version: 22
 
             - name: Install dependencies
               shell: pwsh
+              env:
+                  ELECTRON_SKIP_BINARY_DOWNLOAD: 1
               run: |
                   corepack enable
                   if ($LASTEXITCODE -ne 0) { throw 'Corepack setup failed.' }
@@ -105,7 +154,7 @@ jobs:
             - name: Upload dataminer snapshots and report
               if: ${{ !cancelled() && hashFiles('dataminer/output/diff.txt') != '' }}
               id: report
-              uses: actions/upload-artifact@v7.0.2
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: dataminer-${{ needs.spoof.outputs.dataminer_old_version }}-to-${{ needs.spoof.outputs.dataminer_new_version }}-${{ github.run_attempt }}
                   path: dataminer/output/
@@ -128,11 +177,17 @@ jobs:
 
     build_dev:
         name: Build prepared dev
-        needs: spoof
-        if: needs.spoof.outputs.build_dev == 'true'
-        uses: ./.github/workflows/branch-build.yml
+        needs: sync_dev
+        if: needs.sync_dev.outputs.ref != ''
+        permissions:
+            contents: write
+        # The signed dev build is not yet available on main.
+        uses: PulseSync-LLC/PulseSync-mod/.github/workflows/branch-build.yml@7b3f6d735b037021f0fbbc2066c437a2d88fba94
         with:
-            ref: ${{ needs.spoof.outputs.ref }}
+            ref: ${{ needs.sync_dev.outputs.ref }}
+        secrets:
+            PULSESYNC_WINDOWS_PFX_BASE64: ${{ secrets.PULSESYNC_WINDOWS_PFX_BASE64 }}
+            PULSESYNC_WINDOWS_PFX_PASSWORD: ${{ secrets.PULSESYNC_WINDOWS_PFX_PASSWORD }}
 
     release:
         name: Release prepared spoof

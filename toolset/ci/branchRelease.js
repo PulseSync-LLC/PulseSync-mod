@@ -26,11 +26,11 @@ async function readCommit(release) {
     return metadata.commit;
 }
 
-async function publishedBase() {
+async function publishedBase(head = 'HEAD') {
     try {
         const commit = await readCommit(await getRelease());
         if (!commit || commit !== (await getTag())) throw new Error('Unverified release');
-        execFileSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD']);
+        execFileSync('git', ['merge-base', '--is-ancestor', commit, head]);
         return commit;
     } catch {
         console.warn('Cannot verify published development build or its ancestry. Building the full artifact.');
