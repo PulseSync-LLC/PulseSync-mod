@@ -215,6 +215,8 @@ export class IsolatedBridge {
         const settingsStore = this.diagnostics.instrument(
             {
                 getCurrent: () => this.currentSettings,
+                set: (key: string, value: string | number | boolean) =>
+                    this.callRequest('set', [key, value], 'settings') as Promise<boolean>,
                 onChange: (listener: (value: Record<string, unknown>) => void) => {
                     if (typeof listener !== 'function') {
                         return () => {}
@@ -646,7 +648,11 @@ export class IsolatedBridge {
         return this.callRequest(method, args)
     }
 
-    private callRequest(method: string, args: unknown[], target?: 'storage' | 'resources' | 'modSettings') {
+    private callRequest(
+        method: string,
+        args: unknown[],
+        target?: 'storage' | 'resources' | 'modSettings' | 'settings',
+    ) {
         if (this.disposed) {
             return Promise.reject(
                 diagnosticError(new Error('PulseSync isolated addon disposed'), {
@@ -660,7 +666,13 @@ export class IsolatedBridge {
         }
 
         const requestId = (this.nextRequestId += 1)
-        const span = this.diagnostics.begin(`${target ?? 'client'}.${method}`, 'transport', args, undefined, requestId)
+        const span = this.diagnostics.begin(
+            `${target ?? 'client'}.${method}`,
+            'transport',
+            target === 'settings' ? args.slice(0, 1) : args,
+            undefined,
+            requestId,
+        )
 
         return new Promise<unknown>((resolve, reject) => {
             const timeout =

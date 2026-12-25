@@ -1296,6 +1296,23 @@ class PulseSyncManager extends EventEmitter {
         return { scripts, theme };
     }
 
+    async setAddonSetting(addonId, key, value) {
+        if (!this.isAuthorized || !this.socket?.connected) throw new Error('PulseSync desktop client is unavailable');
+        if (
+            typeof key !== 'string' || !key || key.length > 128 ||
+            !['boolean', 'number', 'string'].includes(typeof value) ||
+            (typeof value === 'number' && !Number.isFinite(value)) ||
+            (typeof value === 'string' && value.length > 8192)
+        ) {
+            throw new TypeError('Invalid addon setting');
+        }
+
+        const result = await this.socket.timeout(5000).emitWithAck('ADDON_SETTINGS_SET', { addonId, key, value })
+            .catch(() => { throw new Error('PulseSync desktop client did not acknowledge the settings write'); });
+        if (result?.ok !== true) throw new Error(result?.error || 'Could not save addon setting');
+        return true;
+    }
+
     getAddonSettingsSnapshot() {
         return this.cloneAddonSettingsValue(this._addonSettingsSnapshot);
     }

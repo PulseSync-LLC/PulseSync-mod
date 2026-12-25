@@ -1588,6 +1588,16 @@ const registerGlobalApplicationEvents = () => {
         }
     });
 
+    ipcRegistry.handle(events_js_1.Events.PULSESYNC_ADDON_SETTING_SET, (event, payload) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) {
+            throw new Error('PulseSync rejected an unknown addon settings sender');
+        }
+
+        const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
+        const addon = resolveCanonicalAddon(manager.getWebHostAddonsSnapshot(), payload?.addonId);
+        return manager.setAddonSetting(addon.id, payload?.key, payload?.value);
+    });
+
     ipcRegistry.handle(events_js_1.Events.PULSESYNC_SETTINGS_SNAPSHOT, () => {
         try {
             const mgr = pulseSyncManager_js_1 || (mainWindow ? (0, getPulseSyncManager)(mainWindow) : null);

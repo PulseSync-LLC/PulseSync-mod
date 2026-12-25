@@ -1,6 +1,7 @@
 import { copyResourceData } from '../../../../pulsesyncRuntime/src/features/resourceData'
 import { getPulseSyncApi, getPulseSyncClient } from '../../runtime/pulsesyncApi'
 import { scopeAddonCss } from './scopedStyle'
+import { setAddonSetting } from '../../runtime/addonResources'
 import { createStorageHandler } from '../../runtime/addonStorage'
 import {
     MAX_MOD_SETTING_SUBSCRIPTIONS,
@@ -30,7 +31,7 @@ type ApiRequest = {
     requestId: number
     method: string
     args: unknown[]
-    target?: 'storage' | 'resources' | 'modSettings'
+    target?: 'storage' | 'resources' | 'modSettings' | 'settings'
 }
 
 type RuntimeStatus = {
@@ -610,6 +611,22 @@ export class IsolatedAddonRuntime {
                 const value = await this.storage(request.method, request.args)
 
                 respond(value)
+
+                return
+            }
+
+            if (request.target === 'settings' && request.method === 'set') {
+                const [key, value] = request.args
+
+                if (
+                    typeof key !== 'string' ||
+                    (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+                ) {
+                    throw new TypeError('Invalid addon setting')
+                }
+
+                stage = 'host'
+                respond(await setAddonSetting(this.addon.id, key, value, this.resourceLifetime.signal))
 
                 return
             }

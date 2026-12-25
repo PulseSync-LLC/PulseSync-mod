@@ -95,7 +95,7 @@ export function createAddonApi(
         pulsesyncApi: client,
         ...namespaces,
         ...createAddonLifecycle(lifetime),
-        settings: createAddonSettingsStore(identity.id, getPulseSyncApi),
+        settings: createAddonSettingsStore(identity.id, getPulseSyncApi, lifetime),
         modSettings: Object.freeze({
             get: async (key: string) => {
                 lifetime.throwIfAborted()

@@ -62,6 +62,7 @@ export type PulseSyncDesktopBridge = {
         set: (key: string, value: unknown) => Promise<unknown>;
         selectDirectory: (key: string) => Promise<unknown>;
         getAddonSnapshot: <T = unknown>() => Promise<T>;
+        setAddonValue?: (addonId: string, key: string, value: string | number | boolean) => Promise<boolean>;
         setAutoStartup: (enabled: boolean) => void;
         setShortcutsRecording: (recording: boolean) => void;
         configureShortcutsHelper?: (action: ShortcutsHelperAction) => Promise<ShortcutsHelperResult>;

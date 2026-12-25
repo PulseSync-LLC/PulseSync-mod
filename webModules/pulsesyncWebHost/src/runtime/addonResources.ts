@@ -75,9 +75,27 @@ export function createAddonAssets(addonId: string, lifetime?: AbortSignal): Puls
     return Object.freeze(assets)
 }
 
+export async function setAddonSetting(
+    addonId: string,
+    key: string,
+    value: string | number | boolean,
+    lifetime: AbortSignal,
+) {
+    lifetime.throwIfAborted()
+
+    const desktop = window.musicDesktop?.pulsesync.settings
+
+    if (typeof desktop?.setAddonValue !== 'function') {
+        throw new Error('Writing addon settings requires a newer PulseSync mod')
+    }
+
+    return desktop.setAddonValue(addonId, key, value)
+}
+
 export function createAddonSettingsStore(
     addonId: string,
     getApi: () => PulseSyncApi | undefined,
+    lifetime: AbortSignal,
 ): PulseSyncAddonSettingsStore {
     const getStore = () => {
         const api = getApi()
@@ -92,6 +110,7 @@ export function createAddonSettingsStore(
 
     return Object.freeze({
         getCurrent: () => getStore().getCurrent(),
+        set: (key: string, value: string | number | boolean) => setAddonSetting(addonId, key, value, lifetime),
         onChange(listener: (value: Record<string, unknown>) => void): Cleanup {
             const cleanup = getStore().onChange(listener)
 
