@@ -8,7 +8,7 @@ const store_js_1 = require('../store.js');
 const store_js_2 = require('../../types/store.js');
 const { Events } = require('../../types/events');
 const { setAllowedUrls } = require('../handlers/handleHeadersReceived/corsHandler.js');
-const { normalizeCanonicalSnapshot } = require('./isolatedAddonExecution.js');
+const { normalizeCanonicalSnapshot, resolveCanonicalAddon } = require('./isolatedAddonExecution.js');
 const { findThemeTimerReceivers } = require('./legacyThemeTimers.js');
 const { startPulseSyncClient } = require('./clientStartup.js');
 const { app: electronApp } = require('electron');
@@ -198,6 +198,7 @@ class PulseSyncManager extends EventEmitter {
         this.isAuthorized = false;
         this.isPremium = false;
         this._addonSettingsSnapshot = {};
+        this._addonSettingsActions = new Map();
         this._allowedUrls = [];
         this._legacyAssetsRevision = 0;
         this._legacyAssetsFingerprint = null;
@@ -896,6 +897,7 @@ class PulseSyncManager extends EventEmitter {
 
         this.socket.on('disconnect', (reason) => {
             this.logger.warn(`Socket.IO disconnected: ${reason}`);
+            for (const [requestId] of this._addonSettingsActions) this.completeAddonSettingsAction(requestId, false);
             this.isConnecting = false;
             this.readySent = false;
             this.clientAuthorizationKnown = false;
@@ -1100,6 +1102,17 @@ class PulseSyncManager extends EventEmitter {
             this.handlePulseSyncApi(payload);
         });
 
+        this.socket.on('ADDON_SETTINGS_ACTION', async (payload, acknowledge) => {
+            if (typeof acknowledge !== 'function') return;
+            let ok = false;
+            try {
+                ok = await this.runAddonSettingsAction(payload?.addonId, payload?.actionId);
+            } catch (error) {
+                this.logger.warn('Addon settings action could not be dispatched', error);
+            }
+            acknowledge(ok);
+        });
+
         this.socket.on('ADDON_SETTINGS_SNAPSHOT', (payload) => {
             const settings = payload?.settings && typeof payload.settings === 'object' && !Array.isArray(payload.settings) ? payload.settings : {};
             this._addonSettingsSnapshot = this.cloneAddonSettingsValue(settings);
@@ -1294,6 +1307,34 @@ class PulseSyncManager extends EventEmitter {
         }
 
         return { scripts, theme };
+    }
+
+    async runAddonSettingsAction(addonId, actionId) {
+        if (!this.isAuthorized || !this.appLoaded || this.isReloading || this.webContents.isDestroyed()) return false;
+        if (typeof actionId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(actionId)) return false;
+        if (this._addonSettingsActions.size >= 32) return false;
+
+        const addon = resolveCanonicalAddon(this.getWebHostAddonsSnapshot(), addonId);
+        if ([...this._addonSettingsActions.values()].some((pending) => pending.addonId === addon.id)) return false;
+        const requestId = crypto.randomUUID();
+
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => this.completeAddonSettingsAction(requestId, false), 15_000);
+            this._addonSettingsActions.set(requestId, { addonId: addon.id, resolve, timer });
+            try {
+                this.webContents.send(Events.PULSESYNC_ADDON_SETTINGS_ACTION, { requestId, addonId: addon.id, actionId });
+            } catch {
+                this.completeAddonSettingsAction(requestId, false);
+            }
+        });
+    }
+
+    completeAddonSettingsAction(requestId, ok) {
+        const pending = this._addonSettingsActions.get(requestId);
+        if (!pending) return;
+        this._addonSettingsActions.delete(requestId);
+        clearTimeout(pending.timer);
+        pending.resolve(ok === true && this.isAuthorized && this.socket?.connected === true);
     }
 
     async setAddonSetting(addonId, key, value) {
@@ -1619,6 +1660,7 @@ class PulseSyncManager extends EventEmitter {
                 addonStateHashVersion: 1,
                 addonStateHash: hashAddonState(this.currentTheme, this.sourceExtensions),
                 webHostAddonProtocolVersion: 2,
+                addonSettingsActionsVersion: 1,
                 userValidationProtocolVersion: 1,
                 addonRecoveryProtocolVersion: 1,
             });

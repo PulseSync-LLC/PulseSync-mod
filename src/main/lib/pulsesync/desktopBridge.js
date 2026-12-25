@@ -20,6 +20,8 @@ const createPulseSyncDesktopBridge = (subscribe) => ({
         selectDirectory: (key) => ipcRenderer.invoke('setPathWithNativeDialog', key, undefined, ['openDirectory', 'showHiddenFiles']),
         getAddonSnapshot: () => ipcRenderer.invoke(Events.PULSESYNC_SETTINGS_SNAPSHOT),
         setAddonValue: (addonId, key, value) => ipcRenderer.invoke(Events.PULSESYNC_ADDON_SETTING_SET, { addonId, key, value }),
+        onAddonAction: (listener) => subscribe(Events.PULSESYNC_ADDON_SETTINGS_ACTION, listener),
+        completeAddonAction: (requestId, ok) => ipcRenderer.send(Events.PULSESYNC_ADDON_SETTINGS_ACTION_RESULT, requestId, ok),
         setAutoStartup: (enabled) => ipcRenderer.send('autoStartupStatus', enabled),
         setShortcutsRecording: (recording) => ipcRenderer.send(Events.GLOBAL_SHORTCUTS_RECORDING_STATE, recording),
         configureShortcutsHelper: (action) => ipcRenderer.invoke(Events.GLOBAL_SHORTCUTS_HELPER, action),

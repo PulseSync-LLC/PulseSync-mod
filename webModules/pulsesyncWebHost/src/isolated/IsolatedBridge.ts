@@ -188,6 +188,8 @@ export class IsolatedBridge {
     private diagnosticTimer = 0
     private readonly lifetime = new AbortController()
     private readonly modSettingListeners = new Map<string, Set<(value: ModSettingValue | undefined) => void>>()
+    private readonly settingsActions = new Map<string, () => void | Promise<void>>()
+    private settingsActionRunning = false
     private readonly settingsListeners = new Set<(value: Record<string, unknown>) => void>()
     private readonly currentTrackListeners = new Set<(track: Record<string, unknown> | null) => void>()
     private readonly pageEntityListeners = new Set<(snapshot: Record<string, unknown>) => void>()
@@ -217,6 +219,30 @@ export class IsolatedBridge {
                 getCurrent: () => this.currentSettings,
                 set: (key: string, value: string | number | boolean) =>
                     this.callRequest('set', [key, value], 'settings') as Promise<boolean>,
+                onAction: (id: string, handler: () => void | Promise<void>) => {
+                    if (
+                        this.disposed ||
+                        typeof id !== 'string' ||
+                        !/^[a-zA-Z0-9_-]{1,128}$/.test(id) ||
+                        typeof handler !== 'function'
+                    ) {
+                        throw new TypeError('Invalid addon settings action handler')
+                    }
+
+                    if (this.settingsActions.has(id)) {
+                        throw new Error(`Addon settings action already registered: ${id}`)
+                    }
+
+                    const registration = () => handler()
+
+                    this.settingsActions.set(id, registration)
+
+                    return () => {
+                        if (this.settingsActions.get(id) === registration) {
+                            this.settingsActions.delete(id)
+                        }
+                    }
+                },
                 onChange: (listener: (value: Record<string, unknown>) => void) => {
                     if (typeof listener !== 'function') {
                         return () => {}
@@ -831,10 +857,49 @@ export class IsolatedBridge {
         this.settingsListeners.forEach(listener => listener(this.currentSettings))
     }
 
+    private async handleSettingsAction(actionId: string, requestId: string) {
+        const handler = this.settingsActions.get(actionId)
+
+        if (!handler || this.settingsActionRunning) {
+            this.dispatch('status', { type: 'settings-action-result', requestId, ok: false })
+
+            return
+        }
+
+        this.settingsActionRunning = true
+
+        let ok = false
+
+        try {
+            await handler()
+            ok = true
+        } catch (error) {
+            this.log('warn', ['Addon settings action failed', actionId, error])
+        } finally {
+            this.settingsActionRunning = false
+
+            if (!this.disposed) {
+                this.dispatch('status', { type: 'settings-action-result', requestId, ok })
+            }
+        }
+    }
+
     private readonly handleEvent = (event: Event) => {
-        const message = parseEventDetail<{ type?: unknown; value?: unknown }>(event)
+        const message = parseEventDetail<{ type?: unknown; value?: unknown; actionId?: unknown; requestId?: unknown }>(
+            event,
+        )
 
         if (!message) {
+            return
+        }
+
+        if (
+            message.type === 'settings-action' &&
+            typeof message.actionId === 'string' &&
+            typeof message.requestId === 'string'
+        ) {
+            void this.handleSettingsAction(message.actionId, message.requestId)
+
             return
         }
 
@@ -949,6 +1014,7 @@ export class IsolatedBridge {
         this.modSettingListeners.forEach(listeners => listeners.clear())
         this.modSettingListeners.clear()
         this.settingsListeners.clear()
+        this.settingsActions.clear()
         this.currentTrackListeners.clear()
         this.pageEntityListeners.clear()
         this.playerSnapshotListeners.clear()

@@ -1,5 +1,5 @@
 import type { WebHostAddonsSnapshot } from './contracts'
-import { applyWebHostAddonsSnapshot } from './webHostAddonLoader'
+import { applyWebHostAddonsSnapshot, dispatchAddonSettingsAction } from './webHostAddonLoader'
 
 let listenerRegistered = false
 
@@ -30,6 +30,14 @@ export function startWebHostAddonsBridge() {
 
         listenerRegistered = true
         window.musicDesktop.pulsesync.addons.onWebHostChange(snapshot => applyWebHostAddonsSnapshot(snapshot))
+
+        const settings = window.musicDesktop.pulsesync.settings
+
+        settings.onAddonAction?.(async ({ requestId, addonId, actionId }) => {
+            const ok = await dispatchAddonSettingsAction(addonId, actionId, requestId).catch(() => false)
+
+            settings.completeAddonAction?.(requestId, ok)
+        })
     }
 
     void requestSnapshot()

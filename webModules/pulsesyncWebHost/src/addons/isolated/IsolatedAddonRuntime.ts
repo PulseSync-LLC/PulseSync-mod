@@ -35,7 +35,9 @@ type ApiRequest = {
 }
 
 type RuntimeStatus = {
-    type: 'registered' | 'ready' | 'log' | 'error' | 'diagnostic' | 'diagnostic-ready'
+    type: 'registered' | 'ready' | 'log' | 'error' | 'diagnostic' | 'diagnostic-ready' | 'settings-action-result'
+    requestId?: string
+    ok?: boolean
     event?: DiagnosticEvent
     events?: DiagnosticEvent[]
     error?: DiagnosticError
@@ -173,6 +175,7 @@ export class IsolatedAddonRuntime {
         { hookId: number; resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }
     >()
     private nextResourceCall = 0
+    private pendingSettingsAction?: { requestId: string; resolve: (ok: boolean) => void; timer: number }
     private readonly resourceLifetime = new AbortController()
     private destroyed = false
     private apiCallWindowStartedAt = 0
@@ -211,6 +214,31 @@ export class IsolatedAddonRuntime {
         }
 
         document.dispatchEvent(new CustomEvent(this.eventName(kind), { detail: JSON.stringify(value) }))
+    }
+
+    async runSettingsAction(actionId: string, requestId: string): Promise<boolean> {
+        if (this.destroyed || !this.ready || this.pendingSettingsAction) {
+            return false
+        }
+
+        return new Promise(resolve => {
+            const timer = window.setTimeout(() => this.completeSettingsAction(requestId, false), 12_000)
+
+            this.pendingSettingsAction = { requestId, resolve, timer }
+            this.dispatch('event', { type: 'settings-action', actionId, requestId })
+        })
+    }
+
+    private completeSettingsAction(requestId: string | undefined, ok: boolean) {
+        const pending = this.pendingSettingsAction
+
+        if (!pending || pending.requestId !== requestId) {
+            return
+        }
+
+        this.pendingSettingsAction = undefined
+        window.clearTimeout(pending.timer)
+        pending.resolve(ok)
     }
 
     private getSettingsStore(): AddonSettingsStore | undefined {
@@ -783,6 +811,12 @@ export class IsolatedAddonRuntime {
             return
         }
 
+        if (status.type === 'settings-action-result') {
+            this.completeSettingsAction(status.requestId, status.ok === true)
+
+            return
+        }
+
         if (status.type === 'diagnostic-ready') {
             this.dispatch('diagnostics', { sessionId: this.diagnostics.id, enabled: this.diagnostics.enabled })
 
@@ -1001,6 +1035,7 @@ export class IsolatedAddonRuntime {
         }
 
         this.destroyed = true
+        this.completeSettingsAction(this.pendingSettingsAction?.requestId, false)
         this.diagnostics.record({ operation: 'runtime.destroy', stage: 'lifecycle', status: 'started' })
         this.resourceLifetime.abort()
 

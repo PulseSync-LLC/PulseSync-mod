@@ -48,6 +48,7 @@ export type PulseSyncAddonIdentity = {
 }
 
 export type PulseSyncAddonSettingsStore = {
+    onAction?: (id: string, handler: () => void | Promise<void>) => Cleanup
     set?: (key: string, value: string | number | boolean) => Promise<boolean>
     getCurrent: () => Record<string, unknown>
     onChange: (listener: (value: Record<string, unknown>) => void) => Cleanup

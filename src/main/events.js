@@ -1598,6 +1598,13 @@ const registerGlobalApplicationEvents = () => {
         return manager.setAddonSetting(addon.id, payload?.key, payload?.value);
     });
 
+    ipcRegistry.on(events_js_1.Events.PULSESYNC_ADDON_SETTINGS_ACTION_RESULT, (event, requestId, ok) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) return;
+
+        const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
+        manager.completeAddonSettingsAction(requestId, ok);
+    });
+
     ipcRegistry.handle(events_js_1.Events.PULSESYNC_SETTINGS_SNAPSHOT, () => {
         try {
             const mgr = pulseSyncManager_js_1 || (mainWindow ? (0, getPulseSyncManager)(mainWindow) : null);

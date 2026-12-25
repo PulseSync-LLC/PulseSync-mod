@@ -18,6 +18,16 @@ const appliedAddons = new Map<string, AppliedAddon>()
 let lastAppliedHash = ''
 let snapshotRevision = 0
 
+export async function dispatchAddonSettingsAction(
+    addonId: string,
+    actionId: string,
+    requestId: string,
+): Promise<boolean> {
+    const runtime = appliedAddons.get(addonId)?.runtime
+
+    return runtime instanceof IsolatedAddonRuntime && runtime.runSettingsAction(actionId, requestId)
+}
+
 function normalizeId(value: unknown) {
     return String(value ?? '').trim()
 }
