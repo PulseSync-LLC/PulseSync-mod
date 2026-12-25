@@ -7386,6 +7386,7 @@
                     this.currentGraph = this.graphs.find((graph) => graph.audioElement === e.value) ?? null;
                     // Both addon taps stay upstream of R128. Keep only scalar properties during track transitions.
                     const maxTimeDomainSize = 32768;
+                    const addonAnalysers = new WeakMap();
                     let lastProperties;
                     const getProperties = () => {
                         const node = this.currentGraph?.analyserNode;
@@ -7393,6 +7394,7 @@
                         lastProperties = {
                             fftSize: node.fftSize,
                             maxTimeDomainSize,
+                            maxFftSize: maxTimeDomainSize,
                             r128Gain: this.currentGraph.r128GainNode.gain.value,
                             frequencyBinCount: node.frequencyBinCount,
                             minDecibels: node.minDecibels,
@@ -7402,10 +7404,35 @@
                         };
                         return lastProperties;
                     };
-                    const readAnalyserData = (method, ArrayType, frequency) => {
-                        const node = this.currentGraph?.analyserNode;
+                    const getAddonAnalyser = (graph, fftSize) => {
+                        const wave = graph.analyserNode;
+                        if (wave.fftSize === fftSize) return wave;
+                        let nodes = addonAnalysers.get(graph);
+                        if (!nodes) {
+                            nodes = new Map();
+                            addonAnalysers.set(graph, nodes);
+                        }
+                        let node = nodes.get(fftSize);
                         if (!node) {
-                            const size = frequency ? lastProperties?.frequencyBinCount : lastProperties?.fftSize;
+                            node = graph.context.createAnalyser();
+                            node.fftSize = fftSize;
+                            node.smoothingTimeConstant = wave.smoothingTimeConstant;
+                            wave.connect(node);
+                            nodes.set(fftSize, node);
+                        }
+                        return node;
+                    };
+                    const readAnalyserData = (method, ArrayType, frequency, fftSize) => {
+                        if (
+                            fftSize !== undefined &&
+                            (!Number.isInteger(fftSize) || fftSize < 32 || fftSize > maxTimeDomainSize || (fftSize & (fftSize - 1)) !== 0)
+                        ) {
+                            throw new RangeError('FFT size must be a power of two between 32 and 32768');
+                        }
+                        const graph = this.currentGraph;
+                        const node = graph?.analyserNode && (fftSize === undefined ? graph.analyserNode : getAddonAnalyser(graph, fftSize));
+                        if (!node) {
+                            const size = fftSize !== undefined ? fftSize / 2 : frequency ? lastProperties?.frequencyBinCount : lastProperties?.fftSize;
                             const silence = new ArrayType(size ?? 0);
                             if (frequency && ArrayType === Float32Array) silence.fill(-Infinity);
                             if (!frequency && ArrayType === Uint8Array) silence.fill(128);
@@ -7415,7 +7442,7 @@
                         node[method](buffer);
                         return buffer;
                     };
-                    const addonAnalysers = new WeakMap();
+                    const waveformBuffers = new WeakMap();
                     const readTimeWindow = (size = this.currentGraph?.analyserNode?.fftSize ?? lastProperties?.fftSize ?? 0) => {
                         if (!Number.isInteger(size) || size < 0 || size > maxTimeDomainSize) {
                             throw new RangeError(`Expected an integer window size between 0 and ${maxTimeDomainSize}`);
@@ -7427,22 +7454,20 @@
                             return samples.length === size ? samples : samples.slice(-size);
                         }
                         const graph = this.currentGraph;
-                        let analysis = addonAnalysers.get(graph);
-                        if (!analysis) {
-                            const node = graph.context.createAnalyser();
-                            node.fftSize = maxTimeDomainSize;
-                            wave.connect(node);
-                            analysis = { node, buffer: new Float32Array(node.fftSize) };
-                            addonAnalysers.set(graph, analysis);
+                        const node = getAddonAnalyser(graph, maxTimeDomainSize);
+                        let buffer = waveformBuffers.get(node);
+                        if (!buffer) {
+                            buffer = new Float32Array(node.fftSize);
+                            waveformBuffers.set(node, buffer);
                         }
-                        analysis.node.getFloatTimeDomainData(analysis.buffer);
-                        return analysis.buffer.slice(-size);
+                        node.getFloatTimeDomainData(buffer);
+                        return buffer.slice(-size);
                     };
                     window.pulseSyncWebHost?.registerWaveAnalyser?.({
                         isAvailable: () => !!this.currentGraph?.analyserNode,
                         getProperties,
-                        getByteFrequencyData: () => readAnalyserData('getByteFrequencyData', Uint8Array, true),
-                        getFloatFrequencyData: () => readAnalyserData('getFloatFrequencyData', Float32Array, true),
+                        getByteFrequencyData: (fftSize) => readAnalyserData('getByteFrequencyData', Uint8Array, true, fftSize),
+                        getFloatFrequencyData: (fftSize) => readAnalyserData('getFloatFrequencyData', Float32Array, true, fftSize),
                         getByteTimeDomainData: () => readAnalyserData('getByteTimeDomainData', Uint8Array, false),
                         getFloatTimeDomainData: readTimeWindow,
                     });
