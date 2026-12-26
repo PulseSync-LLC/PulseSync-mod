@@ -97,7 +97,11 @@ export class IsolatedTargetRegistry {
 
         // Plain class/id selectors do not depend on inline animation styles. Custom resolvers and
         // complex selectors (including attribute and pseudo-class selectors) need the full observer.
-        const needsAllAttributes = mounts.some(({ target }) => {
+        const needsAllAttributes = mounts.some(({ target, watchAttributes }) => {
+            if (Array.isArray(watchAttributes)) {
+                return false
+            }
+
             if (typeof target === 'function') {
                 return true
             }
@@ -106,7 +110,20 @@ export class IsolatedTargetRegistry {
 
             return /[^a-zA-Z0-9_#.*>,+~\s-]/.test(selector)
         })
-        const attributeFilter = needsAllAttributes ? undefined : slotAttributes
+        const attributeFilter = needsAllAttributes
+            ? undefined
+            : [
+                  ...new Set([
+                      ...slotAttributes,
+                      ...mounts.flatMap(({ watchAttributes }) =>
+                          Array.isArray(watchAttributes)
+                              ? watchAttributes.filter(
+                                    name => typeof name === 'string' && /^[a-zA-Z_][\w:-]*$/.test(name),
+                                )
+                              : [],
+                      ),
+                  ]),
+              ]
 
         let previous = resolve()
         let frame = 0

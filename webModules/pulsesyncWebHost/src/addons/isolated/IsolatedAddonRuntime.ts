@@ -55,6 +55,16 @@ export type IsolatedAddonFailure = {
 }
 
 const MAX_API_CALLS_PER_WINDOW = 300
+const MAX_PLAYER_READS_PER_SECOND = 240
+const PLAYER_STATE_READS = new Set([
+    'getPlayerSnapshot',
+    'getProgress',
+    'getDuration',
+    'getVolume',
+    'getRepeatMode',
+    'isPlaying',
+    'isShuffle',
+])
 const RUNTIME_FAILURE_WINDOW_MS = 10_000
 const RUNTIME_FAILURE_THRESHOLD = 3
 const API_RATE_WINDOW_MS = 10_000
@@ -178,15 +188,15 @@ export class IsolatedAddonRuntime {
     private pendingSettingsAction?: { requestId: string; resolve: (ok: boolean) => void; timer: number }
     private readonly resourceLifetime = new AbortController()
     private destroyed = false
-    private apiCallWindowStartedAt = 0
-    private apiCallCount = 0
+    private readonly apiCalls = { startedAt: 0, count: 0 }
+    private readonly playerReads = { startedAt: 0, count: 0 }
     private readonly registrationPromise: Promise<void>
     private resolveRegistration!: () => void
     private rejectRegistration!: (error: Error) => void
     private registrationSettled = false
     private ready = false
     private fatalReported = false
-    private runtimeFailureTimestamps: number[] = []
+    private readonly runtimeFailures = new Map<string, number>()
     private readonly onFatalError?: (failure: IsolatedAddonFailure) => void
 
     constructor(addon: WebHostAddonAsset, onFatalError?: (failure: IsolatedAddonFailure) => void) {
@@ -348,17 +358,22 @@ export class IsolatedAddonRuntime {
         }
     }
 
-    private checkApiRateLimit() {
+    private checkApiRateLimit(request: ApiRequest) {
+        const playerRead =
+            request.target === undefined && request.args.length === 0 && PLAYER_STATE_READS.has(request.method)
+        const bucket = playerRead ? this.playerReads : this.apiCalls
+        const windowMs = playerRead ? 1000 : API_RATE_WINDOW_MS
+        const limit = playerRead ? MAX_PLAYER_READS_PER_SECOND : MAX_API_CALLS_PER_WINDOW
         const now = Date.now()
 
-        if (now - this.apiCallWindowStartedAt >= API_RATE_WINDOW_MS) {
-            this.apiCallWindowStartedAt = now
-            this.apiCallCount = 0
+        if (now - bucket.startedAt >= windowMs) {
+            bucket.startedAt = now
+            bucket.count = 0
         }
 
-        this.apiCallCount += 1
+        bucket.count += 1
 
-        if (this.apiCallCount > MAX_API_CALLS_PER_WINDOW) {
+        if (bucket.count > limit) {
             throw diagnosticError(new Error('PulseSync addon API rate limit exceeded'), {
                 operation: 'api.rateLimit',
                 stage: 'validation',
@@ -617,11 +632,11 @@ export class IsolatedAddonRuntime {
         }
 
         try {
-            this.checkApiRateLimit()
-
             if (!Array.isArray(request.args)) {
                 throw new Error('PulseSync addon API arguments are invalid')
             }
+
+            this.checkApiRateLimit(request)
 
             if (request.target === 'resources') {
                 stage = 'host'
@@ -782,18 +797,27 @@ export class IsolatedAddonRuntime {
         if (failure.category === 'addon-execution-failed' && this.ready) {
             const now = Date.now()
 
-            this.runtimeFailureTimestamps = this.runtimeFailureTimestamps.filter(
-                timestamp => now - timestamp <= RUNTIME_FAILURE_WINDOW_MS,
-            )
-            this.runtimeFailureTimestamps.push(now)
-
-            if (this.runtimeFailureTimestamps.length === 1) {
-                console.warn(`[PulseSync WebHost] ${this.addon.id}: ${failure.message}`, failure.stack ?? '')
+            for (const [key, timestamp] of this.runtimeFailures) {
+                if (now - timestamp > RUNTIME_FAILURE_WINDOW_MS) {
+                    this.runtimeFailures.delete(key)
+                }
             }
 
-            if (this.runtimeFailureTimestamps.length < RUNTIME_FAILURE_THRESHOLD) {
+            const location = failure.stack?.split('\n').find(line => /^\s*at /.test(line))
+            const key = JSON.stringify([failure.message, location])
+
+            if (this.runtimeFailures.has(key)) {
                 return
             }
+
+            this.runtimeFailures.set(key, now)
+            console.warn(`[PulseSync WebHost] ${this.addon.id}: ${failure.message}`, failure.stack ?? '')
+
+            if (this.runtimeFailures.size < RUNTIME_FAILURE_THRESHOLD) {
+                return
+            }
+
+            failure = { ...failure, category: 'addon-runtime-failed' }
         }
 
         this.fatalReported = true
