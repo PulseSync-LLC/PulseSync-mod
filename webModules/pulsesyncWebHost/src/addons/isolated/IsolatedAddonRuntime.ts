@@ -932,12 +932,15 @@ export class IsolatedAddonRuntime {
         this.diagnostics.record({ operation: 'runtime.start', stage: 'lifecycle', status: 'started' })
 
         try {
-            await this.startRuntime()
+            const started = await this.startRuntime()
+
             this.diagnostics.record({
                 operation: 'runtime.start',
                 stage: 'lifecycle',
-                status: this.destroyed ? 'cancelled' : 'completed',
+                status: this.destroyed || started === false ? 'cancelled' : 'completed',
             })
+
+            return started
         } catch (error) {
             if (this.destroyed) {
                 this.diagnostics.record({ operation: 'runtime.start', stage: 'lifecycle', status: 'cancelled' })
@@ -962,7 +965,7 @@ export class IsolatedAddonRuntime {
         }
     }
 
-    private async startRuntime() {
+    private async startRuntime(): Promise<void | false> {
         if (this.destroyed) {
             throw new Error('PulseSync isolated addon runtime was destroyed')
         }
@@ -990,7 +993,11 @@ export class IsolatedAddonRuntime {
         this.subscribeDiagnosticSettings()
 
         try {
-            await executeIsolatedAddon(this.addon.id, this.channelToken, clientMethods)
+            const result = await executeIsolatedAddon(this.addon.id, this.channelToken, clientMethods)
+
+            if (result === null) {
+                return false
+            }
         } finally {
             // The isolated world may start listening only after destroy() sent its first dispose event.
             if (this.destroyed) {

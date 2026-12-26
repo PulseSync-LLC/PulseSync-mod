@@ -5,7 +5,7 @@ import { IsolatedAddonRuntime, type IsolatedAddonFailure } from './isolated/Isol
 import { CssThemeRuntime } from './theme/CssThemeRuntime'
 
 type WebHostAssetRuntime = {
-    start: () => Promise<void>
+    start: () => Promise<void | false>
     destroy: () => void
 }
 
@@ -238,8 +238,15 @@ function startAddon(addon: WebHostAsset) {
 
     appliedAddons.set(addon.id, { asset: addon, runtime })
     void runtime.start().then(
-        () => {
+        started => {
             if (appliedAddons.get(addon.id)?.runtime !== runtime) {
+                return
+            }
+
+            if (started === false) {
+                lastAppliedHash = ''
+                removeAddon(addon.id)
+
                 return
             }
 

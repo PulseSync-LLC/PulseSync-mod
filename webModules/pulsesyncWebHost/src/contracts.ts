@@ -119,7 +119,7 @@ export type PulseSyncWebHostBridge = {
         addonId: string,
         channelToken: string,
         clientMethods: readonly string[],
-    ) => Promise<{ runtime: 'isolated'; worldId: number }>
+    ) => Promise<{ runtime: 'isolated'; worldId: number } | null>
 }
 
 export type PulseSyncAddonComponentProps = {

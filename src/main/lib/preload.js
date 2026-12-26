@@ -495,6 +495,7 @@ electron_1.contextBridge.exposeInMainWorld('pulseSyncWebHost', {
     },
     async executeIsolatedAddon(addonId, channelToken, clientMethods) {
         const prepared = await electron_1.ipcRenderer.invoke(events_js_1.Events.PULSESYNC_ISOLATED_ADDON_PREPARE, { addonId, channelToken });
+        if (prepared === null) return null;
         const worldId = Number(prepared?.worldId);
         const executionToken = typeof prepared?.executionToken === 'string' ? prepared.executionToken : '';
         const securityOrigin = typeof prepared?.securityOrigin === 'string' ? prepared.securityOrigin : '';

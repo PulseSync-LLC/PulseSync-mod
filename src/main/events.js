@@ -1706,6 +1706,8 @@ const registerGlobalApplicationEvents = () => {
         dismissTimer.unref?.();
     });
 
+    const addonStartupCancelled = (error) => error?.name === 'AbortError' || error?.code === 'aborted' || error?.category === 'inactive-addon';
+
     ipcRegistry.handle(events_js_1.Events.PULSESYNC_ISOLATED_ADDON_PREPARE, async (event, payload) => {
         if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)
             throw new Error('PulseSync isolated addon rejected an unknown sender');
@@ -1721,6 +1723,7 @@ const registerGlobalApplicationEvents = () => {
             const settingsSnapshot = manager.getAddonSettingsSnapshot();
             const initialSettings = settingsSnapshot?.[addon.id] ?? {};
             moduleContext = addon.securityManifest ? await addonModuleHost.prepare(addon, event.sender.id) : null;
+            if (frame !== event.senderFrame) throw new DOMException('PulseSync isolated addon document changed', 'AbortError');
             const worldId = moduleContext?.activation?.worldId ?? getIsolatedAddonWorldId(event.sender, addon.id);
             const executionToken = isolatedAddonExecutionStore.prepare({
                 senderId: event.sender.id,
@@ -1745,6 +1748,7 @@ const registerGlobalApplicationEvents = () => {
         } catch (error) {
             if (activation) isolatedAddonExecutionStore.finish(activation);
             if (moduleContext?.activation) addonModuleHost.invalidate(moduleContext.activation);
+            if (addonStartupCancelled(error)) return null;
             eventsLogger.error('PULSESYNC_ISOLATED_ADDON_PREPARE handler failed:', error);
             throw error;
         }
@@ -1755,7 +1759,6 @@ const registerGlobalApplicationEvents = () => {
             throw new Error('PulseSync isolated addon rejected an unknown sender');
 
         const prepared = isolatedAddonExecutionStore.consume(payload?.executionToken, event.sender.id);
-        if (prepared.frame !== event.senderFrame) throw new Error('PulseSync isolated addon document changed');
         const clientMethods = payload?.clientMethods;
         if (!Array.isArray(clientMethods) || clientMethods.some((method) => typeof method !== 'string'))
             throw new TypeError('PulseSync isolated addon client methods are invalid');
@@ -1764,7 +1767,7 @@ const registerGlobalApplicationEvents = () => {
             isolatedAddonExecutionStore.assertCurrent(activation);
             const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
             const current = resolveCanonicalAddon(manager.getWebHostAddonsSnapshot(), addon.id);
-            if (current.code !== addon.code) throw new Error('PulseSync addon changed during activation');
+            if (current.code !== addon.code) throw new DOMException('PulseSync addon changed during activation', 'AbortError');
         };
         const secretScope = {
             activation,
@@ -1796,6 +1799,7 @@ const registerGlobalApplicationEvents = () => {
         const sourceBase = `pulsesync-isolated://${encodeURIComponent(addon.id)}`;
 
         try {
+            if (prepared.frame !== event.senderFrame) throw new DOMException('PulseSync isolated addon document changed', 'AbortError');
             assertCurrentAddon();
             if (moduleContext?.activation) {
                 await addonModuleHost.waitForWorldDisposal(moduleContext.activation);
@@ -1816,10 +1820,11 @@ const registerGlobalApplicationEvents = () => {
             assertCurrentAddon();
             if (moduleContext?.activation) addonModuleHost.assertCurrent(moduleContext.activation);
         } catch (error) {
-            eventsLogger.error(`[PulseSync Addons] Isolated addon ${addon.id} execution failed:`, error);
             if (addonSecretScopes.get(worldId) === secretScope) addonSecretScopes.delete(worldId);
             isolatedAddonExecutionStore.finish(activation);
             if (moduleContext?.activation) addonModuleHost.invalidate(moduleContext.activation);
+            if (addonStartupCancelled(error)) return null;
+            eventsLogger.error(`[PulseSync Addons] Isolated addon ${addon.id} execution failed:`, error);
             throw error;
         }
 

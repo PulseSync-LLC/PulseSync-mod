@@ -179,9 +179,8 @@ const resolveCanonicalAddon = (snapshot, requestedAddonId) => {
     const addonId = validateAddonId(requestedAddonId);
     const addons = Array.isArray(snapshot?.addons) ? snapshot.addons : [];
     const matches = addons.filter((addon) => normalizeAddonId(addon?.id) === addonId);
-    if (matches.length !== 1) {
-        throw createBlockedAddonError(addonId, 'unknown-addon', matches.length ? 'addon id is duplicated in the canonical snapshot' : 'addon is not active');
-    }
+    if (!matches.length) throw createBlockedAddonError(addonId, 'inactive-addon', 'addon is not active');
+    if (matches.length !== 1) throw createBlockedAddonError(addonId, 'unknown-addon', 'addon id is duplicated in the canonical snapshot');
 
     const addon = matches[0];
     for (const capability of ['typed-settings-v1', 'net-per-addon-v1']) {
@@ -355,7 +354,7 @@ class IsolatedAddonExecutionStore {
     }
 
     assertCurrent(activation) {
-        if (this.activations.get(activation.key) !== activation) throw new Error('PulseSync isolated addon activation ended');
+        if (this.activations.get(activation.key) !== activation) throw new DOMException('PulseSync isolated addon activation ended', 'AbortError');
     }
 
     finish(activation) {
@@ -384,7 +383,6 @@ class IsolatedAddonExecutionStore {
         const pending = typeof executionToken === 'string' ? this.pending.get(executionToken) : undefined;
         if (!pending || pending.senderId !== senderId) throw new Error('PulseSync isolated addon execution token is invalid or expired');
         this.pending.delete(executionToken);
-        this.assertCurrent(pending.activation);
         return pending;
     }
 
