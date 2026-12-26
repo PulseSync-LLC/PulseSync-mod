@@ -48,6 +48,7 @@ export type PulseSyncAddonIdentity = {
 }
 
 export type PulseSyncAddonSettingsStore = {
+    getSecret?: (key: string) => Promise<string | null>
     onAction?: (id: string, handler: () => void | Promise<void>) => Cleanup
     set?: (key: string, value: string | number | boolean) => Promise<boolean>
     getCurrent: () => Record<string, unknown>
@@ -244,6 +245,7 @@ export type PulseSyncAddonMountTarget =
 
 export type PulseSyncAddonMount = {
     target: PulseSyncAddonMountTarget
+    watchAttributes?: readonly string[]
     component: PulseSyncAddonComponent
 }
 

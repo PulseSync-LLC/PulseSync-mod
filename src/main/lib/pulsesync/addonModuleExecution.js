@@ -15,15 +15,14 @@ class AddonModuleExecutionStore {
         this.maxWorlds = maxWorlds;
         this.active = new Map();
         this.capabilities = new Map();
-        this.generations = new Map();
+        this.worlds = new Map();
     }
 
-    activate({ senderId, runtimeId, binding, descriptors, development = false, modManagedSessionKey, activationId = crypto.randomUUID() }) {
+    activate({ senderId, runtimeId, binding, worldScope, descriptors, development = false, modManagedSessionKey, activationId = crypto.randomUUID() }) {
         if (!Number.isSafeInteger(senderId) || typeof runtimeId !== 'string' || !runtimeId || typeof binding !== 'string' || !binding || binding.length > 16384) {
             throw moduleError('access-denied');
         }
-        const count = this.generations.get(senderId) || 0;
-        if (count >= this.maxWorlds) throw moduleError('reload-required');
+        if (typeof worldScope !== 'string' || !worldScope) throw moduleError('access-denied');
         const pins = Object.create(null);
         for (const [alias, descriptor] of Object.entries(descriptors)) {
             if (
@@ -54,6 +53,15 @@ class AddonModuleExecutionStore {
             });
         }
         const key = `${senderId}:${runtimeId}`;
+        const worlds = this.worlds.get(senderId) ?? new Map();
+        const worldKey = JSON.stringify([runtimeId, development, worldScope, Object.entries(pins).sort(([a], [b]) => a.localeCompare(b))]);
+        let worldId = worlds.get(worldKey);
+        if (worldId === undefined) {
+            if (worlds.size >= this.maxWorlds) throw moduleError('reload-required');
+            worldId = this.allocateWorld();
+            worlds.set(worldKey, worldId);
+            this.worlds.set(senderId, worlds);
+        }
         this.invalidate(this.active.get(key));
         const activation = Object.freeze({
             senderId,
@@ -62,11 +70,10 @@ class AddonModuleExecutionStore {
             modManagedSessionKey,
             binding,
             descriptors: Object.freeze(pins),
-            worldId: this.allocateWorld(),
+            worldId,
             activationId,
             capability: crypto.randomBytes(32).toString('hex'),
         });
-        this.generations.set(senderId, count + 1);
         this.active.set(key, activation);
         this.capabilities.set(activation.capability, activation);
         return activation;
@@ -77,9 +84,9 @@ class AddonModuleExecutionStore {
         return activation;
     }
 
-    resolve(senderId, capability, alias) {
+    resolve(senderId, worldId, capability, alias) {
         const activation = this.capabilities.get(capability);
-        if (!activation || activation.senderId !== senderId) throw moduleError('access-denied');
+        if (!activation || activation.senderId !== senderId || activation.worldId !== worldId) throw moduleError('access-denied');
         if (!validAlias(alias) || !Object.hasOwn(activation.descriptors, alias)) throw moduleError('undeclared-module');
         return { activation, descriptor: activation.descriptors[alias] };
     }
@@ -99,7 +106,7 @@ class AddonModuleExecutionStore {
 
     resetDocument(senderId) {
         this.invalidateSender(senderId);
-        this.generations.delete(senderId);
+        this.worlds.delete(senderId);
     }
 }
 

@@ -104,6 +104,7 @@ const isolatedAddonWorldIds = new Map();
 let nextIsolatedAddonWorldId = ISOLATED_ADDON_WORLD_ID_START;
 let isolatedAddonRuntimeSource = null;
 const isolatedAddonExecutionStore = new IsolatedAddonExecutionStore();
+const addonSecretScopes = new Map();
 const { AddonModuleHost } = require('./lib/pulsesync/addonModuleHost.js');
 const addonModuleHost = new AddonModuleHost(() => nextIsolatedAddonWorldId++);
 
@@ -287,10 +288,25 @@ const handleApplicationEvents = (window) => {
     const resetIdleUpdatePlayback = () => {
         quietPlaybackSince = null;
     };
+    const observedAddonWebContents = window.webContents;
+    const observedAddonSenderId = observedAddonWebContents.id;
+    const clearAddonSecretScopes = () => {
+        isolatedAddonExecutionStore.clearSender(observedAddonSenderId);
+        for (const [worldId, scope] of addonSecretScopes) {
+            if (scope.sender === observedAddonWebContents) addonSecretScopes.delete(worldId);
+        }
+    };
     window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-        if (isMainFrame && !isInPlace) resetIdleUpdatePlayback();
+        if (isMainFrame && !isInPlace) {
+            resetIdleUpdatePlayback();
+            clearAddonSecretScopes();
+        }
     });
-    window.webContents.on('render-process-gone', resetIdleUpdatePlayback);
+    window.webContents.on('render-process-gone', () => {
+        resetIdleUpdatePlayback();
+        clearAddonSecretScopes();
+    });
+    window.webContents.once('destroyed', clearAddonSecretScopes);
     let lastAudioChangeAt = 0;
     window.webContents.on('audio-state-changed', () => {
         lastAudioChangeAt = performance.now();
@@ -1605,6 +1621,40 @@ const registerGlobalApplicationEvents = () => {
         manager.completeAddonSettingsAction(requestId, ok);
     });
 
+    const getAddonSecretScope = (event, payload) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) return;
+        const scope = addonSecretScopes.get(payload?.worldId);
+        if (scope?.sender === event.sender && scope.frame === event.senderFrame && scope.capability === payload?.capability) return scope;
+    };
+
+    ipcRegistry.handle(events_js_1.Events.PULSESYNC_ADDON_SECRET_GET, async (event, payload) => {
+        const scope = getAddonSecretScope(event, payload);
+        if (!scope) throw new Error('PulseSync addon secret access denied');
+
+        const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
+        const assertCurrent = () => {
+            if (addonSecretScopes.get(payload.worldId) !== scope || manager.authorizationRevision !== scope.authorizationRevision) {
+                throw new Error('PulseSync addon secret access ended');
+            }
+            isolatedAddonExecutionStore.assertCurrent(scope.activation);
+            const current = resolveCanonicalAddon(manager.getWebHostAddonsSnapshot(), scope.addon.id);
+            if (current.code !== scope.addon.code || current.directoryName !== scope.addon.directoryName) {
+                throw new Error('PulseSync addon secret access ended');
+            }
+        };
+        assertCurrent();
+        const value = await manager.getAddonSecret(scope.addon.id, payload?.key);
+        assertCurrent();
+        return value;
+    });
+
+    ipcRegistry.on(events_js_1.Events.PULSESYNC_ADDON_SECRET_RELEASE, (event, payload) => {
+        const scope = getAddonSecretScope(event, payload);
+        if (!scope) return;
+        isolatedAddonExecutionStore.finish(scope.activation);
+        addonSecretScopes.delete(payload.worldId);
+    });
+
     ipcRegistry.handle(events_js_1.Events.PULSESYNC_SETTINGS_SNAPSHOT, () => {
         try {
             const mgr = pulseSyncManager_js_1 || (mainWindow ? (0, getPulseSyncManager)(mainWindow) : null);
@@ -1660,16 +1710,22 @@ const registerGlobalApplicationEvents = () => {
         if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)
             throw new Error('PulseSync isolated addon rejected an unknown sender');
 
+        let activation;
+        let moduleContext;
         try {
             const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
             const addon = resolveCanonicalAddon(manager.getWebHostAddonsSnapshot(), payload?.addonId);
             const channelToken = validateChannelToken(addon.id, payload?.channelToken);
+            const frame = event.senderFrame;
+            activation = isolatedAddonExecutionStore.begin(event.sender.id, addon.id);
             const settingsSnapshot = manager.getAddonSettingsSnapshot();
             const initialSettings = settingsSnapshot?.[addon.id] ?? {};
-            const moduleContext = addon.securityManifest ? await addonModuleHost.prepare(addon, event.sender.id) : null;
-            const worldId = moduleContext?.activation.worldId ?? getIsolatedAddonWorldId(event.sender, addon.id);
+            moduleContext = addon.securityManifest ? await addonModuleHost.prepare(addon, event.sender.id) : null;
+            const worldId = moduleContext?.activation?.worldId ?? getIsolatedAddonWorldId(event.sender, addon.id);
             const executionToken = isolatedAddonExecutionStore.prepare({
                 senderId: event.sender.id,
+                activation,
+                frame,
                 worldId,
                 addon,
                 channelToken,
@@ -1684,9 +1740,11 @@ const registerGlobalApplicationEvents = () => {
                     manager.getWebHostAddonsSnapshot(),
                 ),
                 worldName: `PulseSync addon ${addon.id}`,
-                ...(moduleContext ? { moduleCapability: moduleContext.activation.capability } : {}),
+                hasModuleActivation: Boolean(moduleContext?.activation),
             };
         } catch (error) {
+            if (activation) isolatedAddonExecutionStore.finish(activation);
+            if (moduleContext?.activation) addonModuleHost.invalidate(moduleContext.activation);
             eventsLogger.error('PULSESYNC_ISOLATED_ADDON_PREPARE handler failed:', error);
             throw error;
         }
@@ -1697,17 +1755,25 @@ const registerGlobalApplicationEvents = () => {
             throw new Error('PulseSync isolated addon rejected an unknown sender');
 
         const prepared = isolatedAddonExecutionStore.consume(payload?.executionToken, event.sender.id);
+        if (prepared.frame !== event.senderFrame) throw new Error('PulseSync isolated addon document changed');
         const clientMethods = payload?.clientMethods;
         if (!Array.isArray(clientMethods) || clientMethods.some((method) => typeof method !== 'string'))
             throw new TypeError('PulseSync isolated addon client methods are invalid');
-        const { addon, channelToken, initialSettings, worldId, moduleContext } = prepared;
+        const { activation, addon, channelToken, initialSettings, worldId, moduleContext } = prepared;
         const assertCurrentAddon = () => {
+            isolatedAddonExecutionStore.assertCurrent(activation);
             const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
             const current = resolveCanonicalAddon(manager.getWebHostAddonsSnapshot(), addon.id);
             if (current.code !== addon.code) throw new Error('PulseSync addon changed during activation');
         };
-        assertCurrentAddon();
-        if (moduleContext) addonModuleHost.assertCurrent(moduleContext.activation);
+        const secretScope = {
+            activation,
+            addon,
+            sender: event.sender,
+            frame: event.senderFrame,
+            capability: crypto.randomUUID(),
+            authorizationRevision: (pulseSyncManager_js_1 || getPulseSyncManager(mainWindow)).authorizationRevision,
+        };
         const init = {
             addon: {
                 id: addon.id,
@@ -1719,8 +1785,10 @@ const registerGlobalApplicationEvents = () => {
             initialSettings,
             channelToken,
             clientMethods,
+            secretCapability: secretScope.capability,
             capabilities: require('./lib/pulsesync/webHostRequirements.js').WEB_HOST_CAPABILITIES,
             ...(moduleContext ? { modules: moduleContext.init } : {}),
+            ...(moduleContext?.activation ? { moduleCapability: moduleContext.activation.capability } : {}),
         };
         const initCode = `delete globalThis.__PULSESYNC_ISOLATED_RUNTIME_READY__;\nObject.defineProperty(globalThis, '__PULSESYNC_ISOLATED_INIT__', { value: ${JSON.stringify(init)}, configurable: true });\nnull;`;
         const runtimeCode = `${getIsolatedAddonRuntimeSource()}\n;null;`;
@@ -1728,6 +1796,12 @@ const registerGlobalApplicationEvents = () => {
         const sourceBase = `pulsesync-isolated://${encodeURIComponent(addon.id)}`;
 
         try {
+            assertCurrentAddon();
+            if (moduleContext?.activation) {
+                await addonModuleHost.waitForWorldDisposal(moduleContext.activation);
+                assertCurrentAddon();
+            }
+            addonSecretScopes.set(worldId, secretScope);
             await event.sender.executeJavaScriptInIsolatedWorld(worldId, [
                 { code: initCode, url: `${sourceBase}/bootstrap.js` },
                 { code: runtimeCode, url: `${sourceBase}/runtime.js` },
@@ -1737,13 +1811,15 @@ const registerGlobalApplicationEvents = () => {
             ]);
             if (runtimeReady !== true) throw new Error(`[PulseSync Addons] Isolated addon ${addon.id} runtime initialization failed`);
             assertCurrentAddon();
-            if (moduleContext) addonModuleHost.assertCurrent(moduleContext.activation);
+            if (moduleContext?.activation) addonModuleHost.assertCurrent(moduleContext.activation);
             await event.sender.executeJavaScriptInIsolatedWorld(worldId, [{ code: addonCode, url: `${sourceBase}/addon.js` }]);
             assertCurrentAddon();
-            if (moduleContext) addonModuleHost.assertCurrent(moduleContext.activation);
+            if (moduleContext?.activation) addonModuleHost.assertCurrent(moduleContext.activation);
         } catch (error) {
             eventsLogger.error(`[PulseSync Addons] Isolated addon ${addon.id} execution failed:`, error);
-            if (moduleContext) addonModuleHost.invalidate(moduleContext.activation);
+            if (addonSecretScopes.get(worldId) === secretScope) addonSecretScopes.delete(worldId);
+            isolatedAddonExecutionStore.finish(activation);
+            if (moduleContext?.activation) addonModuleHost.invalidate(moduleContext.activation);
             throw error;
         }
 

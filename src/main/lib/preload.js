@@ -472,6 +472,7 @@ electron_1.contextBridge.exposeInMainWorld('lyricsfileParser', {
 });
 const waveAnalyserMethods = ['isAvailable', 'getProperties', 'getByteFrequencyData', 'getFloatFrequencyData', 'getByteTimeDomainData', 'getFloatTimeDomainData'];
 const waveAnalyserWorlds = new Set();
+const addonModuleBridgeWorlds = new Set();
 let waveAnalyserProvider = null;
 const waveAnalyserBridge = Object.fromEntries(
     waveAnalyserMethods.map((method) => [
@@ -503,14 +504,19 @@ electron_1.contextBridge.exposeInMainWorld('pulseSyncWebHost', {
         }
 
         electron_1.webFrame.setIsolatedWorldInfo(worldId, { securityOrigin, name: worldName });
-        if (prepared.moduleCapability) {
+        if (prepared.hasModuleActivation && !addonModuleBridgeWorlds.has(worldId)) {
             electron_1.contextBridge.exposeInIsolatedWorld(
                 worldId,
                 '__PULSESYNC_MODULES__',
-                createAddonModuleBridge((...args) => electron_1.ipcRenderer.invoke(...args), prepared.moduleCapability),
+                createAddonModuleBridge((...args) => electron_1.ipcRenderer.invoke(...args), worldId),
             );
+            addonModuleBridgeWorlds.add(worldId);
         }
         if (!waveAnalyserWorlds.has(worldId)) {
+            electron_1.contextBridge.exposeInIsolatedWorld(worldId, '__PULSESYNC_ADDON_SECRETS__', {
+                read: (capability, key) => electron_1.ipcRenderer.invoke(events_js_1.Events.PULSESYNC_ADDON_SECRET_GET, { worldId, capability, key }),
+                dispose: (capability) => electron_1.ipcRenderer.send(events_js_1.Events.PULSESYNC_ADDON_SECRET_RELEASE, { worldId, capability }),
+            });
             electron_1.contextBridge.exposeInIsolatedWorld(worldId, '__PULSESYNC_WAVE_ANALYSER__', waveAnalyserBridge);
             waveAnalyserWorlds.add(worldId);
         }

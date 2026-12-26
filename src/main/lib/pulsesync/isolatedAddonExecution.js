@@ -67,9 +67,41 @@ const isExecutableMarkup = (value) =>
     /\b(?:href|src|action|formaction|xlink:href)\s*=\s*['"]?\s*javascript\s*:/i.test(value) ||
     /<\s*iframe\b[^>]*\bsrcdoc\s*=/i.test(value);
 
-const isExecutableAttribute = (name, value) => {
+// DOM event handler properties from lib.dom.d.ts and Chromium extensions. Attribute writes use the stricter markup policy.
+const eventHandlerProperties = new Set(
+    `
+    onabort onaddsourcebuffer onaddtrack onafterprint onanimationcancel onanimationend onanimationiteration onanimationstart
+    onaudioprocess onauxclick onbeforecopy onbeforecut onbeforeinput onbeforematch onbeforepaste onbeforeprint onbeforetoggle
+    onbeforeunload onbeforexrselect onblocked onblur onboundary onbufferedamountlow oncancel oncanplay oncanplaythrough onchange onclick
+    onclose onclosing oncommand oncomplete onconnect onconnecting onconnectionstatechange oncontentvisibilityautostatechange oncontextlost
+    oncontextmenu oncontextrestored oncontrollerchange oncopy oncuechange oncurrententrychange oncut ondataavailable ondatachannel
+    ondblclick ondequeue ondevicechange ondevicemotion ondeviceorientation ondeviceorientationabsolute ondisconnect ondispose ondrag
+    ondragend ondragenter ondragleave ondragover ondragstart ondrop ondurationchange onemptied onencrypted onend onended onenter
+    onenterpictureinpicture onerror onexit onfinish onfocus onfocusin onfocusout onformdata onfreeze onfullscreenchange onfullscreenerror
+    ongamepadconnected ongamepaddisconnected ongatheringstatechange ongotpointercapture onhashchange onicecandidate onicecandidateerror
+    oniceconnectionstatechange onicegatheringstatechange oninput oninvalid onkeydown onkeypress onkeystatuseschange onkeyup
+    onlanguagechange onleavepictureinpicture onload onloadeddata onloadedmetadata onloadend onloading onloadingdone onloadingerror
+    onloadstart onlostpointercapture onmark onmessage onmessageerror onmidimessage onmousedown onmouseenter onmouseleave onmousemove
+    onmouseout onmouseover onmouseup onmousewheel onmute onnavigate onnavigateerror onnavigatesuccess onnegotiationneeded onoffline
+    ononline onopen onorientationchange onoverscroll onpagehide onpagereveal onpageshow onpageswap onpaste onpause onpayerdetailchange
+    onpaymentmethodchange onplay onplaying onpointercancel onpointerdown onpointerenter onpointerleave onpointerlockchange
+    onpointerlockerror onpointermove onpointerout onpointerover onpointerrawupdate onpointerup onpopstate onprioritychange
+    onprocessorerror onprogress onratechange onreadystatechange onrejectionhandled onrelease onremove onremovesourcebuffer onremovetrack
+    onreset onresize onresourcetimingbufferfull onresume onscroll onscrollend onscrollsnapchange onscrollsnapchanging onsearch
+    onsecuritypolicyviolation onseeked onseeking onselect onselectedcandidatepairchange onselectionchange onselectstart
+    onshippingaddresschange onshippingoptionchange onshow onsignalingstatechange onslotchange onsourceclose onsourceended onsourceopen
+    onstalled onstart onstatechange onstop onstorage onsubmit onsuccess onsuspend ontimeout ontimeupdate ontoggle ontonechange ontrack
+    ontransitioncancel ontransitionend ontransitionrun ontransitionstart onuncapturederror onunhandledrejection onunload onunmute onupdate
+    onupdateend onupdatefound onupdatestart onupgradeneeded onversionchange onvisibilitychange onvoiceschanged onvolumechange onwaiting
+    onwaitingforkey onwebkitanimationend onwebkitanimationiteration onwebkitanimationstart onwebkitfullscreenchange
+    onwebkitfullscreenerror onwebkittransitionend onwheel
+    `.trim().split(/\s+/),
+);
+
+const isExecutableAttribute = (name, value, property = false) => {
     const normalizedName = String(name).toLowerCase();
-    if (normalizedName.startsWith('on') || normalizedName === 'srcdoc') return true;
+    if (normalizedName.startsWith('on')) return !property || eventHandlerProperties.has(normalizedName);
+    if (normalizedName === 'srcdoc') return true;
     return ['href', 'src', 'action', 'formaction', 'xlink:href'].includes(normalizedName) && /^\s*javascript\s*:/i.test(value);
 };
 
@@ -113,7 +145,9 @@ const findBlockedCapability = (root) => {
                 if (['innerHTML', 'outerHTML'].includes(propertyName) && isExecutableMarkup(value)) {
                     return `executable markup through ${propertyName} is not allowed`;
                 }
-                if (isExecutableAttribute(propertyName, value)) return `executable DOM property ${propertyName} is not allowed`;
+                if (isExecutableAttribute(propertyName, value, true)) {
+                    return `executable DOM property ${propertyName} is not allowed`;
+                }
             }
         }
 
@@ -310,10 +344,36 @@ class IsolatedAddonExecutionStore {
     constructor(now = () => Date.now()) {
         this.now = now;
         this.pending = new Map();
+        this.activations = new Map();
+    }
+
+    begin(senderId, addonId) {
+        const key = JSON.stringify([senderId, addonId]);
+        const activation = { key, senderId };
+        this.activations.set(key, activation);
+        return activation;
+    }
+
+    assertCurrent(activation) {
+        if (this.activations.get(activation.key) !== activation) throw new Error('PulseSync isolated addon activation ended');
+    }
+
+    finish(activation) {
+        if (this.activations.get(activation.key) === activation) this.activations.delete(activation.key);
+    }
+
+    clearSender(senderId) {
+        for (const activation of this.activations.values()) {
+            if (activation.senderId === senderId) this.finish(activation);
+        }
+        for (const [token, pending] of this.pending) {
+            if (pending.senderId === senderId) this.pending.delete(token);
+        }
     }
 
     prepare(value) {
         this.clearExpired();
+        this.assertCurrent(value.activation);
         const executionToken = crypto.randomUUID();
         this.pending.set(executionToken, { ...value, expiresAt: this.now() + ISOLATED_EXECUTION_TTL_MS });
         return executionToken;
@@ -324,13 +384,17 @@ class IsolatedAddonExecutionStore {
         const pending = typeof executionToken === 'string' ? this.pending.get(executionToken) : undefined;
         if (!pending || pending.senderId !== senderId) throw new Error('PulseSync isolated addon execution token is invalid or expired');
         this.pending.delete(executionToken);
+        this.assertCurrent(pending.activation);
         return pending;
     }
 
     clearExpired() {
         const now = this.now();
         for (const [token, pending] of this.pending) {
-            if (pending.expiresAt <= now) this.pending.delete(token);
+            if (pending.expiresAt <= now) {
+                this.pending.delete(token);
+                this.finish(pending.activation);
+            }
         }
     }
 }

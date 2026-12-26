@@ -21,7 +21,7 @@ import {
     diagnosticFailureStatus,
     type DiagnosticEvent,
 } from '../runtime/addonDiagnostics'
-import type { ApiResponse, IsolatedEventKind, IsolatedInit, IsolatedLogLevel } from './contracts'
+import type { ApiResponse, IsolatedEventKind, IsolatedInit, IsolatedLogLevel, IsolatedWindow } from './contracts'
 
 type PendingCall = {
     resolve: (value: unknown) => void
@@ -214,7 +214,7 @@ export class IsolatedBridge {
 
         const identity = createAddonIdentity(init.addon)
 
-        const settingsStore = this.diagnostics.instrument(
+        const settings = this.diagnostics.instrument(
             {
                 getCurrent: () => this.currentSettings,
                 set: (key: string, value: string | number | boolean) =>
@@ -255,6 +255,25 @@ export class IsolatedBridge {
             },
             'settings',
         )
+
+        const secrets = (window as IsolatedWindow).__PULSESYNC_ADDON_SECRETS__
+        const capability = init.secretCapability
+        const settingsStore = Object.freeze({
+            ...settings,
+            ...(secrets && capability
+                ? {
+                      getSecret: async (key: string) => {
+                          this.lifetime.signal.throwIfAborted()
+
+                          const value = await secrets.read(capability, key)
+
+                          this.lifetime.signal.throwIfAborted()
+
+                          return value
+                      },
+                  }
+                : {}),
+        })
 
         this.pulsesyncApi = Object.freeze(
             new Proxy(Object.create(null) as PulseSyncApi & PulseSyncWebHostClient, {
@@ -983,6 +1002,12 @@ export class IsolatedBridge {
 
         this.disposed = true
         this.lifetime.abort(new DOMException('Addon disabled', 'AbortError'))
+
+        const secrets = (window as IsolatedWindow).__PULSESYNC_ADDON_SECRETS__
+
+        if (this.init.secretCapability) {
+            secrets?.dispose(this.init.secretCapability)
+        }
 
         if (this.started) {
             document.removeEventListener(this.eventName('resource-cancel'), this.handleResourceCancel)

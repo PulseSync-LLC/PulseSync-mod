@@ -12,6 +12,7 @@ class AddonModuleHost {
     constructor(allocateWorld, { trustedKeys } = {}) {
         this.store = new AddonModuleExecutionStore({ allocateWorld });
         this.pending = new Map();
+        this.worldDisposals = new Map();
         this.manager = null;
         this.webContents = null;
         this.statusTimer = null;
@@ -24,6 +25,7 @@ class AddonModuleHost {
         this.detach?.();
         this.manager = manager;
         this.webContents = webContents;
+        const senderId = webContents.id;
         const reconcile = () => this.reconcile();
         const invalidate = () => this.invalidateAll();
         const disconnected = (_reason, interrupted = new Set()) => {
@@ -49,7 +51,12 @@ class AddonModuleHost {
         const navigation = (_event, _url, inPlace, isMainFrame) => {
             if (isMainFrame && !inPlace) this.invalidateAll();
         };
-        const reset = () => this.store.resetDocument(webContents.id);
+        const reset = () => {
+            this.store.resetDocument(senderId);
+            for (const [worldId, disposal] of this.worldDisposals) {
+                if (disposal.senderId === senderId) this.worldDisposals.delete(worldId);
+            }
+        };
         const destroyed = () => {
             this.invalidateAll();
             reset();
@@ -75,21 +82,36 @@ class AddonModuleHost {
     }
 
     invalidate(activation) {
+        if (this.store.capabilities.get(activation.capability) !== activation) return;
         this.store.invalidate(activation);
         if (activation.modManagedSessionKey) {
             void this.manager?.requestModModuleLifecycle('dispose', { activationId: activation.activationId }).catch(() => {});
         } else if (!activation.development) {
             void this.manager?.requestAddonModule({ operation: 'dispose', activationId: activation.activationId }).catch(() => {});
         }
-        if (this.webContents && !this.webContents.isDestroyed()) {
-            void this.webContents
-                .executeJavaScriptInIsolatedWorld(activation.worldId, [
-                    {
-                        code: 'globalThis.__PULSESYNC_ISOLATED_DISPOSE__?.(); null;',
-                    },
-                ])
-                .catch(() => {});
+        if (this.webContents && !this.webContents.isDestroyed() && !this.worldDisposals.has(activation.worldId)) {
+            const worldId = activation.worldId;
+            const webContents = this.webContents;
+            const disposal = Promise.resolve().then(() =>
+                webContents.executeJavaScriptInIsolatedWorld(worldId, [{ code: 'globalThis.__PULSESYNC_ISOLATED_DISPOSE__?.(); null;' }]),
+            );
+            this.worldDisposals.set(worldId, { senderId: activation.senderId, promise: disposal });
+            void disposal.then(
+                () => {
+                    if (this.worldDisposals.get(worldId)?.promise === disposal) this.worldDisposals.delete(worldId);
+                },
+                () => {},
+            );
         }
+    }
+
+    async waitForWorldDisposal(activation) {
+        try {
+            await this.worldDisposals.get(activation.worldId)?.promise;
+        } catch {
+            throw moduleError('reload-required');
+        }
+        this.assertCurrent(activation);
     }
 
     invalidateAll() {
@@ -177,16 +199,20 @@ class AddonModuleHost {
         const assertPending = () => {
             if (pending.cancelled || manager !== this.manager || localFingerprint(this.current(addon.id)) !== pending.fingerprint) throw moduleError('aborted');
         };
+        const invalidatePrevious = () => {
+            const previous = this.store.active.get(`${senderId}:${addon.id}`);
+            if (previous) this.invalidate(previous);
+        };
         assertPending();
         if (addon.localModules) {
             const binding = localFingerprint(addon);
             if (localFingerprint(this.current(addon.id)) !== binding) throw moduleError('aborted');
-            const previous = this.store.active.get(`${senderId}:${addon.id}`);
-            if (previous) this.invalidate(previous);
+            invalidatePrevious();
             const activation = this.store.activate({
                 senderId,
                 runtimeId: addon.id,
                 binding,
+                worldScope: binding,
                 descriptors: addon.localModules,
                 activationId,
                 development: true,
@@ -194,8 +220,25 @@ class AddonModuleHost {
             return { activation, init: { descriptors: activation.descriptors, errors: {}, development: true } };
         }
         let modManagedSessionKey;
+        const unavailable = (errors) => {
+            invalidatePrevious();
+            return { init: { descriptors: {}, errors } };
+        };
+        const dispose = () =>
+            modManagedSessionKey
+                ? manager.requestModModuleLifecycle('dispose', { activationId }).catch(() => {})
+                : manager.requestAddonModule({ operation: 'dispose', activationId }).catch(() => {});
         try {
-            const response = await manager.requestAddonModule({ operation: 'resolve', addonId: addon.id, activationId, modManaged: true });
+            let response;
+            try {
+                response = await manager.requestAddonModule({ operation: 'resolve', addonId: addon.id, activationId, modManaged: true });
+            } catch (error) {
+                assertPending();
+                const reason = /^PulseSync modules: (unavailable|unsupported-host|access-denied|aborted)$/.exec(error?.message ?? '')?.[1];
+                if (!reason) throw error;
+                void dispose();
+                return unavailable(Object.fromEntries(Object.keys(addon.securityManifest.modules).map((alias) => [alias, reason])));
+            }
             if (typeof response.modManagedSessionKey === 'string' && /^[a-f0-9]{64}$/.test(response.modManagedSessionKey)) {
                 modManagedSessionKey = response.modManagedSessionKey;
             }
@@ -205,20 +248,36 @@ class AddonModuleHost {
             assertAddonBinding(this.current(addon.id), binding);
             const resolution = this.verifyToken(response.resolution, 'ps-addon-module-resolution+jwt');
             assertAddonBinding(addon, resolution.binding);
-            if (resolution.activationId !== activationId || resolution.binding.releaseId !== binding.releaseId) throw moduleError('integrity-mismatch');
+            if (
+                resolution.activationId !== activationId ||
+                resolution.binding.releaseId !== binding.releaseId ||
+                typeof binding.sub !== 'string' ||
+                !binding.sub ||
+                resolution.sub !== binding.sub
+            )
+                throw moduleError('integrity-mismatch');
             for (const [alias, ref] of Object.entries(addon.securityManifest.modules)) {
                 const descriptor = resolution.descriptors?.[alias];
-                if (!descriptor && !ref.optional) throw moduleError(resolution.errors?.[alias] || 'unavailable');
                 if (descriptor && (descriptor.moduleId !== ref.moduleId || descriptor.apiMajor !== ref.apiMajor || (ref.version && descriptor.version !== ref.version)))
                     throw moduleError('incompatible-api');
             }
             if (Object.keys(resolution.descriptors).some((alias) => !Object.hasOwn(addon.securityManifest.modules, alias))) throw moduleError('undeclared-module');
-            const previous = this.store.active.get(`${senderId}:${addon.id}`);
-            if (previous) this.invalidate(previous);
+            const errors = Object.fromEntries(
+                Object.keys(addon.securityManifest.modules)
+                    .filter((alias) => !resolution.descriptors[alias])
+                    .map((alias) => [alias, resolution.errors?.[alias] || 'unavailable']),
+            );
+            if (!Object.keys(resolution.descriptors).length) {
+                void dispose();
+                return unavailable(errors);
+            }
+
+            invalidatePrevious();
             const activation = this.store.activate({
                 senderId,
                 runtimeId: addon.id,
                 binding: response.releaseBinding,
+                worldScope: sha256(JSON.stringify([pending.fingerprint, binding.releaseId, binding.sub])),
                 descriptors: resolution.descriptors,
                 activationId,
                 modManagedSessionKey,
@@ -228,15 +287,11 @@ class AddonModuleHost {
                 activation,
                 init: {
                     descriptors: activation.descriptors,
-                    errors: resolution.errors,
+                    errors,
                 },
             };
         } catch (error) {
-            if (modManagedSessionKey) {
-                void manager.requestModModuleLifecycle('dispose', { activationId }).catch(() => {});
-            } else {
-                void manager.requestAddonModule({ operation: 'dispose', activationId }).catch(() => {});
-            }
+            void dispose();
             throw error;
         }
     }
@@ -260,13 +315,13 @@ class AddonModuleHost {
         ipcMain.handle(MODULE_IPC.dispose, (event, payload) => {
             assertSender(event);
             const activation = this.store.capabilities.get(payload?.capability);
-            if (!activation || activation.senderId !== event.sender.id) return false;
+            if (!activation || activation.senderId !== event.sender.id || activation.worldId !== payload?.worldId) return false;
             this.invalidate(activation);
             return true;
         });
         ipcMain.handle(MODULE_IPC.request, async (event, payload) => {
             assertSender(event);
-            const { activation, descriptor } = this.store.resolve(event.sender.id, payload?.capability, payload?.alias);
+            const { activation, descriptor } = this.store.resolve(event.sender.id, payload?.worldId, payload?.capability, payload?.alias);
             this.assertCurrent(activation);
             if (payload?.operation !== 'load') throw moduleError('access-denied');
             let bytes;

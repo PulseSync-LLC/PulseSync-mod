@@ -25,6 +25,10 @@ export type ModuleBridge = {
     load: (alias: string, bytes?: Uint8Array) => Promise<{ kind: 'javascript' | 'wasm'; bytes?: Uint8Array }>
     dispose: () => Promise<unknown>
 }
+export type ModuleTransport = {
+    load: (capability: string, alias: string, bytes?: Uint8Array) => ReturnType<ModuleBridge['load']>
+    dispose: (capability: string) => ReturnType<ModuleBridge['dispose']>
+}
 export type ModuleInit = {
     descriptors: Record<string, Descriptor>
     errors: Record<string, string>
@@ -39,12 +43,17 @@ export class IsolatedModuleRuntime {
     private registration?: { alias: string; definition?: Definition }
     private queue: Promise<unknown> = Promise.resolve()
 
-    private readonly bridge: ModuleBridge
+    private readonly bridge: ModuleBridge | undefined
     private readonly init: ModuleInit
     private readonly api: PulseSyncAddonApi
     private readonly diagnostics: AddonDiagnostics
 
-    constructor(bridge: ModuleBridge, init: ModuleInit, api: PulseSyncAddonApi, diagnostics: AddonDiagnostics) {
+    constructor(
+        bridge: ModuleBridge | undefined,
+        init: ModuleInit,
+        api: PulseSyncAddonApi,
+        diagnostics: AddonDiagnostics,
+    ) {
         this.bridge = bridge
         this.init = init
         this.api = api
@@ -119,6 +128,12 @@ export class IsolatedModuleRuntime {
     private async initialize(alias: string, kind: Descriptor['kind'], options: Options) {
         this.assertActive()
 
+        const bridge = this.bridge
+
+        if (!bridge) {
+            throw new Error('PulseSync modules: unsupported-host')
+        }
+
         const descriptor = Object.freeze({ ...this.init.descriptors[alias] })
         let bytes: Uint8Array | undefined
 
@@ -144,7 +159,7 @@ export class IsolatedModuleRuntime {
 
             try {
                 return await this.diagnostics.invoke(`modules.${alias}.bridge`, 'module', () =>
-                    this.bridge.load(alias, bytes),
+                    bridge.load(alias, bytes),
                 )
             } finally {
                 if (this.registration === pending) {
@@ -242,7 +257,12 @@ export class IsolatedModuleRuntime {
 
         this.abort.abort()
         this.registration = undefined
-        void this.diagnostics.invoke('modules.dispose', 'module', () => this.bridge.dispose()).catch(() => {})
+
+        const bridge = this.bridge
+
+        if (bridge) {
+            void this.diagnostics.invoke('modules.dispose', 'module', () => bridge.dispose()).catch(() => {})
+        }
 
         for (const cleanup of this.cleanups) {
             try {

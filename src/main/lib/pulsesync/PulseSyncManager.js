@@ -210,7 +210,11 @@ class PulseSyncManager extends EventEmitter {
         const obsoleteStallIds = Object.entries(this._addonRecoveryState.legacy.quarantine)
             .filter(([, entry]) => entry.reason === 'application-init-stall')
             .map(([id]) => id);
-        if (obsoleteStallIds.length || storedRecoveryState?.legacy?.retryOnNextStart !== undefined) {
+        const runtimeFailures = Object.entries(this._addonRecoveryState.webHost.quarantine)
+            .filter(([, entry]) => entry.reason === 'addon-runtime-failed')
+            .map(([id]) => id);
+        if (obsoleteStallIds.length || runtimeFailures.length || storedRecoveryState?.legacy?.retryOnNextStart !== undefined) {
+            for (const id of runtimeFailures) delete this._addonRecoveryState.webHost.quarantine[id];
             for (const id of obsoleteStallIds) delete this._addonRecoveryState.legacy.quarantine[id];
             if (this._addonRecoveryState.pendingNotice?.runtime === 'legacy' && obsoleteStallIds.includes(this._addonRecoveryState.pendingNotice.id)) {
                 this._addonRecoveryState.pendingNotice = null;
@@ -1337,6 +1341,21 @@ class PulseSyncManager extends EventEmitter {
         pending.resolve(ok === true && this.isAuthorized && this.socket?.connected === true);
     }
 
+    async getAddonSecret(addonId, key) {
+        if (!this.isAuthorized || !this.socket?.connected) throw new Error('PulseSync desktop client is unavailable');
+        if (typeof key !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(key)) throw new TypeError('Invalid addon secret');
+        const result = await this.socket
+            .timeout(5000)
+            .emitWithAck('ADDON_SETTINGS_SECRET_GET', { addonId, key })
+            .catch(() => {
+                throw new Error('PulseSync desktop client did not acknowledge the secret request');
+            });
+        if (result?.ok !== true || (result.value !== null && (typeof result.value !== 'string' || result.value.length > 8192))) {
+            throw new Error('Could not read addon secret');
+        }
+        return result.value;
+    }
+
     async setAddonSetting(addonId, key, value) {
         if (!this.isAuthorized || !this.socket?.connected) throw new Error('PulseSync desktop client is unavailable');
         if (
@@ -1428,14 +1447,14 @@ class PulseSyncManager extends EventEmitter {
         const socketId = socket.id;
         const isCurrentConnection = () => this.socket === socket && socket.connected && socket.id === socketId;
         const deadline = Date.now() + 20000;
-        // A load still needs a fresh signed approval. A lost acknowledgement on the same
-        // connection should reject that load without disposing unrelated modules.
-        const canRetryLoad = () => (payload.operation === 'load' || payload.operation === 'load-local') && this.isAuthorized && isCurrentConnection();
+        // The resolver and loader handle their own failures while this connection is current.
+        const canHandleFailure = payload.operation === 'resolve' || payload.operation === 'load' || payload.operation === 'load-local';
+        const keepActivation = () => canHandleFailure && this.isAuthorized && isCurrentConnection();
         const response = await socket
             .timeout(Math.max(1, deadline - Date.now()))
             .emitWithAck('ADDON_MODULE_REQUEST', { ...payload, transportToken, deadline })
             .catch(() => {
-                if (canRetryLoad()) {
+                if (keepActivation()) {
                     throw new Error('PulseSync modules: unavailable');
                 }
                 if (payload.operation !== 'dispose' && (!payload.modManaged || isCurrentConnection())) this.emit('module-revoked', payload.activationId);
@@ -1448,7 +1467,7 @@ class PulseSyncManager extends EventEmitter {
                 throw new Error('PulseSync modules: unavailable');
             });
         if (!this.isAuthorized || !isCurrentConnection() || Date.now() >= deadline) {
-            if (canRetryLoad()) throw new Error('PulseSync modules: unavailable');
+            if (keepActivation()) throw new Error('PulseSync modules: unavailable');
             if (payload.operation !== 'dispose' && (!payload.modManaged || isCurrentConnection())) {
                 this.emit('module-revoked', payload.activationId);
                 void this.requestAddonModule({ operation: 'dispose', activationId: payload.activationId }).catch(() => {});

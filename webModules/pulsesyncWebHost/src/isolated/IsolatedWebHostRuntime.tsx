@@ -62,12 +62,22 @@ export class IsolatedWebHostRuntime {
         this.bridge.start()
 
         if (this.init.modules) {
-            if (!this.isolatedWindow.__PULSESYNC_MODULES__) {
+            const transport = this.isolatedWindow.__PULSESYNC_MODULES__
+            const capability = this.init.moduleCapability
+            const moduleBridge =
+                transport && capability
+                    ? {
+                          load: (alias: string, bytes?: Uint8Array) => transport.load(capability, alias, bytes),
+                          dispose: () => transport.dispose(capability),
+                      }
+                    : undefined
+
+            if (!moduleBridge && Object.keys(this.init.modules.descriptors).length) {
                 throw new Error('PulseSync modules: unsupported-host')
             }
 
             this.modules = new IsolatedModuleRuntime(
-                this.isolatedWindow.__PULSESYNC_MODULES__,
+                moduleBridge,
                 this.init.modules,
                 this.bridge.addonApi,
                 this.bridge.diagnostics,
