@@ -55,15 +55,19 @@ export type IsolatedAddonFailure = {
 }
 
 const MAX_API_CALLS_PER_WINDOW = 300
-const MAX_PLAYER_READS_PER_SECOND = 240
-const PLAYER_STATE_READS = new Set([
+const MAX_LOCAL_READS_PER_SECOND = 240
+const LOCAL_CLIENT_READS = new Set([
     'getPlayerSnapshot',
+    'getCurrentTrack',
     'getProgress',
     'getDuration',
     'getVolume',
     'getRepeatMode',
     'isPlaying',
     'isShuffle',
+    'getDisplayMaxFps',
+    'getPlatform',
+    'getRouteSnapshot',
 ])
 const RUNTIME_FAILURE_WINDOW_MS = 10_000
 const RUNTIME_FAILURE_THRESHOLD = 3
@@ -189,7 +193,8 @@ export class IsolatedAddonRuntime {
     private readonly resourceLifetime = new AbortController()
     private destroyed = false
     private readonly apiCalls = { startedAt: 0, count: 0 }
-    private readonly playerReads = { startedAt: 0, count: 0 }
+    private readonly clientReads = { startedAt: 0, count: 0 }
+    private readonly storageReads = { startedAt: 0, count: 0 }
     private readonly registrationPromise: Promise<void>
     private resolveRegistration!: () => void
     private rejectRegistration!: (error: Error) => void
@@ -359,11 +364,18 @@ export class IsolatedAddonRuntime {
     }
 
     private checkApiRateLimit(request: ApiRequest) {
-        const playerRead =
-            request.target === undefined && request.args.length === 0 && PLAYER_STATE_READS.has(request.method)
-        const bucket = playerRead ? this.playerReads : this.apiCalls
-        const windowMs = playerRead ? 1000 : API_RATE_WINDOW_MS
-        const limit = playerRead ? MAX_PLAYER_READS_PER_SECOND : MAX_API_CALLS_PER_WINDOW
+        const clientRead =
+            request.target === undefined && request.args.length === 0 && LOCAL_CLIENT_READS.has(request.method)
+        const storageRead =
+            request.target === 'storage' &&
+            request.method === 'get' &&
+            request.args.length === 1 &&
+            typeof request.args[0] === 'string' &&
+            request.args[0].length > 0
+        const localRead = clientRead || storageRead
+        const bucket = clientRead ? this.clientReads : storageRead ? this.storageReads : this.apiCalls
+        const windowMs = localRead ? 1000 : API_RATE_WINDOW_MS
+        const limit = localRead ? MAX_LOCAL_READS_PER_SECOND : MAX_API_CALLS_PER_WINDOW
         const now = Date.now()
 
         if (now - bucket.startedAt >= windowMs) {
