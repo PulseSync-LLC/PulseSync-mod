@@ -56,7 +56,11 @@ export interface YnisonController {
     }): void;
 }
 type ListeningWindow = Window & {
-    ynison?: { state?: YnisonController; interceptActivity?: () => void };
+    ynison?: {
+        state?: YnisonController;
+        ownedByOtherDevice?: () => boolean;
+        interceptActivity?: () => boolean | void;
+    };
     __pulseSyncListeningLockUntil?: number;
 };
 
@@ -65,7 +69,13 @@ export function getYnison(): YnisonController | undefined {
 }
 
 export function ownedByOtherDevice(): boolean {
-    const state = getYnison();
+    const ynison = (window as ListeningWindow).ynison;
+
+    if (ynison?.ownedByOtherDevice) {
+        return ynison.ownedByOtherDevice();
+    }
+
+    const state = ynison?.state;
     const local = state?.options.deviceConfig.info.device_id;
     const active = state?.currentState.active_device_id_optional;
 
@@ -81,9 +91,7 @@ export function reclaimLocalPlayback(): boolean {
 
     // An explicit local button press uses Music's own activity interception.
     // Ordinary synchronization must never take over another device silently.
-    ynison.interceptActivity();
-
-    return true;
+    return ynison.interceptActivity() !== false;
 }
 
 export function lockListeningControls(until: number): void {

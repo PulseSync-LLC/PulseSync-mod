@@ -1289,6 +1289,7 @@
                 let accountId = null;
                 let serverStateReceived = false;
                 let localFallback = false;
+                let applyingLocalState = false;
                 let restoreTimer = null;
                 let saveTimer = null;
                 let savedQueue = null;
@@ -1324,9 +1325,24 @@
                         isPlaybackStatus(state.status),
                     );
                 };
+                const isInitialPlayer = (state) => {
+                    const queue = state?.player_queue;
+                    return (
+                        queue?.current_playable_index === -1 &&
+                        queue.entity_id === '' &&
+                        queue.entity_type === u.lv.VARIOUS &&
+                        Array.isArray(queue.playable_list) &&
+                        !queue.playable_list.length &&
+                        !queue.initial_entity_optional &&
+                        !queue.adding_options_optional &&
+                        !queue.queue &&
+                        !state.player_queue_inject_optional
+                    );
+                };
                 const save = () => {
                     clearTimeout(saveTimer);
                     saveTimer = null;
+                    if (applyingLocalState) return;
                     try {
                         const local = client.stateController.getLocalPlaybackSnapshot?.();
                         if (!local?.canRestore) return;
@@ -1370,7 +1386,8 @@
                         const savedId = playerState
                             ? playerState.player_queue.playable_list[playerState.player_queue.current_playable_index]?.playable_id
                             : savedQueue.playableId;
-                        const position = playback?.playerState?.progress?.value?.position;
+                        const pending = playback?.queueState?.currentEntity?.value?.positionSec;
+                        const position = status.paused && Number.isFinite(pending) ? pending : playback?.playerState?.progress?.value?.position;
                         if (currentId != null && String(currentId) === String(savedId) && Number.isFinite(position) && position >= 0)
                             status.progress_ms = Math.round(position * 1000);
                         const device = state.devices.find((device) => device.info?.device_id === client.deviceConfig.info.device_id);
@@ -1397,7 +1414,7 @@
                         client.logger.error('[PulseSync] Failed to save local playback state', { error: (0, d.y0)(error) });
                     }
                 };
-                const restore = () => {
+                const restore = async () => {
                     clearTimeout(restoreTimer);
                     restoreTimer = null;
                     if (serverStateReceived || localFallback) return;
@@ -1409,8 +1426,8 @@
                             return;
                         }
                         localFallback = true;
-                        if (local.playerState?.player_queue.playable_list.length) return;
-                        if (client.stateController.state.player_state.player_queue.playable_list.length) return;
+                        const player = local.playerState;
+                        if ((player && !isInitialPlayer(player)) || !isInitialPlayer(client.stateController.state.player_state)) return;
                         const cached = JSON.parse(window.localStorage.getItem(key));
                         if (!isPlayerState(cached?.playerState) || !cached.playerState.player_queue.playable_list.length) return;
                         if (cached.queueId) {
@@ -1425,18 +1442,26 @@
                             }
                         }
                         const deviceId = client.deviceConfig.info.device_id;
-                        const state = h(deviceId);
-                        const device = client.createOutgoingDeviceData();
-                        if (typeof cached.volume === 'number' && cached.volume >= 0 && cached.volume <= 1) {
-                            device.volume = cached.volume;
-                            device.volume_info.volume = cached.volume;
-                        }
+                        const state = client.stateController.currentState;
                         state.player_state = cached.playerState;
                         state.player_state.status.paused = true;
                         state.player_state.status.version = (0, d.fD)(deviceId, 0);
-                        state.devices = [device];
-                        state.active_device_id_optional = deviceId;
-                        client.stateController.updateState({ newState: state, skipVersionCompare: true, trigger: 'PulseSyncLocalRestore' });
+                        applyingLocalState = true;
+                        try {
+                            client.stateController.updateState({
+                                newState: state,
+                                skipVersionCompare: true,
+                                trigger: 'PulseSyncLocalRestore',
+                                localVolume: typeof cached.volume === 'number' && cached.volume >= 0 && cached.volume <= 1 ? cached.volume : undefined,
+                            });
+                            await client.stateController.whenPlaybackSettled?.();
+                        } finally {
+                            // Native player events project the restored queue on the next timer tick.
+                            setTimeout(() => {
+                                applyingLocalState = false;
+                                if (!saveTimer) saveTimer = setTimeout(save, 1000);
+                            }, 0);
+                        }
                     } catch (error) {
                         client.logger.error('[PulseSync] Failed to restore local playback state', { error: (0, d.y0)(error) });
                     }
@@ -1468,6 +1493,16 @@
                     get awaitingServerState() {
                         return localFallback && !serverStateReceived;
                     },
+                    get applyingLocalState() {
+                        return applyingLocalState;
+                    },
+                    onInitialState: restore,
+                    isInitialState(state, isFullStateResponse) {
+                        return (!serverStateReceived || isFullStateResponse) && Array.isArray(state?.devices) && isInitialPlayer(state.player_state);
+                    },
+                    isFirstServerPlayer(state) {
+                        return !serverStateReceived && Array.isArray(state?.devices) && isPlayerState(state.player_state) && !isInitialPlayer(state.player_state);
+                    },
                     onConnectionDisabled() {
                         if (serverStateReceived || localFallback) return;
                         restore();
@@ -1479,27 +1514,44 @@
                     onV2ServerState(data) {
                         const state = data?.player_state?.state;
                         const queue = state?.queue;
-                        if (!Array.isArray(data?.devices) || !isPlaybackStatus(state?.playing_status) || !queue || queue.empty_queue) return;
+                        if (
+                            !Array.isArray(data?.devices) ||
+                            !data.devices.every((device) => device && typeof device === 'object' && !Array.isArray(device) && Object.keys(device).length) ||
+                            !isPlaybackStatus(state?.playing_status) ||
+                            !queue ||
+                            queue.empty_queue
+                        )
+                            return false;
                         const wave = queue.wave_queue;
                         if (wave) {
                             const { playable_list: list, current_playable_index: index, live_playable_index: liveIndex } = wave;
-                            if (!Array.isArray(list) || !Number.isInteger(index) || index < 0 || index >= list.length) return;
-                            if (!list.every((entry) => typeof entry?.track?.id === 'string' && entry.track.id.trim())) return;
-                            if (wave.wave_entity && (!Number.isInteger(liveIndex) || liveIndex < index || liveIndex >= list.length)) return;
+                            if (!Array.isArray(list) || !Number.isInteger(index) || index < 0 || index >= list.length) return false;
+                            if (!list.every((entry) => typeof entry?.track?.id === 'string' && entry.track.id.trim())) return false;
+                            if (wave.wave_entity && (!Number.isInteger(liveIndex) || liveIndex < index || liveIndex >= list.length)) return false;
                         } else if (queue.generative_queue) {
                             const id = queue.generative_queue.id;
-                            if (typeof id !== 'string' || !id.trim()) return;
+                            if (typeof id !== 'string' || !id.trim()) return false;
                         } else {
                             const fallback = queue.fm_radio_queue ?? queue.video_wave_queue;
-                            if (!fallback || typeof fallback !== 'object' || Array.isArray(fallback) || !Object.keys(fallback).length) return;
+                            if (!fallback || typeof fallback !== 'object' || Array.isArray(fallback) || !Object.keys(fallback).length) return false;
                         }
                         acceptServerState();
+                        return true;
                     },
                 };
             }
             // for PulseSync: END persist and restore account-scoped local Ynison state
 
             class O {
+                // for PulseSync: BEGIN expose the Ynison connector and state to the mod runtime
+                bindListeningBridge({ ownedByOtherDevice, interceptActivity }) {
+                    const bridge = { connector: this.connector, state: this.stateController, ownedByOtherDevice, interceptActivity };
+                    window.ynison = bridge;
+                    return () => {
+                        if (window.ynison === bridge) delete window.ynison;
+                    };
+                }
+                // for PulseSync: END expose the Ynison connector and state to the mod runtime
                 get isActive() {
                     let e = this.stateController.currentState.active_device_id_optional;
                     return !!(e && e === this.deviceConfig.info.device_id);
@@ -1533,18 +1585,30 @@
                     }
                     // for PulseSync: END forward state changes from other Ynison devices to the desktop bridge
                     let t = this.getMessageContext(e);
-                    if ((this.updateFullStateCompletion(t), !this.shouldIgnoreMessage(t))) {
+                    this.updateFullStateCompletion(t);
+                    if (this.localState?.isInitialState(e.rawData, t.isCurrentUpdateFullStateMessage)) {
+                        // Startup device notifications can repeat the empty handshake player under different request IDs.
+                        this.stateController.updateState(this.createActiveDeviceStateUpdate(this.overrideIncomingDeviceVolume(e.rawData)));
+                        this.localState.onInitialState();
+                        return;
+                    }
+                    if (this.isUpdateFullStateCompleted && !t.isCurrentUpdateFullStateMessage && this.localState?.isFirstServerPlayer(e.rawData))
+                        t.isCurrentUpdateFullStateMessage = true;
+                    if (!this.shouldIgnoreMessage(t)) {
                         let i = this.processMessageState(e, t);
                         if (this.localState?.awaitingServerState && t.isCurrentUpdateFullStateMessage) i.skipVersionCompare = true;
                         this.stateController.updateState(Object.assign(Object.assign({}, i), { isStateForRestore: t.isCurrentUpdateFullStateMessage }));
                     }
                     if (this.isUpdateFullStateCompleted) this.localState?.onServerState(e.rawData);
                 }
+                getMessageContext(e) {
+                    return {
+                        isCurrentUpdateFullStateMessage: this.updateFullStateMessageRid != null && e.rawData.rid === this.updateFullStateMessageRid,
+                        deviceTransition: this.getDeviceStateTransition(e),
+                    };
+                }
                 // for PulseSync: END coordinate server state with local Ynison restoration
 
-                getMessageContext(e) {
-                    return { isCurrentUpdateFullStateMessage: e.rawData.rid === this.updateFullStateMessageRid, deviceTransition: this.getDeviceStateTransition(e) };
-                }
                 getDeviceStateTransition(e) {
                     let t = e.rawData.active_device_id_optional === this.deviceConfig.info.device_id,
                         i = e.rawData.active_device_id_optional !== this.stateController.currentState.active_device_id_optional;
@@ -1659,6 +1723,9 @@
                     );
                 }
                 onStateChanged(e) {
+                    // for PulseSync: BEGIN keep local restore and its paused playback updates off the network
+                    if (e.options?.trigger === 'PulseSyncLocalRestore' || this.localState?.applyingLocalState) return;
+                    // for PulseSync: END keep local restore and its paused playback updates off the network
                     let t = !!(this.stateController.currentState.active_device_id_optional && !this.isActive);
                     if (this.isUpdateFullStateCompleted && !t) {
                         var i, n;
@@ -1736,9 +1803,6 @@
                             sessionId: t,
                         },
                     });
-                    // for PulseSync: BEGIN expose the Ynison connector and state to the mod runtime
-                    window.ynison = { connector: this.connector, state: this.stateController, interceptActivity: () => this.interceptActivity() };
-                    // for PulseSync: END expose the Ynison connector and state to the mod runtime
                     let n = () => this.isActive,
                         r = () => this.isSpectator;
                     ((this.metricsController = new T({
