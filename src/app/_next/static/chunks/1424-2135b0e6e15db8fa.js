@@ -1430,25 +1430,38 @@
                                 }),
                         );
                 }
+                // for PulseSync: BEGIN keep explicit resume scoped to the current source reload
                 resume() {
-                    return this.hooks.beforeMediaResume
+                    const reload = this.pendingReload;
+                    if (reload?.resumePromise) return reload.resumePromise;
+                    const isCurrent = () => !reload || this.pendingReload === reload;
+                    const resume = this.hooks.beforeMediaResume
                         .promise()
                         .catch((e) => {
-                            this.hooks.afterError.promise(e);
+                            if (isCurrent()) this.hooks.afterError.promise(e);
                         })
-                        .finally(() =>
-                            this.core
+                        .finally(() => {
+                            if (!isCurrent()) return;
+                            return this.core
                                 .resume()
                                 .then(() => {
+                                    if (!isCurrent()) return;
+                                    if (reload) reload.status = o.PLAYING;
                                     this.hooks.afterMediaResume.promise().catch((e) => {
                                         this.hooks.afterError.promise(e);
                                     });
                                 })
                                 .catch((e) => {
-                                    throw new q('Core resume error', { code: y.RESUME, cause: e });
-                                }),
-                        );
+                                    if (isCurrent()) throw new q('Core resume error', { code: y.RESUME, cause: e });
+                                });
+                        });
+                    if (!reload) return resume;
+                    reload.resumePromise = resume.finally(() => {
+                        reload.resumePromise = null;
+                    });
+                    return reload.resumePromise;
                 }
+                // for PulseSync: END keep explicit resume scoped to the current source reload
                 togglePause() {
                     switch (this.state.status.value) {
                         case o.PLAYING:
@@ -1647,8 +1660,20 @@
                 cancelPendingPlay() {
                     this.playRequestId = (this.playRequestId ?? 0) + 1;
                     this.pendingReload = null;
+                    const controller = this.mediaSourceController;
+                    this.mediaSourceController = null;
+                    controller?.abort();
                     this.core.abortPendingStartup?.();
                     this.core.cancelPendingCanplay?.();
+                }
+                async loadPlaybackSource(options) {
+                    const controller = new AbortController();
+                    this.mediaSourceController = controller;
+                    try {
+                        return await super.getMediaSource({ ...options, signal: controller.signal });
+                    } finally {
+                        if (this.mediaSourceController === controller) this.mediaSourceController = null;
+                    }
                 }
                 async play(e) {
                     const { entity, positionSec, source, diagnostic } = e;
@@ -1658,7 +1683,7 @@
                     const sourceStarted = performance.now();
                     let mediaSource;
                     try {
-                        mediaSource = source ?? (await super.getMediaSource({ entity, diagnostic }));
+                        mediaSource = source ?? (await this.loadPlaybackSource({ entity, diagnostic }));
                     } catch (error) {
                         if (requestId !== this.playRequestId) return;
                         this.stop().catch((stopError) => this.hooks.afterError.promise(stopError));
@@ -1699,21 +1724,22 @@
                     if (this.core.source.paused && this.state.status.value !== o.PAUSED) this.handlers.paused();
                     this.hooks.afterMediaPause.promise().catch((error) => this.hooks.afterError.promise(error));
                 }
-                // for PulseSync: BEGIN retain the latest seek while the replacement source loads
+                // for PulseSync: BEGIN retain playback status and the latest seek across overlapping source reloads
                 setProgress(positionSec) {
                     if (this.pendingReload) this.pendingReload.positionSec = positionSec;
                     return super.setProgress(positionSec);
                 }
-                async reload(e) {
+                async reload(e, pending = this.pendingReload) {
                     const { playId } = e;
-                    const reload = { positionSec: this.state.progress.value.position };
-                    const status = this.state.status.value;
+                    const reload =
+                        playId != null && pending?.player === this && pending.playId === playId ? pending : { player: this, playId, status: this.state.status.value };
+                    const initialPosition = this.state.progress.value.position;
                     this.cancelPendingPlay();
                     const requestId = this.playRequestId;
                     this.pendingReload = reload;
                     let source;
                     try {
-                        source = await super.getMediaSource({ entity: e, disableCache: true });
+                        source = await this.loadPlaybackSource({ entity: e, disableCache: true });
                     } catch (error) {
                         if (requestId !== this.playRequestId) return;
                         this.stop().catch((stopError) => this.hooks.afterError.promise(stopError));
@@ -1726,12 +1752,37 @@
                         if (requestId === this.playRequestId) this.hooks.afterError.promise(error);
                     }
                     if (requestId !== this.playRequestId) return;
-                    const { positionSec } = reload;
+                    if (reload.resumePromise) {
+                        await reload.resumePromise.catch(() => {});
+                        if (requestId !== this.playRequestId) return;
+                    }
+                    const { status, positionSec = initialPosition } = reload;
                     this.pendingReload = null;
                     this.activePlayId = playId;
                     if ([o.PLAYING, o.MEDIA_ELEMENT_ERROR, o.BUFFERING, o.LOADING_MEDIA_SOURCE].includes(status)) {
                         this.isActiveSourceReady = false;
-                        await this.corePlay({ source, positionSec });
+                        // for PulseSync: BEGIN retire a deferred source when replacement playback fails
+                        let deferredSrc;
+                        try {
+                            await this.corePlay({
+                                source,
+                                positionSec,
+                                onDeferredSource: (src) => {
+                                    deferredSrc = src;
+                                },
+                            });
+                        } catch (error) {
+                            if (deferredSrc && deferredSrc !== this.currentAudioElement.value.src) {
+                                try {
+                                    this.hooks.pulseSyncAfterPausedSourceChange.call(deferredSrc, this);
+                                } catch (releaseError) {
+                                    console.warn('[PulseSync] Failed to release the previous audio source:', releaseError);
+                                }
+                            }
+                            if (requestId !== this.playRequestId) return;
+                            throw error;
+                        }
+                        // for PulseSync: END retire a deferred source when replacement playback fails
                     } else {
                         this.isActiveSourceReady = status === o.PAUSED;
                         // for PulseSync: BEGIN retire a paused source only after setSrc replaces it
@@ -1752,7 +1803,7 @@
                     // for PulseSync: END restore retired audio state after source reload
                     this.hooks.afterMediaSourceContentReload.promise().catch((error) => this.hooks.afterError.promise(error));
                 }
-                // for PulseSync: END retain the latest seek while the replacement source loads
+                // for PulseSync: END retain playback status and the latest seek across overlapping source reloads
                 // for PulseSync: END invalidate stale play, pause and reload requests across async hooks
                 // for PulseSync: BEGIN report the exact source submitted to the audio preload
                 preloadSrc(e) {
@@ -2285,6 +2336,7 @@
                 reload(e) {
                     // for PulseSync: BEGIN restart pending handoffs when reloading the source
                     const pending = this.pendingGaplessPlay;
+                    const pendingReload = this.currentMediaPlayer.pendingReload;
                     this.cancelPendingTransition();
                     this.cancelPreparedPlayback();
                     if (pending) return this.play(pending);
@@ -2295,7 +2347,7 @@
                         this.pulseSyncCrossfadePlan = null;
                         this.stopCrossing();
                     }
-                    return this.currentMediaPlayer.reload(e);
+                    return this.currentMediaPlayer.reload(e, pendingReload);
                 }
                 // for PulseSync: END clear stale crossfade state before reloading
                 preloadSrc(e) {

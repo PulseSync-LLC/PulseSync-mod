@@ -497,7 +497,12 @@
                     this.pendingStartupAbortController = a;
                     const deferRelease = this.shouldDeferSourceRelease();
                     let s = Promise.resolve();
-                    E(i, n) || deferRelease || (s = this.audioElement.yaspReleaseSrc(i));
+                    // for PulseSync: BEGIN report deferred source ownership to the reload request
+                    if (!E(i, n)) {
+                        if (deferRelease) e.onDeferredSource?.(i);
+                        else s = this.audioElement.yaspReleaseSrc(i);
+                    }
+                    // for PulseSync: END report deferred source ownership to the reload request
                     const canplayStarted = performance.now();
                     let l = this.waitForCanplay(n, pulseSyncSourceReset);
                     return s
