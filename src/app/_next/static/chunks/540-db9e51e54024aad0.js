@@ -1894,7 +1894,8 @@
                                     })(e.items));
                             },
                             a = {
-                                makeFlatVolumeItems: (t) => {
+                                // for PulseSync: BEGIN allow album volume refresh to retain existing track models
+                                makeFlatVolumeItems: (t, keepExisting = !1) => {
                                     let a = ((e) => {
                                         let { volumes: t } = e,
                                             a = t.length,
@@ -1912,8 +1913,26 @@
                                                     n++);
                                         return { items: i, indexItems: r, initialTrackIds: l, trackIds: s };
                                     })({ volumes: t.volumes });
+                                    // for PulseSync: BEGIN reuse album track models and update their queue positions
+                                    if (keepExisting) {
+                                        let existing = new Map();
+                                        for (let item of e.items.filter(U)) {
+                                            let key = String(item.id),
+                                                matches = existing.get(key) ?? [];
+                                            matches.push(item);
+                                            existing.set(key, matches);
+                                        }
+                                        a.items = a.items.map((item) => {
+                                            let previous = U(item) && existing.get(String(item.id))?.shift();
+                                            if (!previous) return item;
+                                            previous.positionInContext = item.positionInContext;
+                                            return previous;
+                                        });
+                                    }
+                                    // for PulseSync: END reuse album track models and update their queue positions
                                     return ((e.items = (0, y.wg)(a.items)), (e.indexItems = a.indexItems), a);
                                 },
+                                // for PulseSync: END allow album volume refresh to retain existing track models
                                 updateVolumeItemsState: (a, i) => {
                                     (t(), W({ items: e.items, indexItems: e.indexItems, trackIds: a, loadingState: i }));
                                 },
@@ -2177,6 +2196,34 @@
                                             (l.error(t), (e.donations.loadingState = A.G.REJECT));
                                         }
                                 }),
+                                // for PulseSync: BEGIN refresh album volumes after addon metadata changes
+                                refreshLibraryVolumes: (0, y.L3)(function* (t) {
+                                    let { albumId, preloadedAlbum, sonataState, isCurrent } = t,
+                                        { tracksResource, modelActionsLogger } = (0, y._$)(e);
+                                    try {
+                                        if (!(0, y._n)(e) || e.id !== albumId || !e.meta || !e.isResolved || !isCurrent()) return;
+                                        let trackIds = preloadedAlbum.volumes.flat().map((track) => String(track.id)),
+                                            initialTrackIds = trackIds.slice(0, R.vY),
+                                            tracks = initialTrackIds.length
+                                                ? yield tracksResource.getTracksMeta({ trackIds: initialTrackIds.map((id) => `${id}:${albumId}`), withProgress: !0 })
+                                                : [];
+                                        if (!(0, y._n)(e) || e.id !== albumId || !e.meta || !e.isResolved || !isCurrent()) return;
+                                        if (
+                                            tracks.length !== initialTrackIds.length ||
+                                            initialTrackIds.some((id) => !tracks.some((track) => String(track.id) === id)) ||
+                                            tracks.some((track) => !$.v.is((0, M.K)(track)))
+                                        )
+                                            throw Error('[PulseSync] Invalid album track metadata');
+                                        a.makeFlatVolumeItems(preloadedAlbum, !0);
+                                        e.meta.trackCount = trackIds.length;
+                                        if (Number.isFinite(preloadedAlbum.durationMs)) e.meta.durationSec = preloadedAlbum.durationMs / 1000;
+                                        sonataState.setUnloadedEntitiesData(trackIds.map((id) => (0, ej.l)(id)));
+                                        for (let index of a.insertDataToVolumeItems(tracks)) e.items[index].data?.resolveAllDisclaimers?.();
+                                    } catch (error) {
+                                        modelActionsLogger.error(error);
+                                    }
+                                }),
+                                // for PulseSync: END refresh album volumes after addon metadata changes
                                 getData: (0, y.L3)(function* (t) {
                                     let {
                                             albumId: i,
@@ -5515,13 +5562,17 @@
                     }))
                     .actions((e) => ({
                         getTracksIds: (0, y.L3)(function* (t) {
-                            let { artistId: a } = t,
+                            // for PulseSync: BEGIN accept preloaded artist track IDs
+                            let { artistId: a, preloadedTrackIds } = t,
                                 { artistsResource: i, modelActionsLogger: r } = (0, y._$)(e);
+                            // for PulseSync: END accept preloaded artist track IDs
                             try {
                                 e.loadingState = A.G.PENDING;
-                                let t = yield i.getArtistTrackIds({ artistId: a }),
-                                    { sonataState: r } = (0, v.M)(e);
-                                (r.setUnloadedEntitiesData(t.map((e) => (0, ej.l)(e))),
+                                // for PulseSync: BEGIN use preloaded artist track IDs before requesting native IDs
+                                let t = preloadedTrackIds ?? (yield i.getArtistTrackIds({ artistId: a })),
+                                    { sonataState: l } = (0, v.M)(e);
+                                // for PulseSync: END use preloaded artist track IDs before requesting native IDs
+                                (l.setUnloadedEntitiesData(t.map((e) => (0, ej.l)(e))),
                                     (e.ids = (0, y.wg)(t)),
                                     e.loadingState !== A.G.IDLE && (e.loadingState = A.G.RESOLVE));
                             } catch (t) {
@@ -7683,7 +7734,12 @@
                 sm = a(13121);
             let sp = (e) => {
                     var t, a;
-                    return (0, y.wg)({ ...(0, td.j)(e), artists: null != (a = null == e || null == (t = e.artists) ? void 0 : t.map(r7.d)) ? a : [] });
+                    // for PulseSync: BEGIN use substituted artists in track metadata
+                    return (0, y.wg)({
+                        ...(0, td.j)(e),
+                        artists: null != (a = null == e || null == (t = e.substituted?.artists ?? e.artists) ? void 0 : t.map(r7.d)) ? a : [],
+                    });
+                    // for PulseSync: END use substituted artists in track metadata
                 },
                 sy = (e) => e.map((e) => (0, ej.l)(e.id, e.albumId || void 0));
             var sv = (function (e) {
@@ -8347,26 +8403,36 @@
                                     { playlistResource: s, modelActionsLogger: n } = (0, y._$)(e);
                                 e.uuid = i;
                                 try {
-                                    let a = yield s.getPlaylist({ playlistUuid: i, resumeStream: l, richTracks: r }),
-                                        n = [];
-                                    if (
-                                        ((e.items = (0, y.wg)(
-                                            a.tracks.map((t, a) => {
-                                                var i, r;
-                                                let l = String(t.id),
-                                                    s = t.albumId || null;
-                                                return l === (null == (i = e.items[a]) ? void 0 : i.id) && s === (null == (r = e.items[a]) ? void 0 : r.albumId)
-                                                    ? e.items[a]
-                                                    : (n.push(a),
-                                                      { id: String(t.id), albumId: t.albumId || null, key: ''.concat(t.id, '-').concat(a), loadingState: A.G.IDLE });
-                                            }),
-                                        )),
-                                        e.meta && ((e.meta.modified = a.modified), (e.meta.revision = a.revision), n.length))
-                                    ) {
-                                        let e = Math.min(...n),
-                                            a = Math.max(...n);
+                                    let a = yield s.getPlaylist({ playlistUuid: i, resumeStream: l, richTracks: r });
+                                    // for PulseSync: BEGIN preserve loaded playlist nodes across track reordering
+                                    let changedIndices = [],
+                                        itemsByTrack = new Map();
+                                    for (let item of e.items) {
+                                        let key = JSON.stringify([String(item.id), item.albumId || null]),
+                                            items = itemsByTrack.get(key);
+                                        if (items) items.push(item);
+                                        else itemsByTrack.set(key, [item]);
+                                    }
+                                    e.items = (0, y.wg)(
+                                        a.tracks.map((track, index) => {
+                                            let id = String(track.id),
+                                                albumId = track.albumId || null,
+                                                key = ''.concat(id, '-').concat(index),
+                                                item = itemsByTrack.get(JSON.stringify([id, albumId]))?.shift();
+                                            if (item && (item === e.items[index] || item.loadingState === A.G.RESOLVE)) {
+                                                item.key = key;
+                                                return item;
+                                            }
+                                            changedIndices.push(index);
+                                            return { id, albumId, key, loadingState: A.G.IDLE };
+                                        }),
+                                    );
+                                    if (e.meta && ((e.meta.modified = a.modified), (e.meta.revision = a.revision), changedIndices.length)) {
+                                        let e = Math.min(...changedIndices),
+                                            a = Math.max(...changedIndices);
                                         t.getTracksByRange({ startIndex: e, endIndex: a });
                                     }
+                                    // for PulseSync: END preserve loaded playlist nodes across track reordering
                                     if ((e.loadingState !== A.G.IDLE && (e.loadingState = A.G.RESOLVE), (0, y._n)(e))) {
                                         let { sonataState: t } = (0, v.M)(e);
                                         t.setUnloadedEntitiesData(sy(e.items));
@@ -8430,6 +8496,19 @@
                                 (null == (a = e.meta) ? void 0 : a.uuid) &&
                                     t.updatePlaylistTrackByUuid({ playlistUuid: null == (i = e.meta) ? void 0 : i.uuid, resumeStream: !1 });
                             },
+                            // for PulseSync: BEGIN refresh imported track metadata after server processing
+                            refreshImportedTrack(trackId, uploadTrackId = trackId) {
+                                let index = e.items.findIndex((item) => String(item.id) === String(trackId));
+                                if (index < 0) index = e.items.findIndex((item) => String(item.id) === String(uploadTrackId));
+                                if (index < 0) return t.refreshTracks();
+                                if (String(e.items[index].id) !== String(trackId)) {
+                                    e.items[index] = { id: String(trackId), albumId: null, key: `${trackId}-${index}`, loadingState: A.G.IDLE };
+                                } else {
+                                    e.items[index].loadingState = A.G.IDLE;
+                                }
+                                return t.getTracksByRange({ startIndex: index, endIndex: index });
+                            },
+                            // for PulseSync: END refresh imported track metadata after server processing
                         };
                         return t;
                     });
@@ -8471,7 +8550,12 @@
                 s9 = [sk.n.ALBUM, sk.n.ARTIST, sk.n.PLAYLIST, sk.n.TRACK, sk.n.UGC_TRACK, sk.n.WAVE, sk.n.PODCAST, sk.n.PODCAST_EPISODE, sk.n.CLIP, sk.n.CONCERT],
                 s5 = (e) => {
                     var t, a;
-                    return (0, y.wg)({ ...(0, e5.v)(e), artists: null != (a = null == e || null == (t = e.artists) ? void 0 : t.map(r7.d)) ? a : [] });
+                    // for PulseSync: BEGIN use substituted artists in track metadata
+                    return (0, y.wg)({
+                        ...(0, e5.v)(e),
+                        artists: null != (a = null == e || null == (t = e.substituted?.artists ?? e.artists) ? void 0 : t.map(r7.d)) ? a : [],
+                    });
+                    // for PulseSync: END use substituted artists in track metadata
                 };
             var s8 = a(93512);
             let s6 = (e) => {
@@ -9060,6 +9144,22 @@
                     });
             var nK = a(3008),
                 nL = a(25874);
+            // for PulseSync: BEGIN native getCommunicationTriggersMode helper
+            const getCommunicationTriggersMode = () => {
+                try {
+                    const mode = window.nativeSettings?.get?.('modSettings.communicationTriggers.mode');
+                    return ['all', 'barBelow', 'fullscreen', 'disabled'].includes(mode) ? mode : 'disabled';
+                } catch {
+                    return 'disabled';
+                }
+            };
+            // for PulseSync: END native getCommunicationTriggersMode helper
+            // for PulseSync: BEGIN native isCommunicationTriggerAllowed helper
+            const isCommunicationTriggerAllowed = (type) => {
+                const mode = getCommunicationTriggersMode();
+                return mode === 'all' || (mode === 'barBelow' && type === nL.n.BAR_BELOW) || (mode === 'fullscreen' && type === nL.n.FULLSCREEN);
+            };
+            // for PulseSync: END native isCommunicationTriggerAllowed helper
             let nT = (e) => {
                     let { text: t, textColor: a, color: i, action: r } = e;
                     return (0, y.wg)({
@@ -9194,6 +9294,9 @@
                             },
                             getData: (0, y.L3)(function* () {
                                 let { dynamicPagesResource: t, modelActionsLogger: a } = (0, y._$)(e);
+                                // for PulseSync: BEGIN skip communication-trigger loading when disabled
+                                if (getCommunicationTriggersMode() === 'disabled') return (e.loadingState = A.G.RESOLVE);
+                                // for PulseSync: END skip communication-trigger loading when disabled
                                 if (e.loadingState !== A.G.PENDING && e.loadingState !== A.G.RESOLVE)
                                     try {
                                         e.loadingState = A.G.PENDING;
@@ -9231,6 +9334,9 @@
                                                             var i;
                                                             switch (null == (i = e.triggers[0]) ? void 0 : i.meta.notificationId) {
                                                                 case nL.n.BAR_BELOW:
+                                                                    // for PulseSync: BEGIN gate bar-below communication triggers by the mod preference
+                                                                    if (!isCommunicationTriggerAllowed(nL.n.BAR_BELOW)) return;
+                                                                    // for PulseSync: END gate bar-below communication triggers by the mod preference
                                                                     return void e.triggers.forEach((e) => {
                                                                         t.push(
                                                                             ((e) => {
@@ -9242,6 +9348,9 @@
                                                                         );
                                                                     });
                                                                 case nL.n.FULLSCREEN:
+                                                                    // for PulseSync: BEGIN gate fullscreen communication triggers by the mod preference
+                                                                    if (!isCommunicationTriggerAllowed(nL.n.FULLSCREEN)) return;
+                                                                    // for PulseSync: END gate fullscreen communication triggers by the mod preference
                                                                     return void e.triggers.forEach((e) => {
                                                                         a.push(
                                                                             ((e) => {
@@ -14311,6 +14420,9 @@
                 })({}),
                 d5 = a(32932),
                 d8 = a(47624);
+            // for PulseSync: BEGIN native getPulseSyncUploadTimeout helper
+            const getPulseSyncUploadTimeout = (file) => Math.min(12e4, Math.max(15e3, Math.ceil((file?.size || 0) / 262144) * 1e3 + 5e3));
+            // for PulseSync: END native getPulseSyncUploadTimeout helper
             let d6 = y.gK
                 .model('TrackUgcUploadModel', {
                     loadingState: y.gK.enumeration(Object.values(d5.p)),
@@ -14325,6 +14437,7 @@
                         setFile(t) {
                             e.file = t;
                         },
+                        // for PulseSync: BEGIN bound renderer upload URL requests and cancellation
                         getUploadUrl: (0, y.L3)(function* () {
                             if (!(0, y._n)(e)) return;
                             let { loaderResource: t, modelActionsLogger: a } = (0, y._$)(e),
@@ -14332,49 +14445,85 @@
                             if (![d5.p.IDLE, d5.p.REJECT].includes(e.loadingState)) return;
                             e.loadingState = d5.p.PREPARE;
                             let r = i.account.data.uid;
-                            if (r)
-                                try {
-                                    var l;
-                                    let a = null == (l = e.file) ? void 0 : l.name,
-                                        i = yield t.getUploadUrl({ playlistId: ''.concat(r, ':').concat(e.playlistKind), uid: r, path: a });
-                                    if (i && 'result' in i && i.result === d8.C.TOO_MANY_FILES) {
-                                        ((e.loadingState = d5.p.REJECT), (e.errorReason = d9.TOO_MANY_FILES));
-                                        return;
-                                    }
-                                    if (i && 'post-target' in i && 'ugc-track-id' in i) {
-                                        ((e.uploadUrl = i['post-target']), (e.trackId = i['ugc-track-id']));
-                                        return;
-                                    }
-                                    ((e.errorReason = d9.UNKNOWN_ERROR), (e.loadingState = d5.p.REJECT));
-                                    return;
-                                } catch (t) {
-                                    ((e.loadingState = d5.p.REJECT), a.error(t));
+                            if (!r || !e.file) {
+                                ((e.errorReason = d9.UNKNOWN_ERROR), (e.loadingState = d5.p.REJECT));
+                                return;
+                            }
+                            // for PulseSync: BEGIN bound upload URL requests with timeout and cancellation
+                            const controller = new AbortController();
+                            e.abortController = controller;
+                            const timeout = setTimeout(() => controller.abort(), 30000);
+                            try {
+                                const response = yield t.getUploadUrl(
+                                    { playlistId: ''.concat(r, ':').concat(e.playlistKind), uid: r, path: e.file.name },
+                                    { signal: controller.signal },
+                                );
+                                // for PulseSync: BEGIN stop upload URL handling when the import was cancelled
+                                if (!(0, y._n)(e) || e.loadingState === d5.p.CANCELLED || e.abortController !== controller) return;
+                                if (controller.signal.aborted) throw Error('Upload URL request timed out after 30000 ms');
+                                // for PulseSync: END stop upload URL handling when the import was cancelled
+                                if (response && 'result' in response && response.result === d8.C.TOO_MANY_FILES) {
+                                    ((e.loadingState = d5.p.REJECT), (e.errorReason = d9.TOO_MANY_FILES));
                                     return;
                                 }
+                                if (response && 'post-target' in response && 'ugc-track-id' in response) {
+                                    ((e.uploadUrl = response['post-target']), (e.trackId = response['ugc-track-id']));
+                                    return;
+                                }
+                                ((e.errorReason = d9.UNKNOWN_ERROR), (e.loadingState = d5.p.REJECT));
+                            } catch (error) {
+                                if (!(0, y._n)(e) || e.loadingState === d5.p.CANCELLED || e.abortController !== controller) return;
+                                ((e.errorReason = d9.UNKNOWN_ERROR), (e.loadingState = d5.p.REJECT), a.error(error));
+                            } finally {
+                                clearTimeout(timeout);
+                                if ((0, y._n)(e) && e.abortController === controller) e.abortController = null;
+                            }
+                            // for PulseSync: END bound upload URL requests with timeout and cancellation
                         }),
+                        // for PulseSync: END bound renderer upload URL requests and cancellation
+                        // for PulseSync: BEGIN bound renderer file uploads and cancellation
                         uploadFile: (0, y.L3)(function* () {
                             if (!(0, y._n)(e)) return;
                             let { prefixlessResource: t, modelActionsLogger: a } = (0, y._$)(e);
                             if (e.loadingState === d5.p.PREPARE && e.uploadUrl && e.file) {
                                 e.loadingState = d5.p.UPLOADING;
+                                const duration = getPulseSyncUploadTimeout(e.file),
+                                    controller = new AbortController();
+                                e.abortController = controller;
+                                const timeout = setTimeout(() => controller.abort(), duration);
                                 try {
-                                    let a = new FormData();
-                                    a.append('file', e.file);
-                                    let i = new AbortController(),
-                                        r = i.signal;
-                                    ((e.abortController = i), yield t.uploadFile({ url: e.uploadUrl, formData: a }, { signal: r }), (e.loadingState = d5.p.PROCESSING));
-                                    return;
-                                } catch (t) {
-                                    ((e.loadingState = d5.p.REJECT), a.error(t));
-                                    return;
+                                    const formData = new FormData();
+                                    formData.append('file', e.file);
+                                    yield t.uploadFile({ url: e.uploadUrl, formData }, { signal: controller.signal });
+                                    if (!(0, y._n)(e) || e.loadingState === d5.p.CANCELLED || e.abortController !== controller) return;
+                                    if (controller.signal.aborted) throw Error(`Upload timed out after ${duration} ms`);
+                                    e.loadingState = d5.p.PROCESSING;
+                                } catch (error) {
+                                    if (!(0, y._n)(e) || e.loadingState === d5.p.CANCELLED || e.abortController !== controller) return;
+                                    e.errorReason = d9.UNKNOWN_ERROR;
+                                    e.loadingState = d5.p.REJECT;
+                                    a.error(controller.signal.aborted ? Error(`Upload timed out after ${duration} ms`) : error);
+                                } finally {
+                                    clearTimeout(timeout);
+                                    if ((0, y._n)(e) && e.abortController === controller) e.abortController = null;
                                 }
                             }
                         }),
+                        // for PulseSync: END bound renderer file uploads and cancellation
                         runUpload: (0, y.L3)(function* () {
-                            (0, y._n)(e) && (yield t.getUploadUrl(), e.loadingState !== d5.p.REJECT && (yield t.uploadFile()));
+                            // for PulseSync: BEGIN avoid creating duplicate tracks through automatic upload retries
+                            if (!(0, y._n)(e)) return;
+                            yield t.getUploadUrl();
+                            if (!(0, y._n)(e) || e.loadingState === d5.p.CANCELLED) return;
+                            if (e.loadingState !== d5.p.REJECT) yield t.uploadFile();
+                            // for PulseSync: END avoid creating duplicate tracks through automatic upload retries
                         }),
                         retryUpload() {
-                            if ((this.reset(), !(0, y._n)(e))) return;
+                            // for PulseSync: BEGIN reset only rejected uploads on manual retry
+                            if (!(0, y._n)(e) || e.loadingState !== d5.p.REJECT) return;
+                            this.reset();
+                            e.errorReason = null;
+                            // for PulseSync: END reset only rejected uploads on manual retry
                             let { ugcUploadCenter: t } = (0, v.M)(e);
                             t.runUploadTracksQueue();
                         },
@@ -14465,14 +14614,18 @@
                                 let a = e.idleTracks;
                                 if (a.length && !e.hasTracksInUploadingState) {
                                     let i = a[a.length - 1];
-                                    (i &&
-                                        (await i.runUpload(),
-                                        i.loadingState === d5.p.REJECT &&
-                                            i.errorReason === d9.TOO_MANY_FILES &&
-                                            ((e.tracks = (0, y.wg)([])), t.addNotificationForPlaylistKind(i.playlistKind, ge.u.TOO_MANY_FILES)),
-                                        t.checkNotifications()),
-                                        t.setCheckProcessingTracksAttempts(0),
-                                        t.runUploadTracksQueue());
+                                    // for PulseSync: BEGIN skip detached uploads after cancellation
+                                    if (i) {
+                                        await i.runUpload();
+                                        if (!(0, y._n)(e)) return;
+                                        if ((0, y._n)(i) && i.loadingState === d5.p.REJECT && i.errorReason === d9.TOO_MANY_FILES) {
+                                            t.addNotificationForPlaylistKind(i.playlistKind, ge.u.TOO_MANY_FILES);
+                                            e.tracks = (0, y.wg)([]);
+                                        }
+                                        t.checkNotifications();
+                                    }
+                                    // for PulseSync: END skip detached uploads after cancellation
+                                    (t.setCheckProcessingTracksAttempts(0), t.runUploadTracksQueue());
                                 }
                             },
                             checkProcessingTracks: (0, y.L3)(function* () {
@@ -15583,12 +15736,14 @@
                                 let { containerStorage: t, clientSafeConfig: a } = (0, y._$)(e);
                                 return gH(t, a.get(gz.yc));
                             },
+                            // for PulseSync: BEGIN apply explicit experiment overrides before mod defaults
                             getExperiment(a) {
-                                var i;
-                                let r = e.experiments[a],
-                                    l = t.getOverwrittenExperiments();
-                                return l && null != (i = l[a]) ? i : r;
+                                const override = e.overwrittenExperiments?.[a] ?? t.getOverwrittenExperiments()?.[a];
+                                if (override != null) return override;
+                                const group = window.DEFAULT_MUSIC_EXPERIMENT_OVERRIDES?.()?.[a];
+                                return group != null ? { group, value: { title: group } } : e.experiments[a];
                             },
+                            // for PulseSync: END apply explicit experiment overrides before mod defaults
                             isExperimentActive(e) {
                                 var a, i;
                                 let r = t.getExperiment(e),
@@ -15609,21 +15764,11 @@
                                     t.isExperimentEnabled(i) && a.push(i);
                                 return a;
                             },
-                            checkExperiment(t, a) {
-                                let i = e.experiments,
-                                    { containerStorage: r, clientSafeConfig: l } = (0, y._$)(e);
-                                return ((e, t) => {
-                                    let { containerStorage: a, experiments: i } = e;
-                                    return (e, r) => {
-                                        var l;
-                                        let s = null == i ? void 0 : i[e],
-                                            n = gH(a, t);
-                                        if (!n) return (null == s ? void 0 : s.group) === r;
-                                        let o = null == (l = n[e]) ? void 0 : l.group;
-                                        return o ? o === r : (null == s ? void 0 : s.group) === r;
-                                    };
-                                })({ containerStorage: r, experiments: i }, l.get(gz.yc))(t, a);
+                            // for PulseSync: BEGIN check the experiment group after applying mod overrides
+                            checkExperiment(e, a) {
+                                return t.getExperiment(e)?.group === a;
                             },
+                            // for PulseSync: END check the experiment group after applying mod overrides
                             isRejected: () => e.loadingState === A.G.REJECT,
                         };
                         return t;
@@ -16505,7 +16650,10 @@
                     wheel: o0,
                     words: gL,
                     lumen: gR,
-                }),
+                })
+                    // for PulseSync: BEGIN register root metadata lifecycle
+                    .actions(a(999994).metadataRootActions),
+                    // for PulseSync: END register root metadata lifecycle
                 uM = {
                     experiments: { loadingState: A.G.IDLE, experiments: {}, overwrittenExperiments: {} },
                     disclaimersDictionary: { loadingState: A.G.IDLE },
