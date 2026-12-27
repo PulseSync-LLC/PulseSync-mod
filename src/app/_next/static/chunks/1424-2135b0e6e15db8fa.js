@@ -508,6 +508,9 @@
                 }
             }
             function D(e) {
+                // for PulseSync: BEGIN pass the queue through source metadata hydration
+                const playerQueue = e.playerQueue;
+                // for PulseSync: END pass the queue through source metadata hydration
                 let { contextEntityPairs: t, hooks: r } = e,
                     i = new Map();
                 for (let e of t) {
@@ -528,6 +531,9 @@
                                 var r = { sourceMeta: t, targetContexts: e.slice(1) };
                                 let { sourceMeta: i, targetContexts: a } = r;
                                 for (let e of a) Object.assign(e.data.meta, i);
+                                // for PulseSync: BEGIN invalidate the local snapshot after source metadata loads
+                                playerQueue.markLocalQueueChanged();
+                                // for PulseSync: END invalidate the local snapshot after source metadata loads
                             })
                             .catch((e) => {
                                 r.afterError.promise(e);
@@ -744,7 +750,9 @@
                             u = l.map((e) => e.contextEntityPair),
                             h = l.map((e) => e.index);
                         return (
-                            D({ contextEntityPairs: u, hooks: this.hooks }),
+                            // for PulseSync: BEGIN track source metadata for the playback window
+                            D({ contextEntityPairs: u, hooks: this.hooks, playerQueue: this.playerQueue }),
+                            // for PulseSync: END track source metadata for the playback window
                             this.entityProvider.loadEntities(u).then((e) => {
                                 let t = this.contextController.createEntities(e);
                                 return _({ loadedEntities: t, contextEntityPairs: i, indexes: h, factory: this.factory });
@@ -755,7 +763,10 @@
                     }
                 }
                 loadEntities(e) {
-                    return (D({ contextEntityPairs: e, hooks: this.hooks }), this.entityProvider.loadEntities(e).then((e) => this.contextController.createEntities(e)));
+                    // for PulseSync: BEGIN track source metadata for loaded entities
+                    D({ contextEntityPairs: e, hooks: this.hooks, playerQueue: this.playerQueue });
+                    return this.entityProvider.loadEntities(e).then((e) => this.contextController.createEntities(e));
+                    // for PulseSync: END track source metadata for loaded entities
                 }
                 constructor(e) {
                     ((0, E._)(this, 'playerQueue', void 0),
@@ -1496,18 +1507,20 @@
                         (0, E._)(this, 'activePlayId', void 0),
                         (0, E._)(this, 'isActiveSourceReady', !1),
                         (0, E._)(this, 'handlers', {
-                            end: () =>
-                                (function (e) {
-                                    let { state: t, hooks: r } = e;
-                                    r.afterMediaEndPlaying
-                                        .promise()
-                                        .catch((e) => {
-                                            r.afterError.promise(e);
-                                        })
-                                        .finally(() => {
-                                            ((t.event.value = h.END), (t.status.value = o.ENDED), (t.event.value = h.SHOULD_AUTOMOVEFORWARD));
-                                        });
-                                })({ state: this.state, hooks: this.hooks }),
+                            // for PulseSync: BEGIN ignore stale media end hooks after playback request changes
+                            end: () => {
+                                const requestId = this.playRequestId;
+                                this.hooks.afterMediaEndPlaying
+                                    .promise()
+                                    .catch((error) => {
+                                        if (requestId === this.playRequestId) this.hooks.afterError.promise(error);
+                                    })
+                                    .finally(() => {
+                                        if (requestId !== this.playRequestId) return;
+                                        ((this.state.event.value = h.END), (this.state.status.value = o.ENDED), (this.state.event.value = h.SHOULD_AUTOMOVEFORWARD));
+                                    });
+                            },
+                            // for PulseSync: END ignore stale media end hooks after playback request changes
                             paused: () =>
                                 (function (e) {
                                     let { state: t } = e;
@@ -1595,61 +1608,147 @@
                         (this.hooks = e.hooks));
                 }
             }
+            // for PulseSync: BEGIN playback request diagnostics and startup timing reports
+            let pulseSyncPlaybackRequestSequence = 0;
+            function pulseSyncCreatePlaybackDiagnostic(entity, method = '', kind = 'transition') {
+                const started = performance.now();
+                const diagnostic = {
+                    kind,
+                    requestId: String(++pulseSyncPlaybackRequestSequence),
+                    trackId: entity?.data.meta.id == null ? null : String(entity.data.meta.id),
+                    method: method ?? '',
+                    mode: 'standard',
+                    cacheHit: false,
+                    timings: {},
+                    finished: false,
+                    finish(outcome) {
+                        if (this.finished) return;
+                        this.finished = true;
+                        try {
+                            window.musicDesktop?.player.reportDiagnostic?.({
+                                kind: this.kind,
+                                requestId: this.requestId,
+                                trackId: this.trackId,
+                                method: this.method,
+                                mode: this.mode,
+                                outcome,
+                                cacheHit: this.cacheHit,
+                                durationMs: Math.round((performance.now() - started) * 100) / 100,
+                                timings: Object.fromEntries(Object.entries(this.timings).map(([key, value]) => [key, Math.round(value * 100) / 100])),
+                            });
+                        } catch {}
+                    },
+                };
+                return diagnostic;
+            }
+            // for PulseSync: END playback request diagnostics and startup timing reports
             class H extends Y {
-                play(e) {
-                    let { entity: t, positionSec: r } = e,
-                        { playId: i } = t;
-                    return this.getMediaSource({ entity: t }).then((e) =>
-                        this.hooks.beforeMediaStartPlaying
-                            .promise()
-                            .catch((e) => {
-                                this.hooks.afterError.promise(e);
-                            })
-                            .finally(
-                                () => (
-                                    (this.activePlayId = i),
-                                    (this.isActiveSourceReady = !1),
-                                    this.corePlay({ source: e, positionSec: r }).then(() => {
-                                        this.hooks.afterMediaStartPlaying.promise().catch((e) => {
-                                            this.hooks.afterError.promise(e);
-                                        });
-                                    })
-                                ),
-                            ),
-                    );
+                // for PulseSync: BEGIN invalidate stale play, pause and reload requests across async hooks
+                cancelPendingPlay() {
+                    this.playRequestId = (this.playRequestId ?? 0) + 1;
+                    this.pendingReload = null;
+                    this.core.abortPendingStartup?.();
+                    this.core.cancelPendingCanplay?.();
                 }
-                reload(e) {
-                    let { playId: t } = e,
-                        r = this.state.progress.value.position,
-                        i = this.state.status.value;
-                    return this.getMediaSource({ entity: e, disableCache: !0 }).then((e) =>
-                        this.hooks.beforeMediaSourceContentReload
-                            .promise()
-                            .catch((e) => {
-                                this.hooks.afterError.promise(e);
-                            })
-                            .finally(() =>
-                                new Promise((a, s) => {
-                                    switch (i) {
-                                        case o.PLAYING:
-                                        case o.MEDIA_ELEMENT_ERROR:
-                                            ((this.activePlayId = t), (this.isActiveSourceReady = !1), this.corePlay({ source: e, positionSec: r }).then(a).catch(s));
-                                            break;
-                                        case o.PAUSED:
-                                            ((this.activePlayId = t),
-                                                (this.isActiveSourceReady = !0),
-                                                this.core.setSrc({ source: e, positionSec: r }),
-                                                (this.state.status.value = o.PAUSED),
-                                                a());
-                                    }
-                                }).then(() => {
-                                    this.hooks.afterMediaSourceContentReload.promise().catch((e) => {
-                                        this.hooks.afterError.promise(e);
-                                    });
-                                }),
-                            ),
-                    );
+                async play(e) {
+                    const { entity, positionSec, source, diagnostic } = e;
+                    const { playId } = entity;
+                    this.cancelPendingPlay();
+                    const requestId = this.playRequestId;
+                    const sourceStarted = performance.now();
+                    let mediaSource;
+                    try {
+                        mediaSource = source ?? (await super.getMediaSource({ entity, diagnostic }));
+                    } catch (error) {
+                        if (requestId !== this.playRequestId) return;
+                        this.stop().catch((stopError) => this.hooks.afterError.promise(stopError));
+                        throw error;
+                    }
+                    if (diagnostic) diagnostic.timings.mediaSourceMs = performance.now() - sourceStarted;
+                    if (requestId !== this.playRequestId) return;
+                    const hooksStarted = performance.now();
+                    try {
+                        await this.hooks.beforeMediaStartPlaying.promise();
+                    } catch (error) {
+                        if (requestId === this.playRequestId) this.hooks.afterError.promise(error);
+                    }
+                    if (diagnostic) diagnostic.timings.mediaHooksMs = performance.now() - hooksStarted;
+                    if (requestId !== this.playRequestId) return;
+                    this.activePlayId = playId;
+                    this.isActiveSourceReady = false;
+                    await this.corePlay({ source: mediaSource, positionSec, diagnostic });
+                    if (requestId !== this.playRequestId) return;
+                    const retiredAudio = this.pulseSyncRetiredAudio;
+                    if (retiredAudio) {
+                        this.pulseSyncRetiredAudio = null;
+                        if (retiredAudio.audio === this.currentAudioElement.value) retiredAudio.audio.muted = retiredAudio.muted;
+                    }
+                    this.hooks.afterMediaStartPlaying.promise().catch((error) => this.hooks.afterError.promise(error));
                 }
+                async pause() {
+                    this.cancelPendingPlay();
+                    const requestId = this.playRequestId;
+                    try {
+                        await this.hooks.beforeMediaPause.promise();
+                    } catch (error) {
+                        if (requestId === this.playRequestId) this.hooks.afterError.promise(error);
+                    }
+                    if (requestId !== this.playRequestId) return;
+                    await this.core.pause();
+                    if (requestId !== this.playRequestId) return;
+                    if (this.core.source.paused && this.state.status.value !== o.PAUSED) this.handlers.paused();
+                    this.hooks.afterMediaPause.promise().catch((error) => this.hooks.afterError.promise(error));
+                }
+                // for PulseSync: BEGIN retain the latest seek while the replacement source loads
+                setProgress(positionSec) {
+                    if (this.pendingReload) this.pendingReload.positionSec = positionSec;
+                    return super.setProgress(positionSec);
+                }
+                async reload(e) {
+                    const { playId } = e;
+                    const reload = { positionSec: this.state.progress.value.position };
+                    const status = this.state.status.value;
+                    this.cancelPendingPlay();
+                    const requestId = this.playRequestId;
+                    this.pendingReload = reload;
+                    let source;
+                    try {
+                        source = await super.getMediaSource({ entity: e, disableCache: true });
+                    } catch (error) {
+                        if (requestId !== this.playRequestId) return;
+                        this.stop().catch((stopError) => this.hooks.afterError.promise(stopError));
+                        throw error;
+                    }
+                    if (requestId !== this.playRequestId) return;
+                    try {
+                        await this.hooks.beforeMediaSourceContentReload.promise();
+                    } catch (error) {
+                        if (requestId === this.playRequestId) this.hooks.afterError.promise(error);
+                    }
+                    if (requestId !== this.playRequestId) return;
+                    const { positionSec } = reload;
+                    this.pendingReload = null;
+                    this.activePlayId = playId;
+                    if ([o.PLAYING, o.MEDIA_ELEMENT_ERROR, o.BUFFERING, o.LOADING_MEDIA_SOURCE].includes(status)) {
+                        this.isActiveSourceReady = false;
+                        await this.corePlay({ source, positionSec });
+                    } else {
+                        this.isActiveSourceReady = status === o.PAUSED;
+                        this.core.setSrc({ source, positionSec });
+                        this.state.status.value = status;
+                    }
+                    if (requestId !== this.playRequestId) return;
+                    // for PulseSync: BEGIN restore retired audio state after source reload
+                    const retiredAudio = this.pulseSyncRetiredAudio;
+                    if (retiredAudio) {
+                        this.pulseSyncRetiredAudio = null;
+                        if (retiredAudio.audio === this.currentAudioElement.value) retiredAudio.audio.muted = retiredAudio.muted;
+                    }
+                    // for PulseSync: END restore retired audio state after source reload
+                    this.hooks.afterMediaSourceContentReload.promise().catch((error) => this.hooks.afterError.promise(error));
+                }
+                // for PulseSync: END retain the latest seek while the replacement source loads
+                // for PulseSync: END invalidate stale play, pause and reload requests across async hooks
                 preloadSrc(e) {
                     let { entity: t, bufferGoal: r = 2, positionSec: i } = e;
                     return (
@@ -1689,6 +1788,9 @@
                 stop() {
                     let e = arguments.length > 0 && void 0 !== arguments[0] ? arguments[0] : {},
                         { triggerAfterMediaEndPlaying: t = !0 } = e;
+                    // for PulseSync: BEGIN invalidate pending playback on stop
+                    this.cancelPendingPlay();
+                    // for PulseSync: END invalidate pending playback on stop
                     return (
                         (this.activePlayId = void 0),
                         (this.isActiveSourceReady = !1),
@@ -1702,14 +1804,18 @@
                             })
                     );
                 }
+                // for PulseSync: BEGIN preserve cancellation errors without marking playback as failed
                 corePlay(e) {
+                    const requestId = this.playRequestId;
                     return (
                         (this.state.status.value = o.BUFFERING),
                         this.core.play(e).catch((e) => {
+                            if (requestId !== this.playRequestId || e?.name === 'AbortError') throw e;
                             throw ((this.state.status.value = o.MEDIA_ELEMENT_ERROR), new q('Core play error', { code: y.PLAY, cause: e }));
                         })
                     );
                 }
+                // for PulseSync: END preserve cancellation errors without marking playback as failed
                 getMediaSource(e) {
                     return super.getMediaSource(e).catch((e) => {
                         throw (
@@ -1854,6 +1960,129 @@
                     error: 'color: #DC2626; font-weight: bold',
                 };
             class ee {
+                // for PulseSync: BEGIN keep repeat playback on the current media player
+                isGaplessEnabled() {
+                    return !this.isCrossfadeForceDisabled && this.config.useGapless && this.currentMediaPlayer.core.shouldDeferSourceRelease?.() === true;
+                }
+                // for PulseSync: END keep repeat playback on the current media player
+                // for PulseSync: BEGIN prepare and cancel standby playback with stale result guards
+                cancelPreparedPlayback() {
+                    const prepared = this.preparedPlayback;
+                    this.preparedPlayback = null;
+                    if (!prepared) return;
+                    prepared.controller.abort();
+                    prepared.player.core.cancelPreparedSrc?.();
+                    prepared.diagnostic.finish('cancelled');
+                }
+                cancelPendingTransition() {
+                    this.gaplessPlayId = (this.gaplessPlayId ?? 0) + 1;
+                    this.activeDiagnostic?.finish('cancelled');
+                    this.currentMediaPlayer.cancelPendingPlay();
+                    this.currentMediaPlayer.core.cancelPreparedSrc?.();
+                    // for PulseSync: BEGIN retire outgoing playback when cancelling a transition
+                    if (this.crossOutMediaPlayer && this.crossOutMediaPlayer !== this.currentMediaPlayer) this.stopCrossing();
+                    // for PulseSync: END retire outgoing playback when cancelling a transition
+                    if (this.pendingGaplessPlay) {
+                        this.pendingGaplessPlay = null;
+                        this.cancelPreparedPlayback();
+                    }
+                }
+                preparePlayback(pair, positionSec = pair.positionSec) {
+                    if (!this.isGaplessEnabled() || pair.isPulseSyncReplacement) return Promise.resolve(null);
+                    const player = this.currentMediaPlayer === this.firstMediaPlayer ? this.secondMediaPlayer : this.firstMediaPlayer;
+                    const existing = this.preparedPlayback;
+                    if (
+                        existing &&
+                        existing.player === player &&
+                        existing.pair.entity === pair.entity &&
+                        existing.positionSec === positionSec &&
+                        (!existing.source || existing.source === pair.entity.mediaSourceData) &&
+                        !existing.controller.signal.aborted
+                    )
+                        return existing.promise;
+                    this.cancelPreparedPlayback();
+                    const diagnostic = pulseSyncCreatePlaybackDiagnostic(pair.entity, '', 'prepare');
+                    diagnostic.mode = 'prepared';
+                    const prepared = { pair, positionSec, player, controller: new AbortController(), source: null, ready: false, diagnostic };
+                    this.preparedPlayback = prepared;
+                    const signal = prepared.controller.signal;
+                    const work = async () => {
+                        const sourceStarted = performance.now();
+                        const source = await player.mediaProvider.getMediaSource({ entity: pair.entity, diagnostic });
+                        diagnostic.timings.mediaSourceMs = performance.now() - sourceStarted;
+                        if (signal.aborted || this.preparedPlayback !== prepared) return null;
+                        if (source.data?.pulseSyncReplacement || !this.isGaplessEnabled()) return null;
+                        prepared.source = source;
+                        const hooksStarted = performance.now();
+                        await this.hooks.beforeMediaSourceContentPreload.promise(pair.entity);
+                        diagnostic.timings.preloadHooksMs = performance.now() - hooksStarted;
+                        if (signal.aborted || this.preparedPlayback !== prepared) return null;
+                        const canplayStarted = performance.now();
+                        player.activePlayId = void 0;
+                        player.isActiveSourceReady = false;
+                        const ready = await player.core.prepareSrc({ source, positionSec: prepared.positionSec, signal });
+                        diagnostic.timings.canplayMs = performance.now() - canplayStarted;
+                        if (!ready || signal.aborted || this.preparedPlayback !== prepared) return null;
+                        prepared.ready = true;
+                        diagnostic.finish('ready');
+                        return prepared;
+                    };
+                    let onAbort;
+                    const cancelled = new Promise((resolve) => {
+                        onAbort = () => resolve(null);
+                        signal.addEventListener('abort', onAbort, { once: true });
+                    });
+                    prepared.promise = Promise.race([work(), cancelled])
+                        .catch(() => {
+                            diagnostic.finish(signal.aborted ? 'cancelled' : 'error');
+                            return null;
+                        })
+                        .then((result) => {
+                            if (!result && this.preparedPlayback === prepared) {
+                                this.preparedPlayback = null;
+                                player.core.cancelPreparedSrc?.();
+                                diagnostic.finish(signal.aborted ? 'cancelled' : 'fallback');
+                            }
+                            return result;
+                        })
+                        .finally(() => signal.removeEventListener('abort', onAbort));
+                    return prepared.promise;
+                }
+                // for PulseSync: END prepare and cancel standby playback with stale result guards
+                // for PulseSync: BEGIN share the exact incoming position between crossfade preparation and playback
+                getCrossingStartPosition(previousParams, nextParams) {
+                    if (!previousParams || !nextParams) return undefined;
+                    const outDuration = previousParams.outStop - previousParams.outStart;
+                    const inDuration = nextParams.inStop - nextParams.inStart;
+                    const start = outDuration > inDuration ? Math.max(0, nextParams.inStart - (outDuration - inDuration)) : Math.max(0, nextParams.inStart - 1);
+                    return start;
+                }
+                // for PulseSync: END share the exact incoming position between crossfade preparation and playback
+                // for PulseSync: BEGIN finish active crossfades when no further transition can be scheduled
+                trackIncomingCrossfadeEnd(params, incomingPlayer) {
+                    this.clearIncomingCrossfadeEndTracking();
+                    const audio = incomingPlayer.currentAudioElement.value;
+                    if (!audio || !params || !Number.isFinite(params.inStop)) return;
+                    const finish = () => {
+                        if (this.currentMediaPlayer !== incomingPlayer) {
+                            this.clearIncomingCrossfadeEndTracking();
+                            return;
+                        }
+                        if (audio.ended || audio.currentTime >= params.inStop) this.stopCrossing();
+                    };
+                    this.pulseSyncIncomingCrossfadeEnd = { audio, finish };
+                    audio.addEventListener('timeupdate', finish);
+                    audio.addEventListener('ended', finish);
+                    finish();
+                }
+                clearIncomingCrossfadeEndTracking() {
+                    const tracking = this.pulseSyncIncomingCrossfadeEnd;
+                    this.pulseSyncIncomingCrossfadeEnd = null;
+                    if (!tracking) return;
+                    tracking.audio.removeEventListener('timeupdate', tracking.finish);
+                    tracking.audio.removeEventListener('ended', tracking.finish);
+                }
+                // for PulseSync: END finish active crossfades when no further transition can be scheduled
                 swapCurrentMediaPlayer() {
                     var e;
                     let t = this.currentMediaPlayer === this.firstMediaPlayer ? 'первый' : 'второй',
@@ -1879,8 +2108,22 @@
                         this.firstMediaPlayer.onEnd(),
                         this.state.onChange(this.firstMediaPlayer.state, { skipFirstChange: !0 }));
                 }
+                // for PulseSync: BEGIN coordinate prepared track handoffs, crossfade and transition diagnostics
                 play(e) {
                     let { prevContextEntityPair: t, currentContextEntityPair: r, nextContextEntityPair: i } = e;
+                    if (!e.diagnostic || e.diagnostic.finished) {
+                        const diagnostic = pulseSyncCreatePlaybackDiagnostic(r.entity, r.lastChangeMethod);
+                        return this.play({ ...e, diagnostic }).then(
+                            () => diagnostic.finish('playing'),
+                            (error) => {
+                                diagnostic.finish('error');
+                                throw error;
+                            },
+                        );
+                    }
+                    this.cancelPendingTransition();
+                    this.activeDiagnostic = e.diagnostic;
+                    this.pausedGaplessPlay = null;
                     if (
                         ((this.currentContextEntityPair = r),
                         (this.nextContextEntityPair = null != i ? i : null),
@@ -1900,66 +2143,190 @@
                         this.isCrossfadeForceDisabled)
                     )
                         return (this.ticker.clearInterval(), this.playWithoutCrossing(e));
-                    if (!this.isEnabled.value && !r.canBePlayedOnlyWithCrossing) return this.playWithoutCrossing(e);
+                    if (this.config.useCrossfade === false || (!this.isEnabled.value && !r.canBePlayedOnlyWithCrossing)) return this.playWithoutCrossing(e);
                     let a = t && t.canBeCrossedWith(r);
-                    return (this.startTimeTracking(r, i),
-                    r.lastChangeMethod === s.AUTO_MOVE_FORWARD && this.currentMediaPlayer.state.status.value === o.PLAYING && !1 === this.isCrossing.value && a)
-                        ? this.playWithCrossing(e)
+                    const crossfadePlan = this.pulseSyncCrossfadePlan;
+                    return r.lastChangeMethod === s.AUTO_MOVE_FORWARD && this.currentMediaPlayer.state.status.value === o.PLAYING && !1 === this.isCrossing.value && a
+                        ? this.playWithCrossing({ ...e, crossfadePlan })
                         : this.playWithoutCrossing(e);
                 }
+                // for PulseSync: BEGIN retire outgoing playback after crossfade startup failures
                 playWithCrossing(e) {
                     let { prevContextEntityPair: t, currentContextEntityPair: r } = e;
+                    if (e.diagnostic) e.diagnostic.mode = 'crossfade';
+                    const requestId = this.gaplessPlayId;
+                    const plan = e.crossfadePlan;
+                    let i = plan?.nextPair === r ? plan.nextParams : r.getCrossParams(),
+                        s = plan?.currentPair === t ? plan.currentParams : t ? t.getCrossParams() : null,
+                        n = this.getCrossingStartPosition(s, i);
+                    const standby = this.currentMediaPlayer === this.firstMediaPlayer ? this.secondMediaPlayer : this.firstMediaPlayer;
+                    let prepared = this.preparedPlayback;
+                    if (
+                        prepared?.ready &&
+                        prepared.player === standby &&
+                        prepared.pair.entity === r.entity &&
+                        prepared.positionSec === n &&
+                        prepared.source === r.entity.mediaSourceData &&
+                        !prepared.controller.signal.aborted &&
+                        this.isGaplessEnabled()
+                    ) {
+                        this.preparedPlayback = null;
+                        if (e.diagnostic) e.diagnostic.cacheHit = prepared.diagnostic.cacheHit;
+                    } else {
+                        this.cancelPreparedPlayback();
+                        prepared = null;
+                    }
+                    const outgoingPlayer = this.currentMediaPlayer;
                     this.swapCurrentMediaPlayer();
-                    let i = r.getCrossParams(),
-                        a = t ? t.getCrossParams() : null,
-                        s = (function (e, t) {
-                            if (!e || !t) return null;
-                            let { outStart: r, outStop: i } = e,
-                                { inStart: a, inStop: s } = t,
-                                n = i - r,
-                                o = s - a;
-                            return n > o ? Math.max(0, a - (n - o)) : a <= 1 ? 0 : a - 1;
-                        })(a, i),
-                        n = null !== s && s > 0 ? s : void 0;
+                    const incomingPlayer = this.currentMediaPlayer;
+                    this.crossOutMediaPlayer = outgoingPlayer;
+                    this.crossInMediaPlayer = incomingPlayer;
                     return (
                         this.logger.log(
                             'event',
                             'Проигрывание с пересечением | стартует: '
                                 .concat(this.logger.getTrackLabel(r.entity), ' | затухает: ')
                                 .concat(this.logger.getTrackLabel(null == t ? void 0 : t.entity)),
-                            { startTime: s, positionSec: n, currentCrossParams: i, prevCrossParams: a },
+                            { startTime: n ?? 0, positionSec: n, currentCrossParams: i, prevCrossParams: s },
                         ),
-                        this.currentMediaPlayer.play({ entity: r.entity, positionSec: n }).then(() => {
-                            this.isCrossing.value = !0;
-                        })
+                        incomingPlayer
+                            .play({ entity: r.entity, positionSec: n, source: prepared?.source, diagnostic: e.diagnostic })
+                            .then(() => {
+                                if (requestId === this.gaplessPlayId && this.crossOutMediaPlayer === outgoingPlayer && this.crossInMediaPlayer === incomingPlayer) {
+                                    this.isCrossing.value = !0;
+                                    this.trackIncomingCrossfadeEnd(i, incomingPlayer);
+                                    this.startTimeTracking(r, this.nextContextEntityPair, i);
+                                }
+                            })
+                            .catch((error) => {
+                                if (requestId === this.gaplessPlayId && this.currentMediaPlayer === incomingPlayer) this.stopCrossing();
+                                throw error;
+                            })
                     );
                 }
-                playWithoutCrossing(e) {
+                // for PulseSync: END retire outgoing playback after crossfade startup failures
+                async playWithoutCrossing(e) {
                     let { currentContextEntityPair: t } = e;
                     this.stopCrossing();
+                    this.ticker.clearInterval();
+                    const requestId = this.gaplessPlayId;
+                    const diagnostic = e.diagnostic;
+                    let prepared = null;
+                    if (this.isGaplessEnabled() && !t.isPulseSyncReplacement) {
+                        this.pendingGaplessPlay = e;
+                        this.currentMediaPlayer.offEnd();
+                        const started = performance.now();
+                        prepared = await this.preparePlayback(t);
+                        if (diagnostic) diagnostic.timings.preparationWaitMs = performance.now() - started;
+                        if (requestId !== this.gaplessPlayId) return;
+                    }
+                    if (
+                        prepared &&
+                        prepared === this.preparedPlayback &&
+                        this.isGaplessEnabled() &&
+                        prepared.player !== this.currentMediaPlayer &&
+                        prepared.source === t.entity.mediaSourceData &&
+                        prepared.positionSec === t.positionSec &&
+                        !prepared.controller.signal.aborted
+                    ) {
+                        const previous = this.currentMediaPlayer;
+                        this.preparedPlayback = null;
+                        this.swapCurrentMediaPlayer();
+                        previous.core.pause();
+                        this.state.progress.value = { ...this.currentMediaPlayer.state.progress.value };
+                        if (diagnostic) {
+                            diagnostic.mode = 'prepared';
+                            diagnostic.cacheHit = prepared.diagnostic.cacheHit;
+                        }
+                    } else {
+                        this.cancelPreparedPlayback();
+                        this.currentMediaPlayer.onEnd();
+                        prepared = null;
+                    }
                     let r = t.positionSec,
                         i = t.getCrossParams(),
-                        a = !this.isCrossfadeForceDisabled && null !== i && void 0 !== r && r >= i.inStart && r < i.inStop;
-                    return (
-                        this.logger.log('event', 'Проигрывание без пересечения | текущий: '.concat(this.logger.getTrackLabel(t.entity)), {
+                        s =
+                            this.config.useCrossfade !== false &&
+                            this.isEnabled.value &&
+                            !this.isCrossfadeForceDisabled &&
+                            null !== i &&
+                            void 0 !== r &&
+                            r >= i.inStart &&
+                            r < i.inStop;
+                    try {
+                        await (this.logger.log('event', 'Проигрывание без пересечения | текущий: '.concat(this.logger.getTrackLabel(t.entity)), {
                             positionSec: r,
-                            canEnableFastFadeInStart: a,
+                            canEnableFastFadeInStart: s,
                             isCrossfadeForceDisabled: this.isCrossfadeForceDisabled,
                         }),
-                        a && (this.config.useVolumeForAudioEffect && this.offVolumeChange(), (this.isReadyForAudioEffectInStart.value = !0)),
-                        this.currentMediaPlayer.play({ entity: t.entity, positionSec: t.positionSec })
-                    );
+                        s && (this.config.useVolumeForAudioEffect && this.offVolumeChange(), (this.isReadyForAudioEffectInStart.value = !0)),
+                        this.currentMediaPlayer.play({ entity: t.entity, positionSec: t.positionSec, source: prepared?.source, diagnostic }));
+                    } finally {
+                        if (requestId === this.gaplessPlayId) this.pendingGaplessPlay = null;
+                    }
+                    if (requestId === this.gaplessPlayId) this.startTimeTracking(t, this.nextContextEntityPair);
                 }
+                // for PulseSync: END coordinate prepared track handoffs, crossfade and transition diagnostics
+                // for PulseSync: BEGIN clear stale crossfade state before reloading
                 reload(e) {
+                    // for PulseSync: BEGIN restart pending handoffs when reloading the source
+                    const pending = this.pendingGaplessPlay;
+                    this.cancelPendingTransition();
+                    this.cancelPreparedPlayback();
+                    if (pending) return this.play(pending);
+                    // for PulseSync: END restart pending handoffs when reloading the source
+                    if (this.pausedGaplessPlay) return Promise.resolve();
+                    if (this.currentContextEntityPair?.isPulseSyncReplacement || this.nextContextEntityPair?.isPulseSyncReplacement) {
+                        this.ticker.clearInterval();
+                        this.pulseSyncCrossfadePlan = null;
+                        this.stopCrossing();
+                    }
                     return this.currentMediaPlayer.reload(e);
                 }
+                // for PulseSync: END clear stale crossfade state before reloading
                 preloadSrc(e) {
-                    return this.currentMediaPlayer.preloadSrc(e);
+                    // for PulseSync: BEGIN prepare standby playback at the planned crossfade position
+                    const requestId = this.gaplessPlayId;
+                    return this.currentMediaPlayer.preloadSrc(e).then(async () => {
+                        if (requestId !== this.gaplessPlayId || !this.currentContextEntityPair || this.pausedGaplessPlay) return;
+                        const next = this.nextContextEntityPair;
+                        if (!next || next.entity !== e.entity || !this.isGaplessEnabled() || this.isCrossfadeActive() || this.pendingGaplessPlay) return;
+                        const canCross =
+                            this.config.useCrossfade !== false &&
+                            this.isEnabled.value &&
+                            !this.isCrossfadeForceDisabled &&
+                            this.currentContextEntityPair?.canBeCrossedWith(next);
+                        const plan = this.pulseSyncCrossfadePlan;
+                        const positionSec = canCross
+                            ? this.getCrossingStartPosition(
+                                  plan?.currentPair === this.currentContextEntityPair ? plan.currentParams : this.currentContextEntityPair.getCrossParams(),
+                                  plan?.nextPair === next ? plan.nextParams : next.getCrossParams(),
+                              )
+                            : next.positionSec;
+                        await this.preparePlayback(next, positionSec);
+                    });
+                    // for PulseSync: END prepare standby playback at the planned crossfade position
                 }
                 releaseSrc(e) {
+                    // for PulseSync: BEGIN cancel standby preparation before releasing its source
+                    if (this.preparedPlayback?.source?.src === e.src) this.cancelPreparedPlayback();
+                    // for PulseSync: END cancel standby preparation before releasing its source
                     return this.currentMediaPlayer.releaseSrc(e);
                 }
                 setProgress(e) {
+                    // for PulseSync: BEGIN apply seeking to pending or paused handoffs
+                    if (this.pausedGaplessPlay) {
+                        this.pausedGaplessPlay.currentContextEntityPair.positionSec = e;
+                        this.cancelPreparedPlayback();
+                        return Promise.resolve(e);
+                    }
+                    const pending = this.pendingGaplessPlay;
+                    if (pending) {
+                        pending.currentContextEntityPair.positionSec = e;
+                        this.pausedGaplessPlay = null;
+                        return this.play(pending).then(() => e);
+                    }
+                    // for PulseSync: END apply seeking to pending or paused handoffs
                     var t;
                     let r = this.ticker.isIntervalRunning;
                     return (
@@ -2013,6 +2380,12 @@
                     return Promise.all([this.firstMediaPlayer.setSpeed(e), this.secondMediaPlayer.setSpeed(e)]).then(() => e);
                 }
                 pause() {
+                    // for PulseSync: BEGIN preserve pending handoff intent when pausing
+                    const pending = this.pendingGaplessPlay;
+                    this.cancelPendingTransition();
+                    this.cancelPreparedPlayback();
+                    if (pending) this.pausedGaplessPlay = pending;
+                    // for PulseSync: END preserve pending handoff intent when pausing
                     if (this.isCrossfadeActive()) {
                         var e;
                         this.logger.log(
@@ -2024,6 +2397,13 @@
                     return (this.stopTimeTracking(this.currentAudioElement.value.currentTime), this.stopCrossing(), this.currentMediaPlayer.pause());
                 }
                 resume() {
+                    // for PulseSync: BEGIN restart the paused handoff on resume
+                    if (this.pausedGaplessPlay) {
+                        const pending = this.pausedGaplessPlay;
+                        this.pausedGaplessPlay = null;
+                        return this.play(pending);
+                    }
+                    // for PulseSync: END restart the paused handoff on resume
                     if (this.isCrossfadeActive()) {
                         var e;
                         this.logger.log(
@@ -2037,6 +2417,10 @@
                     return (this.stopTimeTracking(this.currentAudioElement.value.currentTime), this.stopCrossing(), this.currentMediaPlayer.resume());
                 }
                 togglePause() {
+                    // for PulseSync: BEGIN route pause toggles through pending handoff state
+                    if (this.pendingGaplessPlay) return this.pause();
+                    if (this.pausedGaplessPlay) return this.resume();
+                    // for PulseSync: END route pause toggles through pending handoff state
                     if (this.isCrossfadeActive()) {
                         var e;
                         this.logger.log(
@@ -2051,6 +2435,12 @@
                 }
                 stop() {
                     let e = arguments.length > 0 && void 0 !== arguments[0] ? arguments[0] : {};
+                    // for PulseSync: BEGIN cancel pending and prepared handoffs on stop
+                    this.cancelPendingTransition();
+                    this.cancelPreparedPlayback();
+                    this.pausedGaplessPlay = null;
+                    this.pulseSyncCrossfadePlan = null;
+                    // for PulseSync: END cancel pending and prepared handoffs on stop
                     return (
                         this.ticker.clearInterval(),
                         this.stopCrossing(),
@@ -2060,15 +2450,32 @@
                     );
                 }
                 interrupt() {
+                    // for PulseSync: BEGIN cancel interrupted handoffs before stopping both players
+                    this.crossOutMediaPlayer = null;
+                    this.cancelPendingTransition();
+                    this.cancelPreparedPlayback();
+                    this.pausedGaplessPlay = null;
+                    this.pulseSyncCrossfadePlan = null;
+                    this.currentContextEntityPair = null;
+                    this.nextContextEntityPair = null;
+                    // for PulseSync: END cancel interrupted handoffs before stopping both players
                     return (
                         this.ticker.clearInterval(),
-                        (this.crossOutMediaPlayer = null),
                         this.stopCrossing(),
                         Promise.all([this.firstMediaPlayer.interrupt(), this.secondMediaPlayer.interrupt()]).then(() => void 0)
                     );
                 }
-                startTimeTracking(e, t) {
-                    if ((this.ticker.clearInterval(), (this.nextContextEntityPair = null != t ? t : null), !t))
+                // for PulseSync: BEGIN stabilize crossfade tracking and retain incoming transition timing
+                startTimeTracking(e, t, incomingParams) {
+                    // for PulseSync: BEGIN retain the next track without running crossfade tracking
+                    this.ticker.clearInterval();
+                    if (e !== this.currentContextEntityPair) return;
+                    this.nextContextEntityPair = t ?? null;
+                    if (!incomingParams && this.pulseSyncCrossfadePlan?.currentPair === e) incomingParams = this.pulseSyncCrossfadePlan.currentParams;
+                    this.pulseSyncCrossfadePlan = null;
+                    if (this.config.useCrossfade === false || this.pendingGaplessPlay || this.pausedGaplessPlay) return;
+                    // for PulseSync: END retain the next track without running crossfade tracking
+                    if (!t)
                         return void this.logger.log('info', 'Отслеживание не запущено: нет следующего трека | текущий: '.concat(this.logger.getTrackLabel(e.entity)));
                     if (this.isCrossfadeForceDisabled)
                         return void this.logger.log(
@@ -2089,15 +2496,29 @@
                                 .concat(this.logger.getTrackLabel(e.entity), ' | следующий: ')
                                 .concat(this.logger.getTrackLabel(t.entity)),
                         );
+                    // for PulseSync: BEGIN snapshot transition parameters and match custom overlap lengths
                     let r = e.getCrossParams(),
-                        i = (function (e, t) {
+                        nextParams = t.getCrossParams();
+                    if (r && incomingParams) r = { ...r, inStart: incomingParams.inStart, inStop: incomingParams.inStop };
+                    if (r?.pulseSyncCustomDuration && nextParams?.pulseSyncCustomDuration) {
+                        const overlap = Math.min(r.outStop - r.outStart, nextParams.inStop - nextParams.inStart);
+                        r = { ...r, outStart: r.outStop - overlap };
+                        nextParams = { ...nextParams, inStop: nextParams.inStart + overlap };
+                    }
+                    this.pulseSyncCrossfadePlan = { currentPair: e, nextPair: t, currentParams: r, nextParams };
+                    const plan = this.pulseSyncCrossfadePlan;
+                    let incomingFinished = false,
+                        outgoingReady = false,
+                        transitionRequested = false;
+                    // for PulseSync: END snapshot transition parameters and match custom overlap lengths
+                    let i = (function (e, t) {
                             if (!e || !t) return null;
                             let { outStart: r, outStop: i } = e,
                                 { inStart: a, inStop: s } = t,
                                 n = i - r,
                                 o = s - a;
                             return n > o ? (Math.abs(n - o) >= a ? i - s : r) : a <= 1 ? r - a : r - 1;
-                        })(r, t ? t.getCrossParams() : null);
+                    })(r, nextParams);
                     return null === i
                         ? void this.logger.log(
                               'warn',
@@ -2106,51 +2527,62 @@
                                   .concat(this.logger.getTrackLabel(t.entity)),
                           )
                         : r
-                          ? void ((this.currentEntityEarlyOutStart = r.outStart - 1),
-                            this.logger.log('event', 'Отслеживание времени кроссфейда запущено | текущий: '.concat(this.logger.getTrackLabel(e.entity)), {
-                                swapTime: i,
-                                earlyOutStart: this.currentEntityEarlyOutStart,
-                                outStart: r.outStart,
-                                outStop: r.outStop,
-                                inStart: r.inStart,
-                                inStop: r.inStop,
-                            }),
-                            this.ticker.setInterval(() => {
-                                let a = this.currentAudioElement.value.currentTime;
-                                (0.05 >= Math.abs(this.currentEntityEarlyOutStart - a) &&
-                                    ((this.crossOutMediaPlayer = this.currentMediaPlayer),
-                                    (this.crossInMediaPlayer = this.currentMediaPlayer === this.firstMediaPlayer ? this.secondMediaPlayer : this.firstMediaPlayer),
-                                    this.isReadyForAudioEffect.value ||
-                                        this.logger.log('info', 'Готов к аудиоэффекту (начало затухания) | текущий: '.concat(this.logger.getTrackLabel(e.entity)), {
-                                            currentTime: a,
-                                            earlyOutStart: this.currentEntityEarlyOutStart,
-                                        }),
-                                    this.config.useVolumeForAudioEffect && this.offVolumeChange(),
-                                    (this.isReadyForAudioEffect.value = !0)),
-                                    0.05 >= Math.abs(r.inStop - a) &&
-                                        (this.isCrossfadeActive() &&
+                          ? void (
+                                (
+                                // for PulseSync: BEGIN finish the incoming fade before preparing the outgoing fade
+                                (this.currentEntityEarlyOutStart = Math.max(r.inStop, r.outStart - 1)),
+                                // for PulseSync: END finish the incoming fade before preparing the outgoing fade
+                                this.logger.log('event', 'Отслеживание времени кроссфейда запущено | текущий: '.concat(this.logger.getTrackLabel(e.entity)), {
+                                    swapTime: i,
+                                    earlyOutStart: this.currentEntityEarlyOutStart,
+                                    outStart: r.outStart,
+                                    outStop: r.outStop,
+                                    inStart: r.inStart,
+                                    inStop: r.inStop,
+                                }),
+                                // for PulseSync: BEGIN process crossed time boundaries once even after delayed ticks
+                                this.ticker.setInterval(() => {
+                                    if (transitionRequested || !this.ticker.isIntervalRunning || this.pulseSyncCrossfadePlan !== plan) return;
+                                    if (this.currentAudioElement.value.paused) return;
+                                    let s = this.currentAudioElement.value.currentTime;
+                                    if (!Number.isFinite(s)) return;
+                                    if (!incomingFinished && s >= r.inStop) {
+                                        incomingFinished = true;
+                                        this.stopCrossing();
+                                    }
+                                    (!outgoingReady &&
+                                        s >= this.currentEntityEarlyOutStart &&
+                                        ((outgoingReady = true),
+                                        (this.crossOutMediaPlayer = this.currentMediaPlayer),
+                                        (this.crossInMediaPlayer = this.currentMediaPlayer === this.firstMediaPlayer ? this.secondMediaPlayer : this.firstMediaPlayer),
+                                        this.isReadyForAudioEffect.value ||
+                                            this.logger.log('info', 'Готов к аудиоэффекту (начало затухания) | текущий: '.concat(this.logger.getTrackLabel(e.entity)), {
+                                                currentTime: s,
+                                                earlyOutStart: this.currentEntityEarlyOutStart,
+                                            }),
+                                        this.config.useVolumeForAudioEffect && this.offVolumeChange(),
+                                        (this.isReadyForAudioEffect.value = !0)),
+                                        s >= i &&
+                                            ((transitionRequested = true),
                                             this.logger.log(
-                                                'info',
-                                                'Зона кроссфейда завершена (достигнут inStop) | текущий: '.concat(this.logger.getTrackLabel(e.entity)),
-                                                { currentTime: a, inStop: r.inStop },
+                                                'event',
+                                                'Автопереключение на следующий трек | текущий: '
+                                                    .concat(this.logger.getTrackLabel(e.entity), ' | следующий: ')
+                                                    .concat(this.logger.getTrackLabel(t.entity)),
+                                                { currentTime: s, swapTime: i },
                                             ),
-                                        this.stopCrossing()),
-                                    0.05 >= Math.abs(i - a) &&
-                                        (this.logger.log(
-                                            'event',
-                                            'Автопереключение на следующий трек | текущий: '
-                                                .concat(this.logger.getTrackLabel(e.entity), ' | следующий: ')
-                                                .concat(this.logger.getTrackLabel(t.entity)),
-                                            { currentTime: a, swapTime: i },
-                                        ),
-                                        this.ticker.clearInterval(),
-                                        (this.state.event.value = h.SHOULD_AUTOMOVEFORWARD)));
-                            }, 50))
+                                            this.ticker.clearInterval(),
+                                            (this.state.event.value = h.SHOULD_AUTOMOVEFORWARD)));
+                                }, 50)
+                                // for PulseSync: END process crossed time boundaries once even after delayed ticks
+                                )
+                            )
                           : void this.logger.log(
                                 'warn',
                                 'Отслеживание не запущено: нет crossParams у текущего трека | текущий: '.concat(this.logger.getTrackLabel(e.entity)),
                             );
                 }
+                // for PulseSync: END stabilize crossfade tracking and retain incoming transition timing
                 offVolumeChange() {
                     var e;
                     (this.logger.log(
@@ -2172,6 +2604,10 @@
                     (this.firstMediaPlayer.onEnd(), this.secondMediaPlayer.onEnd());
                 }
                 forceStopCrossfade() {
+                    // for PulseSync: BEGIN discard prepared playback when crossfade is force-stopped
+                    this.cancelPreparedPlayback();
+                    this.pulseSyncCrossfadePlan = null;
+                    // for PulseSync: END discard prepared playback when crossfade is force-stopped
                     var e;
                     (this.logger.log(
                         'warn',
@@ -2201,7 +2637,9 @@
                         this.stopCrossing(!1);
                     }
                 }
+                // for PulseSync: BEGIN finish crossfade cleanup for both media players
                 stopCrossing() {
+                    this.clearIncomingCrossfadeEndTracking();
                     let e = !(arguments.length > 0) || void 0 === arguments[0] || arguments[0];
                     if (this.isCrossfadeActive()) {
                         var t;
@@ -2211,17 +2649,29 @@
                             { hasCrossOutPlayer: null !== this.crossOutMediaPlayer, stopReadinessForAudioEffect: e },
                         );
                     }
-                    (null !== this.crossOutMediaPlayer &&
-                        this.crossOutMediaPlayer !== this.currentMediaPlayer &&
-                        this.crossOutMediaPlayer.stop({ triggerAfterMediaEndPlaying: !1 }),
-                        (this.crossOutMediaPlayer = null),
-                        (this.crossInMediaPlayer = null),
-                        (this.isCrossing.value = !1),
-                        e &&
-                            ((this.isReadyForAudioEffect.value = !1),
-                            (this.isReadyForAudioEffectInStart.value = !1),
-                            this.config.useVolumeForAudioEffect && this.onVolumeChange()));
+                    const outgoingPlayer = this.crossOutMediaPlayer;
+                    if (outgoingPlayer && outgoingPlayer !== this.currentMediaPlayer) {
+                        const audio = outgoingPlayer.currentAudioElement.value;
+                        if (audio) {
+                            if (!outgoingPlayer.pulseSyncRetiredAudio) outgoingPlayer.pulseSyncRetiredAudio = { audio, muted: audio.muted };
+                            audio.muted = true;
+                            audio.pause();
+                        }
+                        Promise.resolve(outgoingPlayer.stop({ triggerAfterMediaEndPlaying: false })).catch((error) => {
+                            this.logger.log('error', 'Не удалось остановить исходящий плеер', { error });
+                            this.hooks.afterError.promise(error).catch(() => {});
+                        });
+                    }
+                    this.crossOutMediaPlayer = null;
+                    this.crossInMediaPlayer = null;
+                    this.isCrossing.value = false;
+                    if (e) {
+                        this.isReadyForAudioEffect.value = false;
+                        this.isReadyForAudioEffectInStart.value = false;
+                        if (this.config.useVolumeForAudioEffect) this.onVolumeChange();
+                    }
                 }
+                // for PulseSync: END finish crossfade cleanup for both media players
                 isCrossfadeActive() {
                     return this.isCrossing.value || this.isReadyForAudioEffect.value || this.isReadyForAudioEffectInStart.value;
                 }
@@ -2306,7 +2756,13 @@
                                 },
                             };
                         })(o)),
-                        (this.config = { useVolumeForAudioEffect: null != (l = a.useVolumeForAudioEffect) && l }),
+                        // for PulseSync: BEGIN configure gapless handoffs independently of crossfade
+                        (this.config = {
+                            useVolumeForAudioEffect: null != (l = a.useVolumeForAudioEffect) && l,
+                            useGapless: a.useGapless === true,
+                            useCrossfade: a.useCrossfade !== false,
+                        }),
+                        // for PulseSync: END configure gapless handoffs independently of crossfade
                         (this.firstMediaPlayer = new H({ mediaProvider: t, core: r, hooks: e })),
                         (this.secondMediaPlayer = new H({ mediaProvider: t, core: i, hooks: e })),
                         (this.ticker = s),
@@ -2381,53 +2837,77 @@
                 cancelPendingBurstDebounce() {
                     this.burstDebounce.cancel();
                 }
-                play() {
+                // for PulseSync: BEGIN guard entity playback requests and report transition outcomes
+                cancelPendingPlayback() {
+                    this.playRequestId = (this.playRequestId ?? 0) + 1;
+                    this.playDiagnostic?.finish('cancelled');
+                }
+                async play() {
                     let e = this.queueState.currentEntity.value,
-                        t = this.queueState.prevEntity.value,
-                        r = this.queueState.nextEntity.value;
+                        t = this.queueState.prevEntity.value;
                     if (!e) return Promise.reject(new j());
                     let { entity: i } = e;
-                    return (
-                        (i.playId = this.generatePlayId()),
-                        this.hooks.beforeEntityPlayingProcessStart
-                            .promise()
-                            .catch((e) => {
-                                this.hooks.afterError.promise(e);
-                            })
-                            .finally(() => {
-                                var a;
-                                i.data.wasPlayed = !0;
-                                let s = this.getMediaPlayerForEntity(i);
-                                if (!s) return Promise.resolve();
-                                let n = [o.IDLE, o.STOPPED, o.ENDED];
-                                return (this.currentMediaPlayer.value &&
-                                    this.currentMediaPlayer.value !== s &&
-                                    !n.includes(this.currentMediaPlayer.value.state.status.value) &&
-                                    this.currentMediaPlayer.value.stop(),
-                                this.setCurrentMediaPlayer(s),
-                                eo(this.currentMediaPlayer.value))
-                                    ? this.currentMediaPlayer.value.play({ prevContextEntityPair: t, currentContextEntityPair: e, nextContextEntityPair: r })
-                                    : null == (a = this.currentMediaPlayer.value)
-                                      ? void 0
-                                      : a.play({ entity: i, positionSec: e.positionSec });
-                            })
-                    );
+                    this.cancelPendingPlayback();
+                    this.pausedEntityPlay = false;
+                    this.currentMediaPlayer.value?.cancelPendingTransition?.();
+                    this.currentMediaPlayer.value?.cancelPendingPlay?.();
+                    const requestId = this.playRequestId;
+                    const diagnostic = pulseSyncCreatePlaybackDiagnostic(i, e.lastChangeMethod);
+                    this.playDiagnostic = diagnostic;
+                    i.playId = this.generatePlayId();
+                    try {
+                        const hooksStarted = performance.now();
+                        try {
+                            await this.hooks.beforeEntityPlayingProcessStart.promise();
+                        } catch (error) {
+                            if (requestId === this.playRequestId) this.hooks.afterError.promise(error);
+                        }
+                        diagnostic.timings.entityHooksMs = performance.now() - hooksStarted;
+                        if (requestId !== this.playRequestId) return;
+                        i.data.wasPlayed = !0;
+                        const player = this.getMediaPlayerForEntity(i);
+                        if (!player) return void diagnostic.finish('fallback');
+                        if (
+                            this.currentMediaPlayer.value &&
+                            this.currentMediaPlayer.value !== player &&
+                            ![o.IDLE, o.STOPPED, o.ENDED].includes(this.currentMediaPlayer.value.state.status.value)
+                        ) {
+                            this.currentMediaPlayer.value.stop();
+                        }
+                        this.setCurrentMediaPlayer(player);
+                        if (eo(player)) {
+                            const nextContextEntityPair = this.queueState.nextEntity.value;
+                            await player.play({ prevContextEntityPair: t, currentContextEntityPair: e, nextContextEntityPair, diagnostic });
+                        } else await player.play({ entity: i, positionSec: e.positionSec, diagnostic });
+                        diagnostic.finish(requestId === this.playRequestId ? 'playing' : 'cancelled');
+                    } catch (error) {
+                        if (requestId !== this.playRequestId || error?.name === 'AbortError') return void diagnostic.finish('cancelled');
+                        diagnostic.finish('error');
+                        throw error;
+                    }
                 }
+                // for PulseSync: END guard entity playback requests and report transition outcomes
                 reload(e) {
+                    // for PulseSync: BEGIN invalidate entity playback before reload
+                    this.cancelPendingPlayback();
+                    const requestId = this.playRequestId;
+                    // for PulseSync: END invalidate entity playback before reload
                     if (!et(this.currentMediaPlayer.value)) return Promise.resolve();
                     let t = this.queueState.currentEntity.value;
                     return t
                         ? navigator.onLine
                             ? this.hooks.beforeEntityReloadProcessStart
                                   .promise(e)
+                                  // for PulseSync: BEGIN ignore superseded entity reload hooks
                                   .catch((e) => {
-                                      this.hooks.afterError.promise(e);
+                                      if (requestId === this.playRequestId) this.hooks.afterError.promise(e);
                                   })
                                   .finally(() =>
-                                      this.currentMediaPlayer.value && et(this.currentMediaPlayer.value)
+                                      requestId === this.playRequestId && this.queueState.currentEntity.value === t && et(this.currentMediaPlayer.value)
                                           ? this.currentMediaPlayer.value.reload(t.entity)
                                           : Promise.resolve(),
                                   )
+                                  // for PulseSync: END ignore superseded entity reload hooks
                             : Promise.resolve()
                         : Promise.reject(new j());
                 }
@@ -2451,13 +2931,30 @@
                 releaseSrc(e) {
                     return et(this.currentMediaPlayer.value) ? this.currentMediaPlayer.value.releaseSrc(e) : Promise.resolve();
                 }
+                // for PulseSync: BEGIN pause loading requests and restart interrupted entity playback
                 pause() {
-                    return this.currentMediaPlayer.value && this.state.status.value === o.PLAYING ? this.currentMediaPlayer.value.pause() : Promise.resolve();
+                    if (this.playDiagnostic && !this.playDiagnostic.finished) this.pausedEntityPlay = true;
+                    this.cancelPendingPlayback();
+                    return this.currentMediaPlayer.value &&
+                        (this.pausedEntityPlay || this.currentMediaPlayer.value.pendingGaplessPlay || ![o.IDLE, o.STOPPED, o.ENDED].includes(this.state.status.value))
+                        ? this.currentMediaPlayer.value.pause()
+                        : Promise.resolve();
                 }
                 resume() {
+                    if (this.pausedEntityPlay) return this.play();
                     return this.currentMediaPlayer.value && this.state.status.value !== o.PLAYING ? this.currentMediaPlayer.value.resume() : Promise.resolve();
                 }
+                // for PulseSync: END pause loading requests and restart interrupted entity playback
+                // for PulseSync: BEGIN preserve pause state across crossfade players
                 togglePause() {
+                    // for PulseSync: BEGIN handle pause toggles during loading and prepared handoffs
+                    if (this.pausedEntityPlay || this.currentMediaPlayer.value?.pausedGaplessPlay) return this.resume();
+                    if (this.playDiagnostic && !this.playDiagnostic.finished) return this.pause();
+                    if (this.currentMediaPlayer.value?.pendingGaplessPlay) return this.pause();
+                    if ([o.PLAYING, o.LOADING_MEDIA_SOURCE, o.BUFFERING].includes(this.state.status.value)) return this.pause();
+                    if (this.state.status.value === o.PAUSED) return this.resume();
+                    this.cancelPendingPlayback();
+                    // for PulseSync: END handle pause toggles during loading and prepared handoffs
                     let e = Promise.resolve();
                     switch (this.state.status.value) {
                         case o.IDLE:
@@ -2474,13 +2971,24 @@
                     }
                     return e;
                 }
+                // for PulseSync: END preserve pause state across crossfade players
                 setProgress(e) {
-                    if (this.state.status.value === o.IDLE && this.queueState.currentEntity.value) {
+                    // for PulseSync: BEGIN report seeks through the common playback controller
+                    window.__pulseSyncReportWasapiSeek?.(e, this.queueState.currentEntity.value?.entity?.data?.meta?.id);
+                    // for PulseSync: END report seeks through the common playback controller
+                    // for PulseSync: BEGIN invalidate entity playback before seeking
+                    const pending = this.playDiagnostic && !this.playDiagnostic.finished;
+                    this.cancelPendingPlayback();
+                    if (
+                        !this.currentMediaPlayer.value?.pendingGaplessPlay &&
+                        (pending || this.pausedEntityPlay || this.state.status.value === o.IDLE) &&
+                        this.queueState.currentEntity.value
+                    ) {
                         let t = this.queueState.currentEntity.value;
-                        return (
-                            (t.positionSec = e), (t.lastSeekPosition = e), (this.state.progress.value = { ...this.state.progress.value, position: e }), Promise.resolve(e)
-                        );
+                        ((t.positionSec = e), (t.lastSeekPosition = e), (this.state.progress.value = { ...this.state.progress.value, position: e }));
+                        return pending ? this.play().then(() => e) : Promise.resolve(e);
                     }
+                    // for PulseSync: END invalidate entity playback before seeking
                     return this.currentMediaPlayer.value
                         ? (this.queueState.currentEntity.value && (this.queueState.currentEntity.value.lastSeekPosition = e),
                           this.currentMediaPlayer.value.setProgress(e))
@@ -2502,12 +3010,28 @@
                 }
                 stop() {
                     let e = arguments.length > 0 && void 0 !== arguments[0] ? arguments[0] : {};
-                    return et(this.currentMediaPlayer.value) && this.state.status.value !== o.IDLE && this.state.status.value !== o.STOPPED
-                        ? this.currentMediaPlayer.value.stop(e)
+                    // for PulseSync: BEGIN stop pending handoffs as well as active playback
+                    this.cancelPendingPlayback();
+                    this.pausedEntityPlay = false;
+                    const player = this.currentMediaPlayer.value;
+                    return et(player) &&
+                        (player.pendingGaplessPlay ||
+                            player.pausedGaplessPlay ||
+                            player.preparedPlayback ||
+                            (this.state.status.value !== o.IDLE && this.state.status.value !== o.STOPPED))
+                        ? player.stop(e)
                         : Promise.resolve();
+                    // for PulseSync: END stop pending handoffs as well as active playback
                 }
                 interrupt() {
-                    return et(this.currentMediaPlayer.value) && this.state.status.value !== o.STOPPED ? this.currentMediaPlayer.value.interrupt() : Promise.resolve();
+                    // for PulseSync: BEGIN invalidate both pending and paused playback on interrupt
+                    this.cancelPendingPlayback();
+                    this.pausedEntityPlay = false;
+                    const player = this.currentMediaPlayer.value;
+                    return et(player) && (player.pendingGaplessPlay || player.pausedGaplessPlay || player.preparedPlayback || this.state.status.value !== o.STOPPED)
+                        ? player.interrupt()
+                        : Promise.resolve();
+                    // for PulseSync: END invalidate both pending and paused playback on interrupt
                 }
                 setVideoCoreContainer(e) {
                     z(this.currentMediaPlayer.value) && this.currentMediaPlayer.value.setContainer(e);
@@ -2528,7 +3052,9 @@
                     this.syncCrossfadeWithRepeatMode(this.currentMediaPlayer.value, e);
                 }
                 syncCrossfadeWithRepeatMode(e, t) {
-                    eo(e) && (t === g.pM.ONE ? e.forceStopCrossfade() : e.releaseForceStopCrossfade());
+                    // for PulseSync: BEGIN synchronize repeat without changing the crossfade preference
+                    eo(e) && (void 0 !== t && t !== g.pM.NONE ? e.forceStopCrossfade() : e.releaseForceStopCrossfade());
+                    // for PulseSync: END synchronize repeat without changing the crossfade preference
                 }
                 unsubscribeQueue() {
                     for (let e of this.unsubArray) e();
@@ -2887,7 +3413,9 @@
                     this.queueController.setShuffle(e);
                 }
                 setProgress(e) {
-                    return this.mediaController.setProgress(e);
+                    // for PulseSync: BEGIN AAC seeking workaround at 60 seconds
+                    return this.mediaController.setProgress(e === 60 ? 60.1 : e);
+                    // for PulseSync: END AAC seeking workaround at 60 seconds
                 }
                 setVolume(e) {
                     return this.mediaController.setVolume(e);
@@ -2912,10 +3440,13 @@
                 }
                 async interrupt() {
                     this.mediaController.cancelPendingBurstDebounce();
+                    // for PulseSync: BEGIN interrupt at the requested position when progress belongs to the previous play
+                    const progress = this.state.playerState.progress.value;
                     let e = this.state.queueState.currentEntity.value,
                         t = null == e ? void 0 : e.entity.playId,
-                        r = this.state.playerState.progress.value.position,
+                        r = t && progress.playId && progress.playId !== t ? (e.positionSec ?? e.lastSeekPosition ?? 0) : progress.position,
                         i = this.state.playerState.status.value === o.STOPPED;
+                    // for PulseSync: END interrupt at the requested position when progress belongs to the previous play
                     if ((await this.mediaController.interrupt(), e && t && !i && this.state.playerState.status.value === o.STOPPED))
                         try {
                             await this.hooks.afterMediaInterrupt.promise({ contextEntityPair: e, playId: t, endPositionSeconds: r });
@@ -3218,9 +3749,17 @@
                         i = (void 0 === e.order ? this.state.order.value : e.order)[t];
                     if (void 0 !== i) return r[i];
                 }
+                // for PulseSync: BEGIN track in-place queue changes for local Ynison persistence
+                markLocalQueueChanged() {
+                    this.queueState.localQueueRevision = (this.queueState.localQueueRevision ?? 0) + 1;
+                }
+                // for PulseSync: END track in-place queue changes for local Ynison persistence
                 setEntityList(e) {
                     let t = arguments.length > 1 && void 0 !== arguments[1] && arguments[1];
                     if (t) {
+                        // for PulseSync: BEGIN track silent queue edits for local Ynison persistence
+                        this.markLocalQueueChanged();
+                        // for PulseSync: END track silent queue edits for local Ynison persistence
                         for (; 0 !== this.queueState.entityList.value.length;) this.queueState.entityList.value.shift();
                         let t = e.shift();
                         for (; void 0 !== t;) (this.queueState.entityList.value.push(t), (t = e.shift()));
@@ -3229,6 +3768,9 @@
                 setOrder(e) {
                     let t = arguments.length > 1 && void 0 !== arguments[1] && arguments[1];
                     if (t) {
+                        // for PulseSync: BEGIN track silent queue edits for local Ynison persistence
+                        this.markLocalQueueChanged();
+                        // for PulseSync: END track silent queue edits for local Ynison persistence
                         for (; 0 !== this.queueState.order.value.length;) this.queueState.order.value.pop();
                         let t = e.shift();
                         for (; void 0 !== t;) (this.queueState.order.value.push(t), (t = e.shift()));

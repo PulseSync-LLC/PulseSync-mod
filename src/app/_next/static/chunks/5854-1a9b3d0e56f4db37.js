@@ -1035,7 +1035,9 @@ ${n()}}
             var n = r(43297),
                 o = (function () {
                     function t(t) {
-                        ((this.observableValue = (0, n.vP)(t)), (this.prevValueByListener = new Map()));
+                        // for PulseSync: BEGIN scope previous values to individual subscriptions
+                        this.observableValue = (0, n.vP)(t);
+                        // for PulseSync: END scope previous values to individual subscriptions
                     }
                     return (
                         Object.defineProperty(t.prototype, 'value', {
@@ -1049,28 +1051,28 @@ ${n()}}
                             configurable: !0,
                         }),
                         (t.prototype.onChange = function (t, e) {
-                            var r = this;
-                            void 0 === e && (e = { skipFirstChange: !1 });
-                            var n = !0;
-                            return (
-                                this.prevValueByListener.has(t) || this.prevValueByListener.set(t, void 0),
-                                this.observableValue.subscribe(function (o) {
-                                    if (o !== r.prevValueByListener.get(t)) {
-                                        if (e.skipFirstChange && n) {
-                                            n = !1;
-                                            return;
-                                        }
-                                        (r.prevValueByListener.set(t, o), t(o));
-                                    }
-                                })
-                            );
+                            // for PulseSync: BEGIN scope previous values to individual subscriptions
+                            let previous;
+                            let skip = e?.skipFirstChange;
+                            return this.observableValue.subscribe(function (value) {
+                                if (value === previous) return;
+                                previous = value;
+                                if (skip) {
+                                    skip = false;
+                                    return;
+                                }
+                                t(value);
+                            });
+                            // for PulseSync: END scope previous values to individual subscriptions
                         }),
                         t
                     );
                 })(),
                 s = (function () {
                     function t(t) {
-                        ((this.observableValue = (0, n.EW)(t)), (this.prevValueByListener = new Map()));
+                        // for PulseSync: BEGIN scope previous values to individual subscriptions
+                        this.observableValue = (0, n.EW)(t);
+                        // for PulseSync: END scope previous values to individual subscriptions
                     }
                     return (
                         Object.defineProperty(t.prototype, 'value', {
@@ -1081,21 +1083,19 @@ ${n()}}
                             configurable: !0,
                         }),
                         (t.prototype.onChange = function (t, e) {
-                            var r = this;
-                            void 0 === e && (e = { skipFirstChange: !1 });
-                            var n = !0;
-                            return (
-                                this.prevValueByListener.has(t) || this.prevValueByListener.set(t, void 0),
-                                this.observableValue.subscribe(function (o) {
-                                    if (o !== r.prevValueByListener.get(t)) {
-                                        if (e.skipFirstChange && n) {
-                                            n = !1;
-                                            return;
-                                        }
-                                        (r.prevValueByListener.set(t, o), t(o));
-                                    }
-                                })
-                            );
+                            // for PulseSync: BEGIN scope previous values to individual subscriptions
+                            let previous;
+                            let skip = e?.skipFirstChange;
+                            return this.observableValue.subscribe(function (value) {
+                                if (value === previous) return;
+                                previous = value;
+                                if (skip) {
+                                    skip = false;
+                                    return;
+                                }
+                                t(value);
+                            });
+                            // for PulseSync: END scope previous values to individual subscriptions
                         }),
                         t
                     );
