@@ -1414,6 +1414,14 @@
                         }
                         function y(e) {
                             r((t) => (null == e ? [] : t.filter((t) => t !== e)));
+                            // for PulseSync: BEGIN remove cancelled queued toasts and invoke their close callbacks
+                            if (null != e) {
+                                const cancelled = p.queue.filter(({ toastProps }) => toastProps.toastId === e);
+                                p.queue = p.queue.filter(({ toastProps }) => toastProps.toastId !== e);
+                                p.count -= cancelled.length;
+                                cancelled.forEach(({ toastProps }) => toastProps.onClose?.());
+                            }
+                            // for PulseSync: END remove cancelled queued toasts and invoke their close callbacks
                         }
                         function g() {
                             let { toastContent: e, toastProps: t, staleId: n } = p.queue.shift();

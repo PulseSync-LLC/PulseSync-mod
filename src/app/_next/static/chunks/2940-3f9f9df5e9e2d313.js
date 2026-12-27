@@ -1449,7 +1449,19 @@
                 u = i(53580),
                 d = i.n(u);
             let b = (e) => {
-                let { message: t, closeToast: i, cover: u, coverRadius: b, className: N, coverClassName: x, closeButton: W, withDefaultCloseButton: m = !0 } = e;
+                // for PulseSync: BEGIN accept custom children in native notifications
+                let {
+                    message: t,
+                    closeToast: i,
+                    cover: u,
+                    coverRadius: b,
+                    className: N,
+                    coverClassName: x,
+                    closeButton: W,
+                    withDefaultCloseButton: m = !0,
+                    children: pulseSyncChildren,
+                } = e;
+                // for PulseSync: END accept custom children in native notifications
                 return (0, n.jsxs)(c.t, {
                     radius: 'xl',
                     className: (0, o.$)(d().root, N),
@@ -1468,6 +1480,9 @@
                                         children: u,
                                     }),
                                 t,
+                                // for PulseSync: BEGIN render custom children in native notifications
+                                ...(pulseSyncChildren ? pulseSyncChildren : []),
+                                // for PulseSync: END render custom children in native notifications
                             ],
                         }),
                         i &&

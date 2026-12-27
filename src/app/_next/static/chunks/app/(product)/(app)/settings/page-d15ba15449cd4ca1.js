@@ -1408,6 +1408,53 @@
                                         }),
                                     }),
                                 }),
+                                // for PulseSync: BEGIN project website, subscription and repository links in native settings
+                                (0, i.jsx)('li', {
+                                    className: z().item,
+                                    children: (0, i.jsx)(D.N, {
+                                        className: z().link,
+                                        target: '_blank',
+                                        href: 'https://pulsesync.dev',
+                                        children: (0, i.jsx)(P.t, {
+                                            type: 'controls',
+                                            variant: 'span',
+                                            size: 'l',
+                                            weight: 'medium',
+                                            children: 'Сайт проекта PulseSync',
+                                        }),
+                                    }),
+                                }),
+                                (0, i.jsx)('li', {
+                                    className: z().item,
+                                    children: (0, i.jsx)(D.N, {
+                                        className: z().link,
+                                        target: '_blank',
+                                        href: 'https://pulsesync.dev/subscription',
+                                        children: (0, i.jsx)(P.t, {
+                                            type: 'controls',
+                                            variant: 'span',
+                                            size: 'l',
+                                            weight: 'medium',
+                                            children: 'Поддержать проект оформив подписку',
+                                        }),
+                                    }),
+                                }),
+                                (0, i.jsx)('li', {
+                                    className: z().item,
+                                    children: (0, i.jsx)(D.N, {
+                                        className: z().link,
+                                        target: '_blank',
+                                        href: 'https://github.com/PulseSync-LLC/PulseSync-mod',
+                                        children: (0, i.jsx)(P.t, {
+                                            type: 'controls',
+                                            variant: 'span',
+                                            size: 'l',
+                                            weight: 'medium',
+                                            children: 'Репозиторий PulseSync на GitHub',
+                                        }),
+                                    }),
+                                }),
+                                // for PulseSync: END project website, subscription and repository links in native settings
                             ],
                         }),
                         (0, i.jsx)(P.t, {
@@ -1439,6 +1486,15 @@
                             size: 'xs',
                             children: e({ id: 'desktop.app-revision' }, { revision: l }),
                         }),
+                        // for PulseSync: BEGIN display mod and WebHost versions in native settings
+                        (0, i.jsx)(P.t, {
+                            className: z().versionText,
+                            type: 'controls',
+                            variant: 'div',
+                            size: 'xs',
+                            children: 'PulseSync '.concat(window.PULSE_VERSION, ' · Host ').concat(window.HOST_VERSION),
+                        }),
+                        // for PulseSync: END display mod and WebHost versions in native settings
                     ],
                 });
             });
@@ -1459,6 +1515,9 @@
                         l = (0, d.useCallback)(() => {
                             a.clearAll().then(() => {
                                 (t.close(),
+                                    // for PulseSync: BEGIN refresh downloaded-track inventory after clearing tracks
+                                    window.onDownloadedTracksDeleted?.(),
+                                    // for PulseSync: END refresh downloaded-track inventory after clearing tracks
                                     r(
                                         (0, i.jsx)(G.$, {
                                             message: (0, i.jsx)(P.t, {
@@ -1482,6 +1541,9 @@
                         onClose: t.close,
                         size: 'fitContent',
                         placement: 'center',
+                        // for PulseSync: BEGIN use a full overlay for the clear-downloaded-tracks modal
+                        overlayColor: 'full',
+                        // for PulseSync: END use a full overlay for the clear-downloaded-tracks modal
                         labelClose: e({ id: 'interface-actions.close' }),
                         children: [
                             (0, i.jsx)(U._, { src: H.src, className: V().image, fit: 'contain', 'aria-hidden': !0 }),
@@ -1783,7 +1845,26 @@
                     Y = N.isLiteVersionModeAvailableForToggle && !0,
                     V = !N.isMobile,
                     H = w.isEnabled ? D({ id: 'equalizer.enabled' }) : D({ id: 'equalizer.disabled' }),
-                    $ = (0, d.useMemo)(() => D({ id: 'desktop.app-version-short' }, { version: e }), [D, e]),
+                    // for PulseSync: BEGIN display mod and WebHost versions beside the application version
+                    $ = (0, d.useMemo)(
+                        () =>
+                            ''
+                                .concat(
+                                    D(
+                                        {
+                                            id: 'desktop.app-version-short',
+                                        },
+                                        {
+                                            version: e,
+                                        },
+                                    ),
+                                    ' / Мод ',
+                                )
+                                .concat(window.PULSE_VERSION, ' / Хост ')
+                                .concat(window.HOST_VERSION),
+                        [D, e],
+                    ),
+                    // for PulseSync: END display mod and WebHost versions beside the application version
                     Q = (0, d.useCallback)(
                         async (e) => {
                             (await b.setSettings({ isChildModeEnabled: e })) === v.F.ERROR &&
@@ -1807,6 +1888,82 @@
                         },
                         [N],
                     );
+                // for PulseSync: BEGIN mod settings actions and downloaded-track inventory tracking
+                let openPulseSyncSettings = (0, d.useCallback)(() => {
+                        window.dispatchEvent(new CustomEvent('pulsesync-open-settings'));
+                    }, []),
+                    openOtherPulseSyncSettings = (0, d.useCallback)(() => {
+                        window.openConfigFile?.();
+                    }, []),
+                    formatBytes = (value) => {
+                        if ('number' != typeof value || value < 0) return '0 B';
+                        let units = ['B', 'KB', 'MB', 'GB'],
+                            unitIndex = 0;
+                        for (; value >= 1024 && unitIndex < units.length - 1;) ((value /= 1024), unitIndex++);
+                        return ''.concat(value.toFixed(2), ' ').concat(units[unitIndex]);
+                    },
+                    getTrackWordForm = (value) => {
+                        if ('number' != typeof value || value < 0 || !Number.isInteger(value)) return 'треков';
+                        let lastDigit = value % 10,
+                            lastTwoDigits = value % 100;
+                        return lastTwoDigits >= 11 && lastTwoDigits <= 19 ? 'треков' : 1 === lastDigit ? 'трек' : lastDigit >= 2 && lastDigit <= 4 ? 'трека' : 'треков';
+                    };
+                let [downloadedTracksInfo, setDownloadedTracksInfo] = (0, d.useState)({
+                    tracksCount: void 0,
+                    tracksSize: void 0,
+                });
+                (0, d.useEffect)(() => {
+                    let pending = true;
+                    let readTracksDirectory = async (directory) => {
+                            let result = {
+                                tracksCount: 0,
+                                tracksSize: 0,
+                            };
+                            for await (let entry of directory.values())
+                                if ('directory' === entry.kind) {
+                                    let nestedResult = await readTracksDirectory(entry);
+                                    ((result.tracksCount += nestedResult.tracksCount), (result.tracksSize += nestedResult.tracksSize));
+                                } else if ('file' === entry.kind && !entry.name.endsWith('.crswap'))
+                                    try {
+                                        let file = await entry.getFile();
+                                        ((result.tracksCount += 1), (result.tracksSize += file.size));
+                                    } catch (error) {
+                                        console.warn('Track file is in use. Skipping...', error);
+                                    }
+                            return result;
+                        },
+                        findTracksDirectory = async (rootDirectory) => {
+                            for await (let entry of rootDirectory.values()) if ('directory' === entry.kind && 'tracks' === entry.name) return readTracksDirectory(entry);
+                            return {
+                                tracksCount: 0,
+                                tracksSize: 0,
+                            };
+                        },
+                        updateDownloadedTracksInfo = async () => {
+                            if (!window.navigator?.storage?.getDirectory) return;
+                            try {
+                                let rootDirectory = await window.navigator.storage.getDirectory();
+                                let info = await findTracksDirectory(rootDirectory);
+                                if (pending) setDownloadedTracksInfo(info);
+                            } catch (error) {
+                                console.warn('Failed to read downloaded tracks', error);
+                            }
+                        };
+                    const onDownloadedTracksDeleted = () => {
+                        pending = false;
+                        setDownloadedTracksInfo({
+                            tracksCount: 0,
+                            tracksSize: 0,
+                        });
+                    };
+                    window.onDownloadedTracksDeleted = onDownloadedTracksDeleted;
+                    updateDownloadedTracksInfo();
+                    return () => {
+                        pending = false;
+                        if (window.onDownloadedTracksDeleted === onDownloadedTracksDeleted) window.onDownloadedTracksDeleted = null;
+                    };
+                }, []);
+                // for PulseSync: END mod settings actions and downloaded-track inventory tracking
                 (0, d.useLayoutEffect)(() => {
                     let e = t.get(O.c.CrossFadeMode);
                     'boolean' == typeof e && P.setCrossFadeMode(e);
@@ -1843,7 +2000,20 @@
                         G &&
                             (0, i.jsxs)('li', {
                                 className: eg().item,
-                                children: [(0, i.jsx)(ed, { title: D({ id: 'offline.clear-memory' }), onClick: Z }), (0, i.jsx)(K, {})],
+                                // for PulseSync: BEGIN display downloaded-track count and file size in native settings
+                                children: [
+                                    (0, i.jsx)(ed, {
+                                        title: D({ id: 'offline.clear-memory' }),
+                                        description: 'Скачан'
+                                            .concat(downloadedTracksInfo.tracksCount % 10 === 1 && downloadedTracksInfo.tracksCount % 100 !== 11 ? '' : 'о', ' ')
+                                            .concat(downloadedTracksInfo.tracksCount ?? 0, ' ')
+                                            .concat(getTrackWordForm(downloadedTracksInfo.tracksCount ?? 0), ' (')
+                                            .concat(formatBytes(downloadedTracksInfo.tracksSize), ')'),
+                                        onClick: Z,
+                                    }),
+                                    (0, i.jsx)(K, {}),
+                                ],
+                                // for PulseSync: END display downloaded-track count and file size in native settings
                             }),
                         Y &&
                             (0, i.jsx)('li', {
@@ -1932,6 +2102,23 @@
                             ],
                         }),
                         V && (0, i.jsx)('li', { className: eg().item, children: (0, i.jsx)(eo, {}) }),
+                        // for PulseSync: BEGIN native settings entries for mod settings and the config file
+                        (0, i.jsx)('li', {
+                            className: eg().item,
+                            children: (0, i.jsx)(ed, {
+                                title: 'Настройки мода',
+                                onClick: openPulseSyncSettings,
+                            }),
+                        }),
+                        (0, i.jsx)('li', {
+                            className: eg().item,
+                            children: (0, i.jsx)(ed, {
+                                title: 'Прочие настройки мода',
+                                description: 'Открывает config.json Яндекс Музыки',
+                                onClick: openOtherPulseSyncSettings,
+                            }),
+                        }),
+                        // for PulseSync: END native settings entries for mod settings and the config file
                         $ &&
                             (0, i.jsxs)('li', {
                                 className: eg().item,
@@ -2258,7 +2445,19 @@
                 d = r(53580),
                 u = r.n(d);
             let _ = (e) => {
-                let { message: t, closeToast: r, cover: d, coverRadius: _, className: m, coverClassName: x, closeButton: b, withDefaultCloseButton: h = !0 } = e;
+                // for PulseSync: BEGIN accept custom children in native notifications
+                let {
+                    message: t,
+                    closeToast: r,
+                    cover: d,
+                    coverRadius: _,
+                    className: m,
+                    coverClassName: x,
+                    closeButton: b,
+                    withDefaultCloseButton: h = !0,
+                    children: pulseSyncChildren,
+                } = e;
+                // for PulseSync: END accept custom children in native notifications
                 return (0, i.jsxs)(c.t, {
                     radius: 'xl',
                     className: (0, a.$)(u().root, m),
@@ -2277,6 +2476,9 @@
                                         children: d,
                                     }),
                                 t,
+                                // for PulseSync: BEGIN render custom children in native notifications
+                                ...(pulseSyncChildren ? pulseSyncChildren : []),
+                                // for PulseSync: END render custom children in native notifications
                             ],
                         }),
                         r &&
