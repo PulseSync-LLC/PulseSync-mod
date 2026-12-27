@@ -10403,6 +10403,12 @@
                 const RESULT_TTL_MS = 60 * 60 * 1000;
                 const NO_RESULT_TTL_MS = 30 * 60 * 1000;
                 const CACHE_LIMIT = 500;
+                const LOOKUP_SETTINGS = new Set([
+                    'modSettings.lrclib.lookupMode',
+                    'modSettings.lrclib.useTrackVersion',
+                    'modSettings.lrclib.useWordSync',
+                    'modSettings.lrclib.useTitleOnlyFallback',
+                ]);
                 const PROVIDER = Object.freeze({
                     id: 1337,
                     name: 'LRCLIB',
@@ -10421,6 +10427,7 @@
                 let retryAfterUntil = 0;
                 let rateLimitRetryDelayMs = 0;
                 let queueGeneration = 0;
+                let lastNonLookupReset = 0;
                 let prefetchRetryTimer = null;
                 let prefetchRetryResolve = null;
                 let prefetchSequence = 0;
@@ -11280,8 +11287,20 @@
                         signaturesInFlight.delete(cacheKey);
                     }
                 };
-                const reset = () => {
+                // Retry only the interrupted provider step. Prefetch and native requests have separate lifetimes.
+                const resolveCurrent = function* (resolve, source, getRetryTrack) {
+                    for (;;) {
+                        const generation = queueGeneration;
+                        const result = yield resolve(source);
+                        if (generation === queueGeneration) return result;
+                        if (generation < lastNonLookupReset || !isEnabled()) return null;
+                        source = getRetryTrack();
+                        if (!source) return null;
+                    }
+                };
+                const reset = (key) => {
                     queueGeneration += 1;
+                    if (!LOOKUP_SETTINGS.has(key)) lastNonLookupReset = queueGeneration;
                     signaturesInFlight.forEach((request) => request.controller.abort());
                     signaturesInFlight.clear();
                     syncedInFlightByTrackId.clear();
@@ -11300,7 +11319,7 @@
                     if (!preferenceListeners.size) {
                         settingsCleanup = window.musicDesktop?.pulsesync?.settings?.onChange?.((key) => {
                             if (typeof key !== 'string' || !key.startsWith('modSettings.lrclib.')) return;
-                            reset();
+                            reset(key);
                             if (key === 'modSettings.lrclib.preferLrclib') preferenceListeners.forEach((reload) => reload());
                         });
                     }
@@ -11323,6 +11342,7 @@
                     isPlaceholderText,
                     isPlaceholderSynced,
                     setCurrentTrack,
+                    resolveCurrent,
                     resolvePlain,
                     resolveSynced,
                     prefetchSynced,
@@ -11571,9 +11591,18 @@
                                     e.loadingState = A.G.RESOLVE;
                                     return !0;
                                 };
+                                const getRetryTrack = () => {
+                                    if (isStaleRequest(requestToken, a)) return null;
+                                    const current = (0, v.M)(e).sonataState?.entityMeta;
+                                    if (current && !current.isNonMusic && String(current.id) === String(a)) return current;
+                                    e.currentTrackId = null;
+                                    e.loadingState = A.G.IDLE;
+                                    return null;
+                                };
+                                const resolveLrclib = () => pulseSyncLrclib.resolveCurrent(pulseSyncLrclib.resolveSynced, trackMeta, getRetryTrack);
                                 const prefersLrclib = pulseSyncLrclib.prefersLyrics();
                                 if (prefersLrclib) {
-                                    const preferred = yield pulseSyncLrclib.resolveSynced(trackMeta);
+                                    const preferred = yield* resolveLrclib();
                                     if (isStaleRequest(requestToken, a)) return;
                                     if (applyLrclibLyrics(preferred, 'resolved-preferred-lrclib')) return;
                                 }
@@ -11610,7 +11639,7 @@
                                         reason: 'no-result-cached',
                                         trackId: String(a),
                                     });
-                                const fallback = prefersLrclib ? null : yield pulseSyncLrclib.resolveSynced(trackMeta);
+                                const fallback = prefersLrclib ? null : yield* resolveLrclib();
                                 if (isStaleRequest(requestToken, a)) return;
                                 if (applyLrclibLyrics(fallback, 'resolved-lrclib')) return;
                                 e.loadingState = A.G.REJECT;
@@ -14316,9 +14345,22 @@
                                     e.loadingState = A.G.RESOLVE;
                                     return !0;
                                 };
+                                const getRetryTrack = () => {
+                                    if (isStaleRequest(requestToken, a)) return null;
+                                    const page = (0, v.M)(e).track;
+                                    if (e.modal.isOpened) {
+                                        if (isTrackForId(e.track, a, e.trackId)) return e.track;
+                                    } else if (page?.isOpened && page.isResolved && isTrackForId(page.meta, a)) {
+                                        if (page.meta.isLyricsAvailable || page.meta.isAvailable !== !1) return page.meta;
+                                    }
+                                    e.currentTrackId = null;
+                                    e.loadingState = A.G.IDLE;
+                                    return null;
+                                };
+                                const resolveLrclib = () => pulseSyncLrclib.resolveCurrent(pulseSyncLrclib.resolvePlain, track, getRetryTrack);
                                 const prefersLrclib = pulseSyncLrclib.prefersLyrics();
                                 if (prefersLrclib) {
-                                    const preferred = yield pulseSyncLrclib.resolvePlain(track);
+                                    const preferred = yield* resolveLrclib();
                                     if (isStaleRequest(requestToken, a)) return;
                                     if (applyLrclibLyrics(preferred)) return;
                                 }
@@ -14352,7 +14394,7 @@
                                     if (!isLyricsUnavailableError(nativeError)) l.error(nativeError);
                                     return;
                                 }
-                                const fallback = prefersLrclib ? null : yield pulseSyncLrclib.resolvePlain(track);
+                                const fallback = prefersLrclib ? null : yield* resolveLrclib();
                                 if (isStaleRequest(requestToken, a)) return;
                                 if (applyLrclibLyrics(fallback)) return;
                                 e.loadingState = A.G.REJECT;
