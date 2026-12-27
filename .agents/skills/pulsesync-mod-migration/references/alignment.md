@@ -1,15 +1,15 @@
 # AST alignment
 
-Run `prepare`, then:
+Use the same reuse mode as prepare. For new packet work:
 
 ```powershell
-node toolset.js migrate-sectors align --workDir=analysis/ym-<new>-sectors --item=P00001
+node toolset.js migrate-sectors align --workDir=analysis/ym-<new>-sectors --item=P00001 --reuse=true
 ```
 
-Results go to a new `work/P00001/aligned/auto/` directory. Original `base.txt`, `donor.txt`, `target.txt`, `merge.txt`, `src`, and ledger remain unchanged. Use a different run name for another attempt with manual refinements:
+Results live under the returned canonical `output` path, usually `work/P00001/aligned/auto/`. Reuse requires matching prepared inputs, mapping, effective module decisions, algorithm and intact artifacts. For legacy prepares omit the reuse flag. Original inputs, `src` and ledger remain unchanged. Use a different run name when the effective mapping changes:
 
 ```powershell
-node toolset.js migrate-sectors align --workDir=analysis/ym-<new>-sectors --item=P00001 --mapping=analysis/ym-<new>-sectors/mapping.json --run=reviewed
+node toolset.js migrate-sectors align --workDir=analysis/ym-<new>-sectors --item=P00001 --mapping=analysis/ym-<new>-sectors/mapping.json --run=reviewed --reuse=true
 ```
 
 ## Tool behavior

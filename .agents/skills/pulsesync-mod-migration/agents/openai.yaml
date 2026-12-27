@@ -1,4 +1,4 @@
 interface:
   display_name: "PulseSync Mod Migration"
-  short_description: "Перенос модовых правок Яндекс Музыки по секторам"
-  default_prompt: "Use $pulsesync-mod-migration to port PulseSync-mod to the specified extracted build by sectors and substeps, with separate local commits for renderer sync, main sync and the mod port, validation at the end, and no push. Respond to the user in Russian."
+  short_description: "Перенос мода с подбором reasoning, до пяти агентов"
+  default_prompt: "Use $pulsesync-mod-migration to port PulseSync-mod to the specified extracted build. Use up to five concurrent agents in a dynamic queue. Apply packet reasoning levels and retry rejected work at the assigned effort. Analyze immutable inputs first, reserve verified targets, isolate webpack factory edits and refill slots as workers finish. Merge, review and commit one packet at a time. Keep commits local, review integration, then validate. No push. Respond in Russian."
