@@ -116,6 +116,387 @@
                 u = L(61435),
                 d = L(69704),
                 p = L(73596);
+            // for PulseSync: BEGIN native addon controls, tabs, tooltips, badges and modal renderer
+            const pulseSyncNativeReact = L(53548);
+            const loadNativeAddonUi = () => Promise.all([L.e(9314), L.e(8203)]).then(() => L(9958931));
+            const NativeFieldComponent = pulseSyncNativeReact.lazy(() => loadNativeAddonUi().then(({ NativeField }) => ({ default: NativeField })));
+            const NativeSpinnerComponent = pulseSyncNativeReact.lazy(() => L.e(6826).then(() => ({ default: L(81038).y })));
+            function NativeSpinner({ size, label }) {
+                return pulseSyncNativeReact.createElement(
+                    'span',
+                    {
+                        role: 'status',
+                        'aria-label': label,
+                        style: {
+                            display: 'inline-flex',
+                            flexShrink: 0,
+                            width: `var(--ym-icon-size-${size})`,
+                            height: `var(--ym-icon-size-${size})`,
+                        },
+                    },
+                    pulseSyncNativeReact.createElement(
+                        pulseSyncNativeReact.Suspense,
+                        {
+                            fallback: null,
+                        },
+                        pulseSyncNativeReact.createElement(NativeSpinnerComponent, {
+                            size,
+                        }),
+                    ),
+                );
+            }
+            const NativeTabsComponent = pulseSyncNativeReact.lazy(() =>
+                L.e(6826).then(() => {
+                    const native = L(85491);
+                    const Tab = ({ itemDisabled, ...props }) =>
+                        pulseSyncNativeReact.createElement(native.oz, {
+                            ...props,
+                            disabled: props.disabled || itemDisabled,
+                        });
+                    return {
+                        default: function NativeTabs({ id, label, value, items, disabled, onChange }) {
+                            const enabled = items.filter((item) => !item.disabled);
+                            const focusValue = enabled.some((item) => item.value === value) ? value : enabled[0]?.value;
+                            const select = (next) => {
+                                if (!disabled && next !== value && enabled.some((item) => item.value === next)) onChange(next);
+                            };
+                            const keyDown = (event) => {
+                                if (disabled || event.altKey || event.ctrlKey || event.metaKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                                const buttons = Array.from(event.currentTarget.querySelectorAll('[role="tab"]:not(:disabled)'));
+                                const index = buttons.indexOf(event.target.closest('[role="tab"]'));
+                                if (index < 0 || !buttons.length) return;
+                                const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+                                const offset = (event.key === 'ArrowRight' ? 1 : -1) * (rtl ? -1 : 1);
+                                const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + offset + buttons.length) % buttons.length;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                buttons[nextIndex].focus();
+                                select(buttons[nextIndex].getAttribute('data-pulsesync-tab-value'));
+                            };
+                            return pulseSyncNativeReact.createElement(
+                                native.tU,
+                                {
+                                    elementId: id,
+                                    value,
+                                    disabled,
+                                    'aria-label': label,
+                                    'aria-orientation': 'horizontal',
+                                    style: {
+                                        scrollbarWidth: 'none',
+                                    },
+                                    onTabChange: select,
+                                    onKeyDown: keyDown,
+                                },
+                                items.map((item) =>
+                                    pulseSyncNativeReact.createElement(
+                                        Tab,
+                                        {
+                                            key: item.value,
+                                            value: item.value,
+                                            itemDisabled: item.disabled,
+                                            tabIndex: !disabled && item.value === focusValue ? 0 : -1,
+                                            size: 'm',
+                                            radius: 'xxxl',
+                                            'data-pulsesync-tab-value': item.value,
+                                        },
+                                        item.label,
+                                    ),
+                                ),
+                            );
+                        },
+                    };
+                }),
+            );
+            const NativeAddonBadge = pulseSyncNativeReact.lazy(() => Promise.all([L.e(430), L.e(692)]).then(() => ({ default: L(9958926).N }))),
+                nativeControlDom = L(53405),
+                nativeControlButton = L(31006).t,
+                nativeControlIcon = L(19696).t,
+                nativeControlTooltip = L(24792),
+                nativeControlCaption = L(24767).t,
+                nativeControlEmptySubscribe = () => () => {},
+                nativeControlEmptySnapshot = () => 0,
+                NativeTooltipReference = pulseSyncNativeReact.forwardRef(({ anchor, 'aria-describedby': describedBy }, ref) => {
+                    pulseSyncNativeReact.useImperativeHandle(ref, () => anchor, [anchor]);
+                    pulseSyncNativeReact.useLayoutEffect(() => {
+                        if (!describedBy) return;
+                        const previous = anchor.getAttribute('aria-describedby'),
+                            value = [previous, describedBy].filter(Boolean).join(' ');
+                        anchor.setAttribute('aria-describedby', value);
+                        return () => {
+                            if (anchor.getAttribute('aria-describedby') !== value) return;
+                            if (previous === null) anchor.removeAttribute('aria-describedby');
+                            else anchor.setAttribute('aria-describedby', previous);
+                        };
+                    }, [anchor, describedBy]);
+                    return null;
+                }),
+                NativeLegacyTooltip = ({ anchor, title, description, onClose }) =>
+                    pulseSyncNativeReact.createElement(
+                        pulseSyncNativeReact.Suspense,
+                        { fallback: null },
+                        pulseSyncNativeReact.createElement(nativeControlTooltip.m, {
+                            open: true,
+                            onOpenChange: (open) => {
+                                if (!open) onClose();
+                            },
+                            isHoverEnabled: false,
+                            isFocusEnabled: false,
+                            enableAriaDescribedby: true,
+                            offsetOptions: 4,
+                            shiftOptions: {
+                                padding: 8,
+                            },
+                            flipOptions: {
+                                padding: 8,
+                            },
+                            children: [
+                                pulseSyncNativeReact.createElement(NativeTooltipReference, {
+                                    anchor,
+                                    key: 'reference',
+                                }),
+                                pulseSyncNativeReact.createElement(
+                                    nativeControlTooltip.Z,
+                                    {
+                                        key: 'content',
+                                    },
+                                    pulseSyncNativeReact.createElement(
+                                        nativeControlCaption,
+                                        {
+                                            variant: 'div',
+                                            type: 'text',
+                                            size: 's',
+                                            weight: description ? 'bold' : 'medium',
+                                        },
+                                        title,
+                                    ),
+                                    description
+                                        ? pulseSyncNativeReact.createElement(
+                                              nativeControlCaption,
+                                              {
+                                                  variant: 'div',
+                                                  type: 'text',
+                                                  size: 's',
+                                                  weight: 'normal',
+                                              },
+                                              description,
+                                          )
+                                        : null,
+                                ),
+                            ],
+                        }),
+                    ),
+                nativeControlTools = {
+                    createElement: pulseSyncNativeReact.createElement,
+                    createPortal: nativeControlDom.createPortal,
+                    Button: nativeControlButton,
+                    Icon: nativeControlIcon,
+                    Badge: (props) =>
+                        pulseSyncNativeReact.createElement(pulseSyncNativeReact.Suspense, { fallback: null }, pulseSyncNativeReact.createElement(NativeAddonBadge, props)),
+                    Tooltip: (props) =>
+                        pulseSyncNativeReact.createElement(
+                            pulseSyncNativeReact.Suspense,
+                            { fallback: null },
+                            pulseSyncNativeReact.createElement(nativeControlTooltip.m, props),
+                        ),
+                    LegacyTooltip: NativeLegacyTooltip,
+                    Field: (props) =>
+                        pulseSyncNativeReact.createElement(
+                            pulseSyncNativeReact.Suspense,
+                            {
+                                fallback: null,
+                            },
+                            pulseSyncNativeReact.createElement(NativeFieldComponent, props),
+                        ),
+                    Tabs: (props) =>
+                        pulseSyncNativeReact.createElement(
+                            pulseSyncNativeReact.Suspense,
+                            {
+                                fallback: null,
+                            },
+                            pulseSyncNativeReact.createElement(NativeTabsComponent, props),
+                        ),
+                    Spinner: NativeSpinner,
+                    Caption: nativeControlCaption,
+                };
+            function NativeAddonControls() {
+                const [renderer, setRenderer] = pulseSyncNativeReact.useState(() => window.pulsesyncApi?.createNativeControlsRenderer?.(nativeControlTools));
+                pulseSyncNativeReact.useEffect(() => {
+                    const ready = () => setRenderer((current) => current ?? window.pulsesyncApi?.createNativeControlsRenderer?.(nativeControlTools));
+                    document.addEventListener('pulsesync:runtime-ready', ready);
+                    ready();
+                    return () => document.removeEventListener('pulsesync:runtime-ready', ready);
+                }, []);
+                pulseSyncNativeReact.useSyncExternalStore(
+                    renderer?.subscribe ?? nativeControlEmptySubscribe,
+                    renderer?.getSnapshot ?? nativeControlEmptySnapshot,
+                    nativeControlEmptySnapshot,
+                );
+                return renderer?.render() ?? null;
+            }
+            // for PulseSync: BEGIN native listening room popover
+            const nativeRoomEmptySnapshot = () => null;
+            const NativeListeningRoomContent = pulseSyncNativeReact.lazy(() => Promise.all([L.e(2591), L.e(3418)]).then(() => ({ default: ListeningRoomPopover })));
+            function ListeningParticipantActions({ participant, state, open }) {
+                const h = pulseSyncNativeReact.createElement;
+                const disabled = state.busy || !state.room?.connected || !open;
+                if (!participant.canTransfer && !participant.canKick) return null;
+                const actionButton = (label, icon, action, unavailable = false) => {
+                    const blocked = disabled || unavailable;
+                    return h(nativeControlTools.Tooltip, {
+                        key: action, text: label, placement: 'top', offsetOptions: 4,
+                        shiftOptions: { padding: 8 }, flipOptions: { padding: 8 }, enableAriaDescribedby: true,
+                    }, h(nativeControlButton, {
+                        type: 'button', variant: 'text', color: 'primary', radius: 'round', size: 'xxs',
+                        'aria-label': label, disabled: blocked,
+                        icon: h(nativeControlIcon, { variant: icon, size: 'xxs' }),
+                        onClick: () => { if (!blocked) state.member(participant.userId, action); },
+                    }));
+                };
+                return h('div', { style: { display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 } },
+                    participant.canTransfer ? actionButton(participant.self ? 'Стать ведущим' : 'Передать управление', 'twoUsers', 'transfer', participant.connection !== 'online') : null,
+                    participant.canKick ? actionButton('Исключить участника', 'close', 'kick') : null,
+                );
+            }
+            function ListeningParticipantAvatar({ src, name }) {
+                const [failedSource, setFailedSource] = pulseSyncNativeReact.useState(null);
+                const image = src && /^https?:\/\//i.test(src) && failedSource !== src;
+                return pulseSyncNativeReact.createElement('span', { style: { display: 'grid', placeItems: 'center', width: 36, height: 36, flexShrink: 0, borderRadius: '50%', background: 'var(--ym-controls-color-secondary-default-enabled)', color: 'var(--ym-controls-color-primary-text-enabled_variant)' } },
+                    image
+                        ? pulseSyncNativeReact.createElement('img', { src, alt: '', width: 36, height: 36, onError: () => setFailedSource(src), style: { borderRadius: '50%', objectFit: 'cover' } })
+                        : pulseSyncNativeReact.createElement(nativeControlCaption, { variant: 'span', type: 'text', size: 's', weight: 'medium' }, name?.trim().slice(0, 1).toUpperCase() || '?'),
+                );
+            }
+            function ListeningRoomPopover({ state, open, transitionDuration }) {
+                const h = pulseSyncNativeReact.createElement;
+                const popover = L(23299);
+                const skin = L(84172);
+                const members = state.room?.participants ?? [];
+                const action = (label, icon, onClick, disabled = false) =>
+                    h('button', {
+                        key: label, type: 'button', className: 'PulseSync_castPopoverItem', disabled: disabled || !open, onClick,
+                    },
+                        h(nativeControlIcon, { variant: icon, size: 'xxs', 'aria-hidden': true }),
+                        h('div', { className: 'PulseSync_castPopoverItemTitle' }, label),
+                    );
+                return h(popover.n, {
+                    open,
+                    onOpenChange: (open) => { if (!open) state.close(); },
+                    positionElement: state.anchor,
+                    placement: 'top-end',
+                    strategy: 'fixed',
+                    transform: false,
+                    transitionDuration,
+                    offsetOptions: 10,
+                    lockScroll: false,
+                    returnFocus: true,
+                    customRoleProps: { role: 'dialog' },
+                }, [
+                    h(NativeTooltipReference, { key: 'reference', anchor: state.anchor }),
+                    h(popover.t, { key: 'content', className: skin.popoverContent, 'aria-label': 'Совместное прослушивание' },
+                        h('div', {
+                            className: 'PulseSync_castPopover',
+                            'data-pulsesync-listening-room': true,
+                            style: { boxSizing: 'border-box', position: 'static', right: 'auto', bottom: 'auto', width: 'min(320px, calc(100vw - 24px))', maxHeight: 'min(400px, calc(100vh - 48px))' },
+                        },
+                            h('div', { className: 'PulseSync_castPopoverStatus', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--ym-spacer-size-xs)', color: 'var(--ym-controls-color-primary-text-enabled_variant)' } },
+                                h(nativeControlCaption, { variant: 'div', type: 'text', size: 's', weight: 'bold', lineClamp: 1, tabIndex: open ? 0 : -1, role: 'heading', 'aria-level': 2, style: { outline: 'none' } }, 'Совместное прослушивание'),
+                                h(nativeControlButton, {
+                                    color: 'primary', variant: 'text', size: 'xxxs', radius: 'round', 'aria-label': 'Закрыть', onClick: state.close, disabled: !open,
+                                    icon: h(nativeControlIcon, { variant: 'close', size: 'xxs' }),
+                                }),
+                            ),
+                            state.loading ? h('div', { className: 'PulseSync_castPopoverStatus', role: 'status' }, 'Загрузка участников…') : null,
+                            state.roomId ? h('ul', { 'aria-label': 'Участники комнаты', style: { display: 'grid', gap: 2, padding: 0, margin: 0, listStyle: 'none' } },
+                                ...members.map((participant) => h('li', {
+                                    key: participant.userId,
+                                    className: 'PulseSync_castPopoverItem' + (participant.self ? ' PulseSync_castPopoverItem_active' : ''),
+                                    style: { cursor: 'default' },
+                                },
+                                    h(ListeningParticipantAvatar, { src: participant.avatarUrl, name: participant.name }),
+                                    h('div', { style: { minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column' } },
+                                        h('div', { className: 'PulseSync_castPopoverItemTitle', style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, participant.name),
+                                        h('span', { className: 'PulseSync_castPopoverItemMeta' },
+                                            (participant.role === 'host' ? 'Ведущий' : 'Слушатель') + (participant.connection === 'reconnecting' ? ' · Переподключается' : '')),
+                                    ),
+                                    participant.self ? h('span', { className: 'PulseSync_castPopoverItemMeta' }, 'Вы') : null,
+                                    h(ListeningParticipantActions, { participant, state, open }),
+                                )),
+                            ) : h('div', { className: 'PulseSync_castPopoverStatus' }, 'Создать комнату или войти по коду можно в PulseSync.'),
+                            state.error || state.room?.connected === false
+                                ? h('div', { className: 'PulseSync_castPopoverStatus', role: 'status' }, state.error ?? 'Восстанавливаем соединение с комнатой…') : null,
+                            h('div', { style: { display: 'flex', flexDirection: 'column', paddingTop: 'var(--ym-spacer-size-xxs)' } },
+                                state.remote ? action('Продолжить на этом устройстве', 'play', state.resume, state.busy) : null,
+                                action('Открыть в PulseSync', 'link', state.openClient),
+                                state.roomId ? h('div', { style: { paddingTop: 'var(--ym-spacer-size-xxs)', marginTop: 'var(--ym-spacer-size-xxs)', borderTop: '1px solid hsla(0, 0%, 100%, 0.08)' } },
+                                    action(state.busy ? 'Выходим…' : 'Выйти из комнаты', 'arrowRight', state.leave, state.busy),
+                                ) : null,
+                            ),
+                        ),
+                    ),
+                ]);
+            }
+            function NativeListeningRoom() {
+                const [api, setApi] = pulseSyncNativeReact.useState(() => window.pulsesyncApi);
+                pulseSyncNativeReact.useEffect(() => {
+                    const ready = () => setApi(window.pulsesyncApi);
+                    document.addEventListener('pulsesync:runtime-ready', ready);
+                    ready();
+                    return () => document.removeEventListener('pulsesync:runtime-ready', ready);
+                }, []);
+                const state = pulseSyncNativeReact.useSyncExternalStore(
+                    api?.subscribeListeningRoomPanel ?? nativeControlEmptySubscribe,
+                    api?.getListeningRoomPanel ?? nativeRoomEmptySnapshot,
+                    nativeRoomEmptySnapshot,
+                );
+                const [retained, setRetained] = pulseSyncNativeReact.useState(null);
+                const transitionDuration = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 0 : 180;
+                pulseSyncNativeReact.useEffect(() => {
+                    if (state) {
+                        setRetained(state);
+                        return;
+                    }
+                    if (!retained) return;
+                    if (!transitionDuration) {
+                        setRetained(null);
+                        return;
+                    }
+                    const timer = window.setTimeout(() => setRetained(null), transitionDuration + 32);
+                    return () => window.clearTimeout(timer);
+                }, [state, transitionDuration, retained]);
+                const visible = state ?? retained;
+                return visible ? pulseSyncNativeReact.createElement(pulseSyncNativeReact.Suspense, { fallback: null }, pulseSyncNativeReact.createElement(NativeListeningRoomContent, { state: visible, open: Boolean(state), transitionDuration })) : null;
+            }
+            // for PulseSync: END native listening room popover
+            const NativeAddonModalContent = pulseSyncNativeReact.lazy(() => loadNativeAddonUi().then(({ AddonModalHost }) => ({ default: AddonModalHost })));
+            const nativeModalEmptySnapshot = () => undefined;
+            function NativeAddonModals() {
+                const [api, setApi] = pulseSyncNativeReact.useState(() => window.pulsesyncApi);
+                pulseSyncNativeReact.useEffect(() => {
+                    const ready = () => setApi(window.pulsesyncApi);
+                    document.addEventListener('pulsesync:runtime-ready', ready);
+                    ready();
+                    return () => document.removeEventListener('pulsesync:runtime-ready', ready);
+                }, []);
+                const modal = pulseSyncNativeReact.useSyncExternalStore(
+                    api?.registerNativeModals ?? nativeControlEmptySubscribe,
+                    api?.getNativeModal ?? nativeModalEmptySnapshot,
+                    nativeModalEmptySnapshot,
+                );
+                const requested = pulseSyncNativeReact.useRef(false);
+                if (modal) requested.current = true;
+                return requested.current
+                    ? pulseSyncNativeReact.createElement(
+                          pulseSyncNativeReact.Suspense,
+                          {
+                              fallback: null,
+                          },
+                          pulseSyncNativeReact.createElement(NativeAddonModalContent, {
+                              modal,
+                          }),
+                      )
+                    : null;
+            }
+            // for PulseSync: END native addon controls, tabs, tooltips, badges and modal renderer
             let g = (e) => {
                 let { children: t, predefinedTheme: L } = e,
                     g = (0, s.N)().get(a.oo),
@@ -146,7 +527,28 @@
                         _((0, c.V)());
                     }, [_]));
                 let C = (0, l.useMemo)(() => ({ theme: h, setTheme: f }), [h]);
-                return (0, r.jsx)(d.D.Provider, { value: C, children: (0, r.jsx)(l.Suspense, { fallback: (0, r.jsx)(p.AppSuspenseLoader, {}), children: t }) });
+                // for PulseSync: BEGIN mount native addon control and modal hosts under the app provider
+                return (0, r.jsx)(d.D.Provider, {
+                    value: C,
+                    children: (0, r.jsx)(l.Suspense, {
+                        fallback: (0, r.jsx)(p.AppSuspenseLoader, {}),
+                        children: pulseSyncNativeReact.createElement(
+                            pulseSyncNativeReact.Fragment,
+                            null,
+                            t,
+                            pulseSyncNativeReact.createElement(NativeAddonControls),
+                            pulseSyncNativeReact.createElement(NativeListeningRoom),
+                            pulseSyncNativeReact.createElement(
+                                pulseSyncNativeReact.Suspense,
+                                {
+                                    fallback: null,
+                                },
+                                pulseSyncNativeReact.createElement(NativeAddonModals),
+                            ),
+                        ),
+                    }),
+                });
+                // for PulseSync: END mount native addon control and modal hosts under the app provider
             };
         },
         22834: () => {},

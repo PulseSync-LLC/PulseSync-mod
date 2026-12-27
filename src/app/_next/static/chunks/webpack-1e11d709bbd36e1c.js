@@ -59,6 +59,12 @@
         (a.f = {}),
         (a.e = (e) => Promise.all(Object.keys(a.f).reduce((t, r) => (a.f[r](e, t), t), []))),
         (a.u = (e) =>
+            // for PulseSync: BEGIN native addon UI lazy chunk URLs
+            430 === e ? 'static/chunks/430-14f71b7548cd441b.js' :
+            2591 === e ? 'static/chunks/2591-d3cfcde6fc7a52a7.js' :
+            6826 === e ? 'static/chunks/6826-afcdc5f0fa288fe0.js' :
+            9314 === e ? 'static/chunks/9314-8c604d6d1df11bfb.js' :
+            // for PulseSync: END native addon UI lazy chunk URLs
             3075 === e
                 ? 'static/chunks/4301d3d9-b52362ab487429f1.js'
                 : 9306 === e
