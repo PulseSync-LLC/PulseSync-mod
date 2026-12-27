@@ -4731,6 +4731,77 @@
                                     variables: { chunkSize: 1048576, coverSize: 1e3, codecs: u.iy },
                                 },
                             }),
+                        // for PulseSync: BEGIN register the native offline downloader for addon operations
+                        (0, s.useEffect)(() => {
+                            const controller = U.tracksController;
+                            const tracks = U.store?.tracks;
+                            if (!controller || !tracks) return;
+                            // for PulseSync: BEGIN register the current account local track catalog
+                            const localRegistration =
+                                p.isAuthorized && p.account.data.uid
+                                    ? {
+                                          source: {
+                                              list: () => controller.getTracks(),
+                                              subscribe: (listener) => {
+                                                  const changed = ({ state }) => {
+                                                      if (['DOWNLOADED', 'IDLE', 'DOWNLOAD_FAILED'].includes(state?.loadingState)) listener();
+                                                  };
+                                                  tracks.events.on(c.je.ENTITY_CHANGED, changed);
+                                                  tracks.events.on(c.je.STATE_CHANGED, listener);
+                                                  return () => {
+                                                      tracks.events.off(c.je.ENTITY_CHANGED, changed);
+                                                      tracks.events.off(c.je.STATE_CHANGED, listener);
+                                                  };
+                                              },
+                                          },
+                                          cleanup: undefined,
+                                      }
+                                    : undefined;
+                            if (localRegistration) {
+                                if (window.pulsesyncApi?.registerNativeLocalTracks) {
+                                    localRegistration.cleanup = window.pulsesyncApi.registerNativeLocalTracks(localRegistration.source);
+                                } else {
+                                    window.__pulseSyncPendingLocalTracksSource = localRegistration;
+                                }
+                            }
+                            // for PulseSync: END register the current account local track catalog
+                            const registration = {
+                                source: {
+                                    available: Boolean(p.isAuthorized && p.hasPlus && p.account.data.uid && !y.isOfflineModeEnabled),
+                                    start: (id) => controller.download(id),
+                                    cancel: (id) => controller.stopDownload(id),
+                                    get: (id) => {
+                                        const key = String(id).split(':')[0];
+                                        const state = tracks.state[key];
+                                        const downloader = controller.trackManager?.downloader;
+                                        const pending = [...(downloader?.queue ?? []), ...(downloader?.activeTasks ?? [])].some(
+                                            (task) => String(task.id).split(':')[0] === key,
+                                        );
+                                        return pending && state?.loadingState !== 'DOWNLOADED' ? { ...state, loadingState: 'DOWNLOADING' } : state;
+                                    },
+                                    subscribe: (listener) => {
+                                        const handler = ({ id, state }) => listener(id, state);
+                                        tracks.events.on(c.je.ENTITY_CHANGED, handler);
+                                        return () => tracks.events.off(c.je.ENTITY_CHANGED, handler);
+                                    },
+                                },
+                                cleanup: undefined,
+                            };
+                            if (window.pulsesyncApi?.registerNativeTrackDownloads) {
+                                registration.cleanup = window.pulsesyncApi.registerNativeTrackDownloads(registration.source);
+                            } else {
+                                window.__pulseSyncPendingDownloadSource = registration;
+                            }
+                            return () => {
+                                // for PulseSync: BEGIN release the current account local track catalog
+                                localRegistration?.cleanup?.();
+                                if (localRegistration && window.__pulseSyncPendingLocalTracksSource === localRegistration) delete window.__pulseSyncPendingLocalTracksSource;
+                                // for PulseSync: END release the current account local track catalog
+                                registration.cleanup?.();
+                                if (window.__pulseSyncPendingDownloadSource === registration) delete window.__pulseSyncPendingDownloadSource;
+                            };
+                        }, [U.tracksController, U.store?.tracks, p.account.data.uid, p.hasPlus, p.isAuthorized, y.isOfflineModeEnabled]),
+                        // for PulseSync: END register the native offline downloader for addon operations
                         (0, s.useEffect)(() => {
                             if (L) {
                                 var e;

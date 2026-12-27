@@ -384,13 +384,17 @@
                     for (let e in t) if (this.has(e)) throw new s(e);
                     return ((this.bindings = { ...this.bindings, ...t }), this);
                 }
+                // for PulseSync: BEGIN register native resource hooks in the shared container
                 get(t) {
+                    if (this.has('TracksResource') && this.has('AlbumResource') && this.has('ArtistsResource'))
+                        window.pulsesyncApi?.registerNativeResourceResolver?.((name) => this.get(name));
                     if (this.shared.has(t)) return this.shared.get(t);
                     let e = this.bindings[t];
                     if (void 0 === e) throw new a(t);
                     let r = this.create(e);
                     return (e.isShared && this.shared.set(t, r), r);
                 }
+                // for PulseSync: END register native resource hooks in the shared container
                 has(t) {
                     return t in this.bindings;
                 }
@@ -1074,21 +1078,31 @@
                     ).json();
                 }
                 async getBlock(t, e) {
-                    if (!t?.source) throw new a('Landing block source is not defined');
-                    let r = t.type === n.t.CHART_TRACKS,
-                        o = ((t, { uri: e, count: r, countWeb: n, ...o }, s) => {
-                            let a = t + e,
-                                c = (0, i.P)(o);
-                            n && c.append(s ? 'limit' : 'count', String(n));
-                            let u = c.toString();
-                            return u ? `${a}?${u}` : a;
-                        })(this.config.prefixUrl, t.source, r);
-                    return (
-                        await this.httpClient.get(
-                            o,
-                            this.createHttpOptions({ timeoutKey: 'getBlock', params: t, signal: e?.signal, cacheControl: e?.cacheControl }, { withoutPrefixUrl: !0 }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        if (!t?.source) throw new a('Landing block source is not defined');
+                        let r = t.type === n.t.CHART_TRACKS,
+                            o = ((t, { uri: e, count: r, countWeb: n, ...o }, s) => {
+                                let a = t + e,
+                                    c = (0, i.P)(o);
+                                n && c.append(s ? 'limit' : 'count', String(n));
+                                let u = c.toString();
+                                return u ? `${a}?${u}` : a;
+                            })(this.config.prefixUrl, t.source, r);
+                        return (
+                            await this.httpClient.get(
+                                o,
+                                this.createHttpOptions({ timeoutKey: 'getBlock', params: t, signal: e?.signal, cacheControl: e?.cacheControl }, { withoutPrefixUrl: !0 }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN run landing.getBlock through addon resource hooks
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('landing', 'getBlock', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END run landing.getBlock through addon resource hooks
                 }
                 async getBlockEntities(t, e) {
                     return (

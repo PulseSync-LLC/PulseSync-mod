@@ -742,31 +742,66 @@
                     ).json();
                 }
                 async getTracksMeta(t, e) {
-                    return (
-                        await this.httpClient.post(
-                            'tracks',
-                            this.createHttpOptions({
-                                timeoutKey: 'getTracksMeta',
-                                params: t,
-                                body: (function (t) {
-                                    let e = new FormData();
-                                    return (
-                                        Object.getOwnPropertyNames(t).forEach((r) => {
-                                            let s = t[r];
-                                            (('number' == typeof s || 'string' == typeof s || 'boolean' == typeof s) && e.append(r, String(s)),
-                                                Array.isArray(s) &&
-                                                    s.forEach((t) => {
-                                                        ('number' == typeof t || 'string' == typeof t) && e.append(r, String(t));
-                                                    }));
-                                        }),
-                                        e
-                                    );
-                                })({ trackIds: t.trackIds, removeDuplicates: t.removeDuplicates || !1, withProgress: t.withProgress, withMixData: t.withMixData }),
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
+                    // for PulseSync: BEGIN restore substituted track fields and intercept tracks.getTracksMeta
+                    // for PulseSync: BEGIN wrap the upstream track metadata request for substitution and addon hooks
+                    const pulseSyncOriginal = async (t, e) => {
+                        let pulseSyncTracks = await (
+                            await this.httpClient.post(
+                                'tracks',
+                                this.createHttpOptions({
+                                    timeoutKey: 'getTracksMeta',
+                                    params: t,
+                                    body: (function (t) {
+                                        let e = new FormData();
+                                        return (
+                                            Object.getOwnPropertyNames(t).forEach((r) => {
+                                                let s = t[r];
+                                                (('number' == typeof s || 'string' == typeof s || 'boolean' == typeof s) && e.append(r, String(s)),
+                                                    Array.isArray(s) &&
+                                                        s.forEach((t) => {
+                                                            ('number' == typeof t || 'string' == typeof t) && e.append(r, String(t));
+                                                        }));
+                                            }),
+                                            e
+                                        );
+                                    })({ trackIds: t.trackIds, removeDuplicates: t.removeDuplicates || !1, withProgress: t.withProgress, withMixData: t.withMixData }),
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                }),
+                            )
+                        ).json();
+                        pulseSyncTracks = pulseSyncTracks.map((t) => ({ ...t }));
+                        return (
+                            pulseSyncTracks.forEach((t) => {
+                                (t.substituted &&
+                                    ((t.isSubstituted = !0),
+                                    (t.artists = t.substituted.artists ?? t.artists),
+                                    (t.ogImage = t.substituted.ogImage ?? t.substituted.coverUri ?? t.ogImage),
+                                    (t.title = t.substituted.title ?? t.title),
+                                    (t.derivedColors = t.substituted.derivedColors ?? t.derivedColors),
+                                    (t.version = t.substituted.version ?? t.version),
+                                    (t.disclaimers = Array.from(
+                                        new Set([...(t.disclaimers ?? []), 'substitutedIcon:pulsesync-substituted', 'descriptionText:pulsesync-substituted']),
+                                    ))),
+                                    (t.coverUri =
+                                        t.substituted?.coverUri ||
+                                        t.substituted?.ogImage ||
+                                        t.substituted?.cover?.uri ||
+                                        t.substituted?.albums?.[0]?.coverUri ||
+                                        t.albums?.[0]?.coverUri ||
+                                        t.ogImage ||
+                                        t.cover?.uri ||
+                                        t.coverUri));
                             }),
-                        )
-                    ).json();
+                            pulseSyncTracks
+                        );
+                    };
+                    // for PulseSync: END wrap the upstream track metadata request for substitution and addon hooks
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('tracks', 'getTracksMeta', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END restore substituted track fields and intercept tracks.getTracksMeta
                 }
                 async getTrack(t, e) {
                     return (
@@ -791,22 +826,42 @@
                     ).json();
                 }
                 async getFullInfoTrack(t, e) {
-                    let r = t.albumId ? `${t.trackId}:${t.albumId}` : t.trackId;
-                    return (
-                        await this.httpClient.get(
-                            `tracks/${r}/full-info`,
-                            this.createHttpOptions({ timeoutKey: 'getFullInfoTrack', params: t, signal: e?.signal, cacheControl: e?.cacheControl }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        let r = t.albumId ? `${t.trackId}:${t.albumId}` : t.trackId;
+                        return (
+                            await this.httpClient.get(
+                                `tracks/${r}/full-info`,
+                                this.createHttpOptions({ timeoutKey: 'getFullInfoTrack', params: t, signal: e?.signal, cacheControl: e?.cacheControl }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept tracks.getFullInfoTrack for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('tracks', 'getFullInfoTrack', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept tracks.getFullInfoTrack for addons
                 }
                 async getFullInfoTrackWithEtag(t, e) {
-                    let r = t.albumId ? `${t.trackId}:${t.albumId}` : t.trackId,
-                        i = this.createHttpOptions({ timeoutKey: 'getFullInfoTrackWithEtag', params: t, signal: e?.signal, cacheControl: e?.cacheControl });
-                    t.ifNoneMatch && i.headers && (i.headers['if-none-match'] = t.ifNoneMatch);
-                    let n = await this.httpClient.get(`tracks/${r}/full-info`, i);
-                    return n.statusCode === s.X1.NOT_MODIFIED
-                        ? { notModified: !0, etag: n.headers.etag }
-                        : { notModified: !1, data: await n.json(), etag: n.headers.etag };
+                    // for PulseSync: BEGIN intercept tracks.getFullInfoTrackWithEtag for addons
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        let r = t.albumId ? `${t.trackId}:${t.albumId}` : t.trackId,
+                            i = this.createHttpOptions({ timeoutKey: 'getFullInfoTrackWithEtag', params: t, signal: e?.signal, cacheControl: e?.cacheControl });
+                        t.ifNoneMatch && i.headers && (i.headers['if-none-match'] = t.ifNoneMatch);
+                        let n = await this.httpClient.get(`tracks/${r}/full-info`, i);
+                        return n.statusCode === s.X1.NOT_MODIFIED
+                            ? { notModified: !0, etag: n.headers.etag }
+                            : { notModified: !1, data: await n.json(), etag: n.headers.etag };
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('tracks', 'getFullInfoTrackWithEtag', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept tracks.getFullInfoTrackWithEtag for addons
                 }
                 async getFullDescriptionTrack(t, e) {
                     return (
@@ -2308,12 +2363,22 @@
                     ).json();
                 }
                 async getChart(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            'landing3/chart',
-                            this.createHttpOptions({ timeoutKey: 'getChart', params: t, signal: e?.signal, cacheControl: e?.cacheControl }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        return (
+                            await this.httpClient.get(
+                                'landing3/chart',
+                                this.createHttpOptions({ timeoutKey: 'getChart', params: t, signal: e?.signal, cacheControl: e?.cacheControl }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept landing3.getChart for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('landing3', 'getChart', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept landing3.getChart for addons
                 }
             }
         },
@@ -2391,123 +2456,183 @@
                     ).json();
                 }
                 async sessionNew(t, e) {
-                    let r = t.sessions?.map(s),
-                        i = (0, n.F)({
-                            seeds: t.seeds,
-                            queue: t.queue,
-                            includeTracksInResponse: t.includeTracksInResponse,
-                            trackToStartFrom: t.trackToStartFrom,
-                            clientRemoteType: t.clientRemoteType,
-                            incognito: t.incognito,
-                            child: t.child,
-                            allowExplicit: t.allowExplicit,
-                            aliceExperiments: t.aliceExperiments,
-                            djData: t.djData,
-                            useIchwill: t.useIchwill,
-                            includeWaveModel: t.includeWaveModel,
-                            interactive: t.interactive,
-                            sessions: r,
-                        });
-                    return (
-                        await this.httpClient.post(
-                            'rotor/session/new',
-                            this.createHttpOptions({
-                                timeoutKey: 'sessionNew',
-                                params: t,
-                                headers: this.createSessionRequestHeaders(t),
-                                json: i,
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                            }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        let r = t.sessions?.map(s),
+                            i = (0, n.F)({
+                                seeds: t.seeds,
+                                queue: t.queue,
+                                includeTracksInResponse: t.includeTracksInResponse,
+                                trackToStartFrom: t.trackToStartFrom,
+                                clientRemoteType: t.clientRemoteType,
+                                incognito: t.incognito,
+                                child: t.child,
+                                allowExplicit: t.allowExplicit,
+                                aliceExperiments: t.aliceExperiments,
+                                djData: t.djData,
+                                useIchwill: t.useIchwill,
+                                includeWaveModel: t.includeWaveModel,
+                                interactive: t.interactive,
+                                sessions: r,
+                            });
+                        return (
+                            await this.httpClient.post(
+                                'rotor/session/new',
+                                this.createHttpOptions({
+                                    timeoutKey: 'sessionNew',
+                                    params: t,
+                                    headers: this.createSessionRequestHeaders(t),
+                                    json: i,
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept rotor.sessionNew for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('rotor', 'sessionNew', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept rotor.sessionNew for addons
                 }
                 async sessionClone(t, e) {
-                    let r = t.sessions?.map(s),
-                        i = (0, n.F)({
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        let r = t.sessions?.map(s),
+                            i = (0, n.F)({
+                                queue: t.queue,
+                                includeTracksInResponse: t.includeTracksInResponse,
+                                trackToStartFrom: t.trackToStartFrom,
+                                clientRemoteType: t.clientRemoteType,
+                                incognito: t.incognito,
+                                child: t.child,
+                                allowExplicit: t.allowExplicit,
+                                aliceExperiments: t.aliceExperiments,
+                                djData: t.djData,
+                                useIchwill: t.useIchwill,
+                                includeWaveModel: t.includeWaveModel,
+                                interactive: t.interactive,
+                                sessions: r,
+                            });
+                        return (
+                            await this.httpClient.post(
+                                `rotor/session/${t.radioSessionId}/clone`,
+                                this.createHttpOptions({
+                                    timeoutKey: 'sessionClone',
+                                    params: t,
+                                    headers: this.createSessionRequestHeaders(t),
+                                    json: i,
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept rotor.sessionClone for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('rotor', 'sessionClone', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept rotor.sessionClone for addons
+                }
+                async sessionTracks(t, e) {
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        let r = (0, n.F)({
                             queue: t.queue,
-                            includeTracksInResponse: t.includeTracksInResponse,
-                            trackToStartFrom: t.trackToStartFrom,
-                            clientRemoteType: t.clientRemoteType,
-                            incognito: t.incognito,
-                            child: t.child,
-                            allowExplicit: t.allowExplicit,
                             aliceExperiments: t.aliceExperiments,
                             djData: t.djData,
                             useIchwill: t.useIchwill,
-                            includeWaveModel: t.includeWaveModel,
-                            interactive: t.interactive,
-                            sessions: r,
+                            feedbacks: t.feedbacks,
+                            sessions: t.sessions?.length ? t.sessions.map(s) : void 0,
                         });
-                    return (
-                        await this.httpClient.post(
-                            `rotor/session/${t.radioSessionId}/clone`,
-                            this.createHttpOptions({
-                                timeoutKey: 'sessionClone',
-                                params: t,
-                                headers: this.createSessionRequestHeaders(t),
-                                json: i,
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                            }),
-                        )
-                    ).json();
-                }
-                async sessionTracks(t, e) {
-                    let r = (0, n.F)({
-                        queue: t.queue,
-                        aliceExperiments: t.aliceExperiments,
-                        djData: t.djData,
-                        useIchwill: t.useIchwill,
-                        feedbacks: t.feedbacks,
-                        sessions: t.sessions?.length ? t.sessions.map(s) : void 0,
-                    });
-                    return (
-                        await this.httpClient.post(
-                            `rotor/session/${t.radioSessionId}/tracks`,
-                            this.createHttpOptions({
-                                timeoutKey: 'sessionTracks',
-                                params: t,
-                                headers: this.createSessionRequestHeaders(t),
-                                json: r,
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                            }),
-                        )
-                    ).json();
+                        return (
+                            await this.httpClient.post(
+                                `rotor/session/${t.radioSessionId}/tracks`,
+                                this.createHttpOptions({
+                                    timeoutKey: 'sessionTracks',
+                                    params: t,
+                                    headers: this.createSessionRequestHeaders(t),
+                                    json: r,
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept rotor.sessionTracks for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('rotor', 'sessionTracks', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept rotor.sessionTracks for addons
                 }
                 async sessionFeedback(t, e) {
-                    let r = (0, n.F)({ event: t.feedback.event, batchId: t.feedback.batchId, from: t.feedback.from });
-                    return (
-                        await this.httpClient.post(
-                            `rotor/session/${t.radioSessionId}/feedback/`,
-                            this.createHttpOptions({ timeoutKey: 'sessionFeedback', params: t, json: r, signal: e?.signal, cacheControl: e?.cacheControl }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        let r = (0, n.F)({ event: t.feedback.event, batchId: t.feedback.batchId, from: t.feedback.from });
+                        return (
+                            await this.httpClient.post(
+                                `rotor/session/${t.radioSessionId}/feedback/`,
+                                this.createHttpOptions({ timeoutKey: 'sessionFeedback', params: t, json: r, signal: e?.signal, cacheControl: e?.cacheControl }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept rotor.sessionFeedback for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('rotor', 'sessionFeedback', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept rotor.sessionFeedback for addons
                 }
                 async sessionFeedbacks(t, e) {
-                    let r = { feedbacks: t.feedbacks.map(({ event: t, batchId: e, from: r }) => (0, n.F)({ event: t, batchId: e, from: r })) };
-                    return (
-                        await this.httpClient.post(
-                            `rotor/session/${t.radioSessionId}/feedbacks/`,
-                            this.createHttpOptions({ timeoutKey: 'sessionFeedbacks', params: t, json: r, signal: e?.signal, cacheControl: e?.cacheControl }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        let r = { feedbacks: t.feedbacks.map(({ event: t, batchId: e, from: r }) => (0, n.F)({ event: t, batchId: e, from: r })) };
+                        return (
+                            await this.httpClient.post(
+                                `rotor/session/${t.radioSessionId}/feedbacks/`,
+                                this.createHttpOptions({ timeoutKey: 'sessionFeedbacks', params: t, json: r, signal: e?.signal, cacheControl: e?.cacheControl }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept rotor.sessionFeedbacks for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('rotor', 'sessionFeedbacks', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept rotor.sessionFeedbacks for addons
                 }
                 async sessionsFeedbacks(t, e) {
-                    let r = t.sessions.map(s);
-                    return (
-                        await this.httpClient.post(
-                            'rotor/sessions/feedbacks/',
-                            this.createHttpOptions({
-                                timeoutKey: 'sessionsFeedbacks',
-                                params: t,
-                                json: { sessions: r },
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                            }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        let r = t.sessions.map(s);
+                        return (
+                            await this.httpClient.post(
+                                'rotor/sessions/feedbacks/',
+                                this.createHttpOptions({
+                                    timeoutKey: 'sessionsFeedbacks',
+                                    params: t,
+                                    json: { sessions: r },
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept rotor.sessionsFeedbacks for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('rotor', 'sessionsFeedbacks', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept rotor.sessionsFeedbacks for addons
                 }
                 async waveLast(t, e) {
                     return (
@@ -2577,32 +2702,52 @@
                     ).json();
                 }
                 async combinedSessionNew(t, e) {
-                    return (
-                        await this.httpClient.post(
-                            'rotor/combined/session/new',
-                            this.createHttpOptions({
-                                timeoutKey: 'combinedSessionNew',
-                                params: t,
-                                json: (0, n.F)({ supportedTypes: t.supportedTypes, child: t.child, allowExplicit: t.allowExplicit, queue: t.queue }),
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                            }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        return (
+                            await this.httpClient.post(
+                                'rotor/combined/session/new',
+                                this.createHttpOptions({
+                                    timeoutKey: 'combinedSessionNew',
+                                    params: t,
+                                    json: (0, n.F)({ supportedTypes: t.supportedTypes, child: t.child, allowExplicit: t.allowExplicit, queue: t.queue }),
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept rotor.combinedSessionNew for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('rotor', 'combinedSessionNew', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept rotor.combinedSessionNew for addons
                 }
                 async combinedSessionNext(t, e) {
-                    return (
-                        await this.httpClient.post(
-                            `rotor/combined/session/${t.sessionid}/next`,
-                            this.createHttpOptions({
-                                timeoutKey: 'combinedSessionNext',
-                                params: t,
-                                json: (0, n.F)({ queue: t.queue }),
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                            }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        return (
+                            await this.httpClient.post(
+                                `rotor/combined/session/${t.sessionid}/next`,
+                                this.createHttpOptions({
+                                    timeoutKey: 'combinedSessionNext',
+                                    params: t,
+                                    json: (0, n.F)({ queue: t.queue }),
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept rotor.combinedSessionNext for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('rotor', 'combinedSessionNext', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept rotor.combinedSessionNext for addons
                 }
                 async stationsDashboard(t, e) {
                     return (
@@ -2791,32 +2936,56 @@
                     (super(t, e), (this.httpClient = t), (this.config = e));
                 }
                 async getArtistTracks(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            `artists/${t.artistId}/tracks`,
-                            this.createHttpOptions({
-                                timeoutKey: 'getArtistTracks',
-                                params: t,
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                                searchParams: (0, s.P)({ 'sort-by': t.sort?.sortBy, 'sort-order': t.sort?.sortOrder, page: t.page, pageSize: t.pageSize }),
-                            }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        return (
+                            await this.httpClient.get(
+                                `artists/${t.artistId}/tracks`,
+                                this.createHttpOptions({
+                                    timeoutKey: 'getArtistTracks',
+                                    params: t,
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                    searchParams: (0, s.P)({ 'sort-by': t.sort?.sortBy, 'sort-order': t.sort?.sortOrder, page: t.page, pageSize: t.pageSize }),
+                                }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept artists.getArtistTracks for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('artists', 'getArtistTracks', [t, e], pulseSyncOriginal, (method, request, options) =>
+                              this[method](request, options),
+                          )
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept artists.getArtistTracks for addons
                 }
                 async getArtistTrackIds(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            `artists/${t.artistId}/track-ids`,
-                            this.createHttpOptions({
-                                timeoutKey: 'getArtistTrackIds',
-                                params: t,
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                                searchParams: (0, s.P)({ page: t.page, pageSize: t.pageSize }),
-                            }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        return (
+                            await this.httpClient.get(
+                                `artists/${t.artistId}/track-ids`,
+                                this.createHttpOptions({
+                                    timeoutKey: 'getArtistTrackIds',
+                                    params: t,
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                    searchParams: (0, s.P)({ page: t.page, pageSize: t.pageSize }),
+                                }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept artists.getArtistTrackIds for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('artists', 'getArtistTrackIds', [t, e], pulseSyncOriginal, (method, request, options) =>
+                              this[method](request, options),
+                          )
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept artists.getArtistTrackIds for addons
                 }
                 async getSafeDirectAlbums(t, e) {
                     return (
@@ -2833,23 +3002,37 @@
                     ).json();
                 }
                 async getBriefInfo(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            `artists/${t.artistId}/brief-info`,
-                            this.createHttpOptions({
-                                timeoutKey: 'getBriefInfo',
-                                params: t,
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                                searchParams: (0, s.P)({
-                                    popularTracksCount: t.popularTracksCount,
-                                    useClipDataFormat: t.useClipDataFormat,
-                                    discographyBlockEnabled: t.discographyBlockEnabled,
-                                    fetchPlaylistLikesCounts: t.fetchPlaylistLikesCounts,
+                    // for PulseSync: BEGIN intercept artists.getBriefInfo and publish artist metadata
+                    // for PulseSync: BEGIN wrap the upstream entity request for addon interception and publication
+                    const pulseSyncOriginal = async (t, e) => {
+                        let pulseSyncEntity = await (
+                            await this.httpClient.get(
+                                `artists/${t.artistId}/brief-info`,
+                                this.createHttpOptions({
+                                    timeoutKey: 'getBriefInfo',
+                                    params: t,
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                    searchParams: (0, s.P)({
+                                        popularTracksCount: t.popularTracksCount,
+                                        useClipDataFormat: t.useClipDataFormat,
+                                        discographyBlockEnabled: t.discographyBlockEnabled,
+                                        fetchPlaylistLikesCounts: t.fetchPlaylistLikesCounts,
+                                    }),
                                 }),
-                            }),
-                        )
-                    ).json();
+                            )
+                        ).json();
+                        return pulseSyncEntity;
+                    };
+                    // for PulseSync: END wrap the upstream entity request for addon interception and publication
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('artists', 'getBriefInfo', [t, e], pulseSyncOriginal, (method, request, options) =>
+                              this[method](request, options),
+                          )
+                        : await pulseSyncOriginal(t, e);
+                    if (!window.pulsesyncApi?.isInternalResourceCall?.(e)) window.pulsesyncApi?.publishPageEntity?.('artist', pulseSyncResponse, void 0, !0);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept artists.getBriefInfo and publish artist metadata
                 }
                 async getAboutArtist(t, e) {
                     return (
@@ -2882,18 +3065,30 @@
                     ).json();
                 }
                 async getDirectAlbums(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            `artists/${t.artistId}/direct-albums`,
-                            this.createHttpOptions({
-                                timeoutKey: 'getDirectAlbums',
-                                params: t,
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                                searchParams: (0, s.P)({ page: t.page, pageSize: t.pageSize, 'sort-by': t.sort?.sortBy, 'sort-order': t.sort?.sortOrder }),
-                            }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        return (
+                            await this.httpClient.get(
+                                `artists/${t.artistId}/direct-albums`,
+                                this.createHttpOptions({
+                                    timeoutKey: 'getDirectAlbums',
+                                    params: t,
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                    searchParams: (0, s.P)({ page: t.page, pageSize: t.pageSize, 'sort-by': t.sort?.sortBy, 'sort-order': t.sort?.sortOrder }),
+                                }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept artists.getDirectAlbums for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('artists', 'getDirectAlbums', [t, e], pulseSyncOriginal, (method, request, options) =>
+                              this[method](request, options),
+                          )
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept artists.getDirectAlbums for addons
                 }
                 async getAlsoAlbums(t, e) {
                     return (
@@ -2937,23 +3132,35 @@
                     ).json();
                 }
                 async getFamiliarYou(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            `artists/${t.artistId}/familiar-you`,
-                            this.createHttpOptions({
-                                timeoutKey: 'getFamiliarYou',
-                                params: t,
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                                searchParams: (0, s.P)({
-                                    waveTracksLimit: t.waveTracksLimit,
-                                    collectionTracksLimit: t.collectionTracksLimit,
-                                    collectionAlbumsLimit: t.collectionAlbumsLimit,
-                                    withIds: t.withIds,
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        return (
+                            await this.httpClient.get(
+                                `artists/${t.artistId}/familiar-you`,
+                                this.createHttpOptions({
+                                    timeoutKey: 'getFamiliarYou',
+                                    params: t,
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                    searchParams: (0, s.P)({
+                                        waveTracksLimit: t.waveTracksLimit,
+                                        collectionTracksLimit: t.collectionTracksLimit,
+                                        collectionAlbumsLimit: t.collectionAlbumsLimit,
+                                        withIds: t.withIds,
+                                    }),
                                 }),
-                            }),
-                        )
-                    ).json();
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept artists.getFamiliarYou for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('artists', 'getFamiliarYou', [t, e], pulseSyncOriginal, (method, request, options) =>
+                              this[method](request, options),
+                          )
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept artists.getFamiliarYou for addons
                 }
                 async getDisclaimer(t, e) {
                     return (
@@ -2972,20 +3179,44 @@
                     ).json();
                 }
                 async getInfo(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            `artists/${t.artistId}/info`,
-                            this.createHttpOptions({ timeoutKey: 'getInfo', params: t, signal: e?.signal, cacheControl: e?.cacheControl }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN intercept artists.getInfo and publish artist metadata
+                    // for PulseSync: BEGIN wrap the upstream entity request for addon interception and publication
+                    const pulseSyncOriginal = async (t, e) => {
+                        let pulseSyncEntity = await (
+                            await this.httpClient.get(
+                                `artists/${t.artistId}/info`,
+                                this.createHttpOptions({ timeoutKey: 'getInfo', params: t, signal: e?.signal, cacheControl: e?.cacheControl }),
+                            )
+                        ).json();
+                        return pulseSyncEntity;
+                    };
+                    // for PulseSync: END wrap the upstream entity request for addon interception and publication
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('artists', 'getInfo', [t, e], pulseSyncOriginal, (method, request, options) =>
+                              this[method](request, options),
+                          )
+                        : await pulseSyncOriginal(t, e);
+                    if (!window.pulsesyncApi?.isInternalResourceCall?.(e))
+                        window.pulsesyncApi?.publishPageEntity?.('artist', pulseSyncResponse, () => this.getBriefInfo(t, e));
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept artists.getInfo and publish artist metadata
                 }
                 async getSkeleton(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            `artists/${t.artistId}/skeletons/${t.skeletonId}`,
-                            this.createHttpOptions({ timeoutKey: 'getSkeleton', params: t, signal: e?.signal, cacheControl: e?.cacheControl }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN intercept artists.getSkeleton for addons
+                    const pulseSyncOriginal = async (t, e) => {
+                        return (
+                            await this.httpClient.get(
+                                `artists/${t.artistId}/skeletons/${t.skeletonId}`,
+                                this.createHttpOptions({ timeoutKey: 'getSkeleton', params: t, signal: e?.signal, cacheControl: e?.cacheControl }),
+                            )
+                        ).json();
+                    };
+                    return window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('artists', 'getSkeleton', [t, e], pulseSyncOriginal, (method, request, options) =>
+                              this[method](request, options),
+                          )
+                        : await pulseSyncOriginal(t, e);
+                    // for PulseSync: END intercept artists.getSkeleton for addons
                 }
                 async getClips(t, e) {
                     return (
@@ -3980,67 +4211,101 @@
                     (super(t, e), (this.httpClient = t), (this.config = e));
                 }
                 async getAlbumWithRichTracks(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            `albums/${t.albumId}/with-tracks`,
-                            this.createHttpOptions({
-                                timeoutKey: 'getAlbumWithRichTracks',
-                                params: t,
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                                searchParams: (0, i.P)({
-                                    resumeStream: t.resumeStream,
-                                    page: t.page,
-                                    pageSize: t.pageSize,
-                                    'sort-order': t.sortOrder,
-                                    richTracks: !0,
-                                    withListeningFinished: !0,
+                    // for PulseSync: BEGIN intercept albums.getAlbumWithRichTracks and publish album metadata
+                    // for PulseSync: BEGIN wrap the upstream entity request for addon interception and publication
+                    const pulseSyncOriginal = async (t, e) => {
+                        let pulseSyncEntity = await (
+                            await this.httpClient.get(
+                                `albums/${t.albumId}/with-tracks`,
+                                this.createHttpOptions({
+                                    timeoutKey: 'getAlbumWithRichTracks',
+                                    params: t,
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                    searchParams: (0, i.P)({
+                                        resumeStream: t.resumeStream,
+                                        page: t.page,
+                                        pageSize: t.pageSize,
+                                        'sort-order': t.sortOrder,
+                                        richTracks: !0,
+                                        withListeningFinished: !0,
+                                    }),
                                 }),
-                            }),
-                        )
-                    ).json();
+                            )
+                        ).json();
+                        return pulseSyncEntity;
+                    };
+                    // for PulseSync: END wrap the upstream entity request for addon interception and publication
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('albums', 'getAlbumWithRichTracks', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    if (!window.pulsesyncApi?.isInternalResourceCall?.(e)) window.pulsesyncApi?.publishPageEntity?.('album', pulseSyncResponse);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept albums.getAlbumWithRichTracks and publish album metadata
                 }
                 async getAlbumWithTracksIds(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            `albums/${t.albumId}/with-tracks`,
-                            this.createHttpOptions({
-                                timeoutKey: 'getAlbumWithTracksIds',
-                                params: t,
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                                searchParams: (0, i.P)({
-                                    resumeStream: t.resumeStream,
-                                    page: t.page,
-                                    pageSize: t.pageSize,
-                                    'sort-order': t.sortOrder,
-                                    richTracks: !1,
-                                    withListeningFinished: !0,
+                    // for PulseSync: BEGIN intercept albums.getAlbumWithTracksIds and publish album metadata
+                    // for PulseSync: BEGIN wrap the upstream entity request for addon interception and publication
+                    const pulseSyncOriginal = async (t, e) => {
+                        let pulseSyncEntity = await (
+                            await this.httpClient.get(
+                                `albums/${t.albumId}/with-tracks`,
+                                this.createHttpOptions({
+                                    timeoutKey: 'getAlbumWithTracksIds',
+                                    params: t,
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                    searchParams: (0, i.P)({
+                                        resumeStream: t.resumeStream,
+                                        page: t.page,
+                                        pageSize: t.pageSize,
+                                        'sort-order': t.sortOrder,
+                                        richTracks: !1,
+                                        withListeningFinished: !0,
+                                    }),
                                 }),
-                            }),
-                        )
-                    ).json();
+                            )
+                        ).json();
+                        return pulseSyncEntity;
+                    };
+                    // for PulseSync: END wrap the upstream entity request for addon interception and publication
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('albums', 'getAlbumWithTracksIds', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    if (!window.pulsesyncApi?.isInternalResourceCall?.(e)) window.pulsesyncApi?.publishPageEntity?.('album', pulseSyncResponse);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept albums.getAlbumWithTracksIds and publish album metadata
                 }
                 async getAlbumWithTracksIdsWithEtag(t, e) {
-                    let r = this.createHttpOptions({
-                        timeoutKey: 'getAlbumWithTracksIdsWithEtag',
-                        params: t,
-                        signal: e?.signal,
-                        cacheControl: e?.cacheControl,
-                        searchParams: (0, i.P)({
-                            resumeStream: t.resumeStream,
-                            page: t.page,
-                            pageSize: t.pageSize,
-                            'sort-order': t.sortOrder,
-                            richTracks: !1,
-                            withListeningFinished: !0,
-                        }),
-                    });
-                    t.ifNoneMatch && r.headers && (r.headers['if-none-match'] = t.ifNoneMatch);
-                    let n = await this.httpClient.get(`albums/${t.albumId}/with-tracks`, r);
-                    return n.statusCode === s.X1.NOT_MODIFIED
-                        ? { notModified: !0, etag: n.headers.etag }
-                        : { notModified: !1, data: await n.json(), etag: n.headers.etag };
+                    // for PulseSync: BEGIN intercept albums.getAlbumWithTracksIdsWithEtag for addons
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        let r = this.createHttpOptions({
+                            timeoutKey: 'getAlbumWithTracksIdsWithEtag',
+                            params: t,
+                            signal: e?.signal,
+                            cacheControl: e?.cacheControl,
+                            searchParams: (0, i.P)({
+                                resumeStream: t.resumeStream,
+                                page: t.page,
+                                pageSize: t.pageSize,
+                                'sort-order': t.sortOrder,
+                                richTracks: !1,
+                                withListeningFinished: !0,
+                            }),
+                        });
+                        t.ifNoneMatch && r.headers && (r.headers['if-none-match'] = t.ifNoneMatch);
+                        let n = await this.httpClient.get(`albums/${t.albumId}/with-tracks`, r);
+                        return n.statusCode === s.X1.NOT_MODIFIED
+                            ? { notModified: !0, etag: n.headers.etag }
+                            : { notModified: !1, data: await n.json(), etag: n.headers.etag };
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('albums', 'getAlbumWithTracksIdsWithEtag', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept albums.getAlbumWithTracksIdsWithEtag for addons
                 }
                 async getDisclaimer(t, e) {
                     return (
@@ -4067,18 +4332,28 @@
                     ).json();
                 }
                 async getAlbums(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            'albums',
-                            this.createHttpOptions({
-                                timeoutKey: 'getAlbums',
-                                params: t,
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                                searchParams: (0, i.P)({ albumIds: t.albumIds.join(',') }),
-                            }),
-                        )
-                    ).json();
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        return (
+                            await this.httpClient.get(
+                                'albums',
+                                this.createHttpOptions({
+                                    timeoutKey: 'getAlbums',
+                                    params: t,
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
+                                    searchParams: (0, i.P)({ albumIds: t.albumIds.join(',') }),
+                                }),
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept albums.getAlbums for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('albums', 'getAlbums', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept albums.getAlbums for addons
                 }
                 async getSimilarEntities(t, e) {
                     return (
@@ -4557,42 +4832,52 @@
                     (super(t, e), (this.httpClient = t), (this.config = e));
                 }
                 async getInstantMixedSearch(t, e) {
-                    return (
-                        await this.httpClient.get(
-                            'search/instant/mixed',
-                            this.createHttpOptions({
-                                timeoutKey: 'getInstantMixedSearch',
-                                params: t,
-                                searchParams: (0, n.P)({
-                                    text: t.text,
-                                    type: t.type,
-                                    page: t.page,
-                                    filter: t.filter,
-                                    pageSize: t.pageSize,
-                                    nocorrect: t.nocorrent,
-                                    onlyCounters: t.onlyCounters,
-                                    withLikesCount: t.withLikesCount,
-                                    from: t.from,
-                                    inputType: t.inputType,
-                                    vocalTypes: t.vocalTypes,
-                                    releaseYears: t.releaseYears,
-                                    epochs: t.epochs,
-                                    moods: t.moods,
-                                    activities: t.activities,
-                                    genres: t.genres,
-                                    lyricsLanguages: t.lyricsLanguages,
-                                    moodScoresFrom: t.moodScoresFrom,
-                                    moodScoresTo: t.moodScoresTo,
-                                    activityScoresFrom: t.activityScoresFrom,
-                                    activityScoresTo: t.activityScoresTo,
-                                    withBestResults: t.withBestResults,
-                                    locations: t.locations,
+                    // for PulseSync: BEGIN wrap the upstream resource method for addon interception
+                    const pulseSyncOriginal = async (t, e) => {
+                        return (
+                            await this.httpClient.get(
+                                'search/instant/mixed',
+                                this.createHttpOptions({
+                                    timeoutKey: 'getInstantMixedSearch',
+                                    params: t,
+                                    searchParams: (0, n.P)({
+                                        text: t.text,
+                                        type: t.type,
+                                        page: t.page,
+                                        filter: t.filter,
+                                        pageSize: t.pageSize,
+                                        nocorrect: t.nocorrent,
+                                        onlyCounters: t.onlyCounters,
+                                        withLikesCount: t.withLikesCount,
+                                        from: t.from,
+                                        inputType: t.inputType,
+                                        vocalTypes: t.vocalTypes,
+                                        releaseYears: t.releaseYears,
+                                        epochs: t.epochs,
+                                        moods: t.moods,
+                                        activities: t.activities,
+                                        genres: t.genres,
+                                        lyricsLanguages: t.lyricsLanguages,
+                                        moodScoresFrom: t.moodScoresFrom,
+                                        moodScoresTo: t.moodScoresTo,
+                                        activityScoresFrom: t.activityScoresFrom,
+                                        activityScoresTo: t.activityScoresTo,
+                                        withBestResults: t.withBestResults,
+                                        locations: t.locations,
+                                    }),
+                                    signal: e?.signal,
+                                    cacheControl: e?.cacheControl,
                                 }),
-                                signal: e?.signal,
-                                cacheControl: e?.cacheControl,
-                            }),
-                        )
-                    ).json();
+                            )
+                        ).json();
+                    };
+                    // for PulseSync: END wrap the upstream resource method for addon interception
+                    // for PulseSync: BEGIN intercept search.getInstantMixedSearch for addons
+                    const pulseSyncResponse = window.pulsesyncApi?.executeResourceCall
+                        ? await window.pulsesyncApi.executeResourceCall('search', 'getInstantMixedSearch', [t, e], pulseSyncOriginal)
+                        : await pulseSyncOriginal(t, e);
+                    return pulseSyncResponse;
+                    // for PulseSync: END intercept search.getInstantMixedSearch for addons
                 }
                 async sendFeedback(t, e) {
                     let r = (0, i.F)({
@@ -6482,7 +6767,8 @@
                     (super(t, e), (this.httpClient = t), (this.config = e));
                 }
                 async getPlaylist(t, e) {
-                    return (
+                    // for PulseSync: BEGIN capture native playlist metadata for addon publication
+                    let pulseSyncEntity = await (
                         await this.httpClient.get(
                             `playlist/${t.playlistUuid}`,
                             this.createHttpOptions({
@@ -6501,6 +6787,10 @@
                             }),
                         )
                     ).json();
+                    // for PulseSync: END capture native playlist metadata for addon publication
+                    // for PulseSync: BEGIN publish playlist page metadata to addons
+                    return (window.pulsesyncApi?.publishPageEntity?.('playlist', pulseSyncEntity), pulseSyncEntity);
+                    // for PulseSync: END publish playlist page metadata to addons
                 }
                 async getSimilarEntities(t, e) {
                     return (
