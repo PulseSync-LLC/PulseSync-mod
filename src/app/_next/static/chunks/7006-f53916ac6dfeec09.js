@@ -820,7 +820,10 @@
                 j = i(8812),
                 M = i.n(j),
                 k = i(26713),
-                U = i.n(k);
+                // for PulseSync: BEGIN import the native toggle for quick audio settings
+                U = i.n(k),
+                PulseSyncToggle = i(3583);
+            // for PulseSync: END import the native toggle for quick audio settings
             let B = (0, r.PA)(() => {
                 let {
                         settings: { isMobile: e },
@@ -912,6 +915,95 @@
                     },
                     [r.modal],
                 );
+                // for PulseSync: BEGIN quick audio settings state, actions and native controls
+                const [pulseSyncR128Enabled, setPulseSyncR128Enabled] = (0, n.useState)(() => window.nativeSettings?.get?.('modSettings.r128Normalization') ?? true);
+                const [pulseSyncWasapiEnabled, setPulseSyncWasapiEnabled] = (0, n.useState)(() =>
+                    Boolean(window.nativeSettings?.get?.('modSettings.nativeAudioOutput.enableWasapiExclusiveOutput')),
+                );
+                const [pulseSyncYaspTapEnabled, setPulseSyncYaspTapEnabled] = (0, n.useState)(false);
+                const [pulseSyncWasapiSupported, setPulseSyncWasapiSupported] = (0, n.useState)(false);
+                const [pulseSyncAudioPending, setPulseSyncAudioPending] = (0, n.useState)(false);
+                const pulseSyncIsWindows = window.musicDesktop?.runtime?.platform === 'win32';
+                (0, n.useLayoutEffect)(() => {
+                    if (!r.modal.isOpened) return;
+                    const saved = Q.get(R.c.CrossFadeMode);
+                    if (typeof saved === 'boolean' && saved !== t.isCrossFadeEnabled) t.setCrossFadeMode(saved);
+                }, [r.modal.isOpened, Q, t]);
+                (0, n.useEffect)(() => {
+                    if (!r.modal.isOpened) return;
+                    const unsubscribe = window.musicDesktop?.pulsesync?.settings?.onChange?.((key, value) => {
+                        if (key === 'modSettings.r128Normalization') setPulseSyncR128Enabled(value !== false);
+                        if (key === 'modSettings.nativeAudioOutput.enableWasapiExclusiveOutput') setPulseSyncWasapiEnabled(Boolean(value));
+                        if (key === 'modSettings.nativeAudioOutput.enableYaspChunkTap') setPulseSyncYaspTapEnabled(Boolean(value));
+                    });
+                    return () => unsubscribe?.();
+                }, [r.modal.isOpened]);
+                (0, n.useEffect)(() => {
+                    if (!r.modal.isOpened) return;
+                    setPulseSyncR128Enabled(window.nativeSettings?.get?.('modSettings.r128Normalization') ?? true);
+                    if (!pulseSyncIsWindows) return;
+                    setPulseSyncWasapiEnabled(Boolean(window.nativeSettings?.get?.('modSettings.nativeAudioOutput.enableWasapiExclusiveOutput')));
+                    setPulseSyncYaspTapEnabled(Boolean(window.nativeSettings?.get?.('modSettings.nativeAudioOutput.enableYaspChunkTap')));
+                    let cancelled = false;
+                    Promise.resolve(window.nativeAudioOutput?.getWasapiExclusiveStatus?.())
+                        .then((status) => {
+                            if (cancelled) return;
+                            setPulseSyncWasapiSupported(Boolean(status?.available && status?.supported));
+                            setPulseSyncWasapiEnabled(Boolean(status?.outputEnabled));
+                            setPulseSyncYaspTapEnabled(Boolean(status?.yaspTapEnabled));
+                        })
+                        .catch(() => {
+                            if (!cancelled) setPulseSyncWasapiSupported(false);
+                        });
+                    return () => {
+                        cancelled = true;
+                    };
+                }, [r.modal.isOpened, pulseSyncIsWindows]);
+                const onPulseSyncR128Toggle = async (enabled) => {
+                    const previous = pulseSyncR128Enabled;
+                    setPulseSyncR128Enabled(enabled);
+                    setPulseSyncAudioPending(true);
+                    try {
+                        await window.nativeSettings.set('modSettings.r128Normalization', enabled);
+                        window.__PULSESYNC_APPLY_R128_NORMALIZATION__?.(enabled);
+                        setPulseSyncR128Enabled(enabled);
+                    } catch (error) {
+                        setPulseSyncR128Enabled(previous);
+                        console.error('PulseSync normalization setting failed', error);
+                    } finally {
+                        setPulseSyncAudioPending(false);
+                    }
+                };
+                const onPulseSyncWasapiToggle = async (enabled) => {
+                    const previous = pulseSyncWasapiEnabled;
+                    setPulseSyncWasapiEnabled(enabled);
+                    setPulseSyncAudioPending(true);
+                    try {
+                        await window.nativeAudioOutput.setWasapiExclusiveOutputEnabled(enabled);
+                        setPulseSyncWasapiEnabled(enabled);
+                    } catch (error) {
+                        setPulseSyncWasapiEnabled(previous);
+                        console.error('PulseSync WASAPI setting failed', error);
+                    } finally {
+                        setPulseSyncAudioPending(false);
+                    }
+                };
+                const onPulseSyncCrossfadeToggle = (enabled) => {
+                    if (pulseSyncWasapiEnabled || pulseSyncAudioPending) return;
+                    t.setCrossFadeMode(enabled);
+                    if (G) G.isCrossfadeEnabled.value = enabled;
+                };
+                const pulseSyncAudioToggle = (label, checked, onChange, disabled = false, title) =>
+                    (0, a.jsxs)('div', {
+                        className: M().equalizer,
+                        title,
+                        style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', opacity: disabled ? 0.45 : 1 },
+                        children: [
+                            (0, a.jsx)(g.t, { className: M().item_option, style: { width: 'unset' }, variant: 'span', size: 'l', weight: 'medium', children: label }),
+                            (0, a.jsx)(PulseSyncToggle.l, { isChecked: checked, onChange, 'aria-label': label, disabled: disabled || pulseSyncAudioPending }),
+                        ],
+                    });
+                // for PulseSync: END quick audio settings state, actions and native controls
                 let Z = !i.hasPlus,
                     X = (0, n.useMemo)(
                         () =>
@@ -977,6 +1069,30 @@
                                 ],
                             }),
                         X,
+                        // for PulseSync: BEGIN render quick audio settings toggles
+                        !e && j.isAvailable && pulseSyncAudioToggle('Нормализация громкости', pulseSyncR128Enabled, onPulseSyncR128Toggle),
+                        !e &&
+                            pulseSyncAudioToggle(
+                                'Плавные переходы',
+                                t.isCrossFadeEnabled,
+                                onPulseSyncCrossfadeToggle,
+                                pulseSyncWasapiEnabled,
+                                pulseSyncWasapiEnabled ? 'Недоступно при включённом WASAPI Exclusive' : undefined,
+                            ),
+                        !e &&
+                            pulseSyncIsWindows &&
+                            pulseSyncAudioToggle(
+                                'WASAPI Exclusive',
+                                pulseSyncWasapiEnabled,
+                                onPulseSyncWasapiToggle,
+                                !pulseSyncWasapiSupported || !pulseSyncYaspTapEnabled,
+                                !pulseSyncWasapiSupported
+                                    ? 'WASAPI Exclusive недоступен'
+                                    : pulseSyncYaspTapEnabled
+                                      ? undefined
+                                      : 'Сначала включите YASP Tap в настройках аудио',
+                            ),
+                        // for PulseSync: END render quick audio settings toggles
                         J,
                     ],
                 });
@@ -1044,6 +1160,9 @@
                     i = (0, o.e)();
                 return (0, r.c)((r, l) => {
                     var o;
+                    // for PulseSync: BEGIN suppress repeat feedback while listener controls are locked
+                    if ((void 0 === l || l === 'MAIN') && performance.now() < window.__pulseSyncListeningLockUntil) return;
+                    // for PulseSync: END suppress repeat feedback while listener controls are locked
                     if (null === r.entityMeta || !r.canChangeRepeatMode) return;
                     let u = ((e, t) => (t ? (e === s.pM.NONE ? s.pM.ONE : s.pM.NONE) : e === s.pM.NONE ? s.pM.CONTEXT : e === s.pM.CONTEXT ? s.pM.ONE : s.pM.NONE))(
                         r.repeatMode,
@@ -1179,7 +1298,10 @@
                         children: Object.values(h.f).map((e) => (0, a.jsx)(g.c, { id: e, label: N[e] }, e)),
                     });
                 });
-            var A = i(41994),
+            // for PulseSync: BEGIN import the tooltip for equalizer band values
+            var Tooltip = i(94398),
+                A = i(41994),
+                // for PulseSync: END import the tooltip for equalizer band values
                 S = i(88610),
                 T = i.n(S);
             let f = (e) => {
@@ -1326,20 +1448,36 @@
                                                                 h,
                                                             ),
                                                             i = Math.round(10 * e.value) / 10;
+                                                        // for PulseSync: BEGIN equalizer band value tooltip and mouse-wheel adjustment
                                                         return (0, a.jsx)(
-                                                            f,
+                                                            Tooltip.k,
                                                             {
-                                                                isDisabled: p,
-                                                                minValue: -12,
-                                                                maxValue: 12,
-                                                                value: e.value,
-                                                                label: t,
-                                                                onChange: v(e.key),
-                                                                'aria-label': h({ id: 'equalizer.slider-frequency-label' }, { label: t, value: i }),
-                                                                'data-test-id': u.Kq.equalizer.EQUALIZER_FREQUENCY_SLIDER,
+                                                                title: (i ?? 0).toFixed(1) + ' dB',
+                                                                children: (0, a.jsx)('div', {
+                                                                    onWheel: (evt) => {
+                                                                        if (p || !Number.isFinite(i) || !Number.isFinite(evt.deltaY)) return;
+                                                                        const value = Number((i - evt.deltaY / 1000).toFixed(1));
+                                                                        v(e.key)(Math.min(Math.max(value, -12), 12));
+                                                                    },
+                                                                    children: (0, a.jsx)(
+                                                                        f,
+                                                                        {
+                                                                            isDisabled: p,
+                                                                            minValue: -12,
+                                                                            maxValue: 12,
+                                                                            value: e.value,
+                                                                            label: t,
+                                                                            onChange: v(e.key),
+                                                                            'aria-label': h({ id: 'equalizer.slider-frequency-label' }, { label: t, value: i }),
+                                                                            'data-test-id': u.Kq.equalizer.EQUALIZER_FREQUENCY_SLIDER,
+                                                                        },
+                                                                        t,
+                                                                    ),
+                                                                }),
                                                             },
-                                                            t,
+                                                            e.key,
                                                         );
+                                                        // for PulseSync: END equalizer band value tooltip and mouse-wheel adjustment
                                                     }),
                                                 }),
                                             ],
@@ -1458,6 +1596,9 @@
                         { fullscreenPlayer: t } = (0, o.g)(),
                         i = (0, l.e)();
                     return (0, s.c)((s, n) => {
+                        // for PulseSync: BEGIN suppress shuffle feedback while listener controls are locked
+                        if ((void 0 === n || n === 'MAIN') && performance.now() < window.__pulseSyncListeningLockUntil) return;
+                        // for PulseSync: END suppress shuffle feedback while listener controls are locked
                         null !== s.entityMeta &&
                             s.canShuffle &&
                             (null == i || i.toggleShuffle(n),
@@ -2085,27 +2226,46 @@
                     }),
                     w = (0, d.L)(() => {
                         if (x === h.q.VERTICAL)
-                            return (0, a.jsx)('div', {
+                            // for PulseSync: BEGIN render the volume control with a percentage label
+                            return (0, a.jsxs)('div', {
                                 onWheel: B,
                                 className: (0, s.$)(g().sliderContainer, { [g().sliderContainer_focusVisible]: I }),
-                                children: (0, a.jsx)('div', {
-                                    className: (0, s.$)(g().wrapperSlider, r),
-                                    children: (0, a.jsx)(m.A, {
-                                        onMouseLeave: z,
-                                        className: (0, s.$)(g().slider, g().important),
-                                        thumbSize: 's',
-                                        onFocus: R,
-                                        onBlur: z,
-                                        trackSize: 's',
-                                        value: L,
-                                        maxValue: 1,
-                                        step: 0.01,
-                                        onChange: j,
-                                        'aria-label': f({ id: 'player-actions.volume-control' }),
-                                        'data-test-id': o.Kq.changeVolume.CHANGE_VOLUME_SLIDER,
+                                // for PulseSync: BEGIN show the volume percentage with a persistent black outline
+                                children: [
+                                    (0, a.jsx)('span', {
+                                        children: ''.concat(Math.round(L.toFixed(2) * 100), '%'),
+                                        style: {
+                                            position: 'absolute',
+                                            left: 0,
+                                            right: 0,
+                                            marginInline: 'auto',
+                                            width: 'fit-content',
+                                            top: '0.7rem',
+                                            textShadow:
+                                                '-1px -1px 0 #000,\n1px -1px 0 #000,\n-1px 1px 0 #000,\n1px 1px 0 #000,\n-1px 0px 0 #000,\n0px 0px 0 #000,\n0px -1px 0 #000,\n0px 1px 0 #000',
+                                        },
                                     }),
-                                }),
+                                    (0, a.jsx)('div', {
+                                        className: (0, s.$)(g().wrapperSlider, r),
+                                        children: (0, a.jsx)(m.A, {
+                                            onMouseLeave: z,
+                                            className: (0, s.$)(g().slider, g().important),
+                                            thumbSize: 's',
+                                            onFocus: R,
+                                            onBlur: z,
+                                            trackSize: 's',
+                                            value: L,
+                                            maxValue: 1,
+                                            step: 0.01,
+                                            onChange: j,
+                                            'aria-label': f({ id: 'player-actions.volume-control' }),
+                                            'data-test-id': o.Kq.changeVolume.CHANGE_VOLUME_SLIDER,
+                                        }),
+                                    }),
+                                ],
+                                // for PulseSync: END show the volume percentage with a persistent black outline
                             });
+                        // for PulseSync: END render the volume control with a percentage label
                     });
                 return (0, a.jsxs)('div', {
                     ref: A,

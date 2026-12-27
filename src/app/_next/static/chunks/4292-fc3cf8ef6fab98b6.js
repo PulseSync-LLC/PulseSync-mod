@@ -1668,6 +1668,9 @@
                 root_hideTouchArrows: 'VibePlayerControls_root_hideTouchArrows__pBPsu',
                 playButtonIcon: 'VibePlayerControls_playButtonIcon__OXCWN',
                 playButton: 'VibePlayerControls_playButton__vnoer',
+                // for PulseSync: BEGIN yellow wave play button CSS class binding
+                playButton_withYellowPlayButton: 'VibePlayerControls_withYellowPlayButton__vnoer',
+                // for PulseSync: END yellow wave play button CSS class binding
                 playButton_playing: 'VibePlayerControls_playButton_playing__qPeBv',
             };
         },

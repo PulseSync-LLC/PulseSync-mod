@@ -1756,7 +1756,11 @@
                 g = a(78522),
                 f = a(27397),
                 N = a(36361),
-                A = a(16704);
+                // for PulseSync: BEGIN imports for player store and yellow play button experiment IDs
+                A = a(16704),
+                pulseSyncPlayerStore = x,
+                yellowExperimentIds = a(97956);
+            // for PulseSync: END imports for player store and yellow play button experiment IDs
             let C = (e) => {
                 let { disabled: t, isPlaying: a, onClickPlayPause: n, className: r } = e;
                 return (0, i.jsx)(A.D, { className: r, size: 's', iconSize: 'xs', disabled: t, isPlaying: a, onClick: n });
@@ -1790,7 +1794,11 @@
                         onRepeatClick: v,
                         onShuffleClick: b,
                     } = e,
-                    { formatMessage: x } = (0, S.A)();
+                    // for PulseSync: BEGIN read the yellow fullscreen play button experiment override
+                    { formatMessage: x } = (0, S.A)(),
+                    { experiments: pulseSyncExperiments } = (0, pulseSyncPlayerStore.g)(),
+                    pulseSyncYellowButtonEnabled = pulseSyncExperiments.checkExperiment(yellowExperimentIds.z.WebNextPlayerBarYellowButton, 'on');
+                // for PulseSync: END read the yellow fullscreen play button experiment override
                 return (0, i.jsxs)('div', {
                     className: (0, y.$)(P().root, h),
                     children: [
@@ -1847,7 +1855,9 @@
                                     color: 'secondary',
                                     buttonVariant: 'default',
                                     isPlaying: a,
-                                    iconClassName: P().playPauseButtonIcon,
+                                    // for PulseSync: BEGIN apply the yellow fullscreen play icon class
+                                    iconClassName: (0, y.$)(P().playPauseButtonIcon, { [P().playPauseButtonIcon_withYellowPlayButton]: pulseSyncYellowButtonEnabled }),
+                                    // for PulseSync: END apply the yellow fullscreen play icon class
                                     onClick: m,
                                 }),
                                 (0, i.jsx)(w.t, {
@@ -2027,8 +2037,11 @@
                 }),
                 V = (0, n.PA)((e) => {
                     var t, a;
-                    let { isMobile: n, entityMeta: A, isFullscreen: y, className: S, withShuffle: E, withRepeat: w } = e,
-                        { sonataState: B, vibe: I, advert: k, freePlayerAccess: j } = (0, x.g)(),
+                    // for PulseSync: BEGIN access fullscreen mode and the yellow play button experiment override
+                    let { isMobile: n, entityMeta: A, isFullscreen: pulseSyncIsFullscreen, className: S, withShuffle: E, withRepeat: w } = e,
+                        { sonataState: B, vibe: I, advert: k, freePlayerAccess: j, experiments: pulseSyncExperiments } = (0, x.g)(),
+                        pulseSyncYellowButtonEnabled = pulseSyncExperiments.checkExperiment(yellowExperimentIds.z.WebNextPlayerBarYellowButton, 'on'),
+                        // for PulseSync: END access fullscreen mode and the yellow play button experiment override
                         P = (0, h.z)(),
                         O = (0, b.e)(),
                         { rewindBackwards: L, rewindForward: M } = (() => {
@@ -2070,7 +2083,9 @@
                             A ? null == O || O.togglePause() : F();
                         }),
                         H = (0, o.c)(() => {
-                            !(y && W()) && (G(), V || U());
+                            // for PulseSync: BEGIN handle play toggling according to fullscreen mode
+                            !(pulseSyncIsFullscreen && W()) && (G(), V || U());
+                            // for PulseSync: END handle play toggling according to fullscreen mode
                         }),
                         Y = (0, o.c)(() => {
                             null == O || O.moveForward();
@@ -2086,25 +2101,29 @@
                         Q = (0, o.c)(() => {
                             $(B);
                         });
+                    // for PulseSync: BEGIN register main-player shortcuts only outside fullscreen controls
                     (0, r.useEffect)(() => {
-                        if (!y && (null == P || P.addShortcutsListener(p.M.MAIN, m.l.TOGGLE_PLAY, G), !k.isAdvertShown))
-                            return (
-                                null == P || P.addShortcutsListener(p.M.MAIN, m.l.TOGGLE_REPEAT, X),
-                                null == P || P.addShortcutsListener(p.M.MAIN, m.l.TOGGLE_SHUFFLE, Q),
-                                () => {
-                                    (null == P || P.removeShortcutsListener(p.M.MAIN, m.l.TOGGLE_PLAY),
-                                        k.isAdvertShown ||
-                                            (null == P || P.removeShortcutsListener(p.M.MAIN, m.l.TOGGLE_SHUFFLE),
-                                            null == P || P.removeShortcutsListener(p.M.MAIN, m.l.TOGGLE_REPEAT)));
-                                }
-                            );
-                    }, [y, G, X, Q, P, k.isAdvertShown]);
-                    let J = (0, r.useMemo)(() => (y ? (n ? K : R) : n ? C : T.Z), [n, y]),
+                        if (pulseSyncIsFullscreen || !P) return;
+                        const shortcuts = [[m.l.TOGGLE_PLAY, G]];
+                        if (!k.isAdvertShown) shortcuts.push([m.l.TOGGLE_REPEAT, X], [m.l.TOGGLE_SHUFFLE, Q]);
+                        for (const [action, handler] of shortcuts) P.addShortcutsListener(p.M.MAIN, action, handler);
+                        return () => {
+                            for (const [action, handler] of shortcuts) {
+                                if (P.listenersGroups[p.M.MAIN][action]?.handler === handler) P.removeShortcutsListener(p.M.MAIN, action);
+                            }
+                        };
+                    }, [pulseSyncIsFullscreen, G, X, Q, P, k.isAdvertShown]);
+                    // for PulseSync: END register main-player shortcuts only outside fullscreen controls
+                    // for PulseSync: BEGIN select player control layout using fullscreen mode
+                    let J = (0, r.useMemo)(() => (pulseSyncIsFullscreen ? (n ? K : R) : n ? C : T.Z), [n, pulseSyncIsFullscreen]),
                         ee = null === B.entityMeta || (k.isAdvertShown && !n),
                         et = ee || B.canChangeRepeatMode,
-                        ea = y ? et : w || (et && !k.isAdvertShown);
+                        ea = pulseSyncIsFullscreen ? et : w || (et && !k.isAdvertShown);
+                    // for PulseSync: END select player control layout using fullscreen mode
                     return (0, i.jsx)(J, {
-                        className: S,
+                        // for PulseSync: BEGIN apply the yellow play button root class
+                        className: (0, y.$)(S, { SonataControls_root__w8uqu: pulseSyncYellowButtonEnabled }),
+                        // for PulseSync: END apply the yellow play button root class
                         disabled: ee,
                         isPlaying: V || !1,
                         canMoveBackward: B.canMoveBackward && !k.isAdvertShown,
@@ -9781,6 +9800,9 @@
                 sonataButton: 'SonataFullscreenControlsDesktop_sonataButton__69FFc',
                 sonataPlayButton: 'SonataFullscreenControlsDesktop_sonataPlayButton__QXEEp',
                 playPauseButtonIcon: 'SonataFullscreenControlsDesktop_playPauseButtonIcon__IkUNX',
+                // for PulseSync: BEGIN yellow fullscreen play icon CSS class binding
+                playPauseButtonIcon_withYellowPlayButton: 'SonataFullscreenControlsDesktop_playPauseButtonIcon_withYellowPlayButton__osz8_',
+                // for PulseSync: END yellow fullscreen play icon CSS class binding
                 buttonContainer: 'SonataFullscreenControlsDesktop_buttonContainer__SpXWc',
             };
         },
@@ -10052,10 +10074,26 @@
                 s = a(17392),
                 o = a(24767),
                 l = a(6259),
-                d = a.n(l);
+                // for PulseSync: BEGIN React binding for player timestamp preferences
+                d = a.n(l),
+                pulseSyncTimestampReact = r;
+            // for PulseSync: END React binding for player timestamp preferences
             let c = (e) => {
                     let { value: t, variant: a, className: r, forwardRef: l, ...c } = e,
-                        u = 'start' === a ? s.Kq.changeTimecode.TIMECODE_TIME_START : s.Kq.changeTimecode.TIMECODE_TIME_END;
+                        // for PulseSync: BEGIN read and subscribe to the always-show-timestamps preference
+                        u = 'start' === a ? s.Kq.changeTimecode.TIMECODE_TIME_START : s.Kq.changeTimecode.TIMECODE_TIME_END,
+                        [pulseSyncShowTimestamps, setPulseSyncShowTimestamps] = (0, pulseSyncTimestampReact.useState)(() =>
+                            Boolean(window.ALWAYS_SHOW_PLAYER_TIMESTAMPS?.()),
+                        );
+                    (0, pulseSyncTimestampReact.useEffect)(() => {
+                        const unsubscribe = window.musicDesktop?.pulsesync?.settings?.onChange?.((key, value) => {
+                            if (key === 'modSettings.playerBarEnhancement.alwaysShowTimestamps') setPulseSyncShowTimestamps(Boolean(value));
+                        });
+                        return () => {
+                            if (typeof unsubscribe === 'function') unsubscribe();
+                        };
+                    }, []);
+                    // for PulseSync: END read and subscribe to the always-show-timestamps preference
                     return (0, i.jsx)(o.t, {
                         ref: l,
                         tabIndex: 0,
@@ -10065,6 +10103,9 @@
                         type: 'entity',
                         weight: 'medium',
                         ...c,
+                        // for PulseSync: BEGIN keep player timestamps visible when requested
+                        style: pulseSyncShowTimestamps ? { ...c.style, opacity: 1 } : c.style,
+                        // for PulseSync: END keep player timestamps visible when requested
                         'data-test-id': u,
                         children: (0, i.jsx)('span', { 'aria-hidden': 'true', children: t }),
                     });
@@ -10106,11 +10147,13 @@
             a.d(t, { K: () => n });
             var i = a(33580);
             let n = (e) => ({
+                // for PulseSync: BEGIN ignore per-track colors when disabled in mod settings
                 '--player-average-color-background': ((e) => {
                     if (!e) return;
                     let { h: t, s: a } = (0, i.g8)(e);
                     return 'hsl('.concat(t, ', ').concat(a, '%, 20%)');
-                })(null == e ? void 0 : e.averageColor),
+                })(null == e || (window.DISABLE_PER_TRACK_COLORS?.() ?? false) ? void 0 : e.averageColor),
+                // for PulseSync: END ignore per-track colors when disabled in mod settings
             });
         },
         92847: (e, t, a) => {

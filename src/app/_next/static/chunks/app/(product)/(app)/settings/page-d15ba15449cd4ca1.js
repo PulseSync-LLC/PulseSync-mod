@@ -863,7 +863,10 @@
                         children: Object.values(h.f).map((e) => (0, i.jsx)(C.c, { id: e, label: g[e] }, e)),
                     });
                 });
-            var R = r(41994),
+            // for PulseSync: BEGIN import the tooltip for equalizer band values
+            var Tooltip = r(94398),
+                R = r(41994),
+                // for PulseSync: END import the tooltip for equalizer band values
                 T = r(88610),
                 v = r.n(T);
             let W = (e) => {
@@ -1010,20 +1013,36 @@
                                                                 h,
                                                             ),
                                                             r = Math.round(10 * e.value) / 10;
+                                                        // for PulseSync: BEGIN equalizer band value tooltip and mouse-wheel adjustment
                                                         return (0, i.jsx)(
-                                                            W,
+                                                            Tooltip.k,
                                                             {
-                                                                isDisabled: m,
-                                                                minValue: -12,
-                                                                maxValue: 12,
-                                                                value: e.value,
-                                                                label: t,
-                                                                onChange: E(e.key),
-                                                                'aria-label': h({ id: 'equalizer.slider-frequency-label' }, { label: t, value: r }),
-                                                                'data-test-id': c.Kq.equalizer.EQUALIZER_FREQUENCY_SLIDER,
+                                                                title: (r ?? 0).toFixed(1) + ' dB',
+                                                                children: (0, i.jsx)('div', {
+                                                                    onWheel: (evt) => {
+                                                                        if (m || !Number.isFinite(r) || !Number.isFinite(evt.deltaY)) return;
+                                                                        const value = Number((r - evt.deltaY / 1000).toFixed(1));
+                                                                        E(e.key)(Math.min(Math.max(value, -12), 12));
+                                                                    },
+                                                                    children: (0, i.jsx)(
+                                                                        W,
+                                                                        {
+                                                                            isDisabled: m,
+                                                                            minValue: -12,
+                                                                            maxValue: 12,
+                                                                            value: e.value,
+                                                                            label: t,
+                                                                            onChange: E(e.key),
+                                                                            'aria-label': h({ id: 'equalizer.slider-frequency-label' }, { label: t, value: r }),
+                                                                            'data-test-id': c.Kq.equalizer.EQUALIZER_FREQUENCY_SLIDER,
+                                                                        },
+                                                                        t,
+                                                                    ),
+                                                                }),
                                                             },
-                                                            t,
+                                                            e.key,
                                                         );
+                                                        // for PulseSync: END equalizer band value tooltip and mouse-wheel adjustment
                                                     }),
                                                 }),
                                             ],
@@ -3188,6 +3207,9 @@
                     (e.WebNextYaspSourceLimit = 'WebNextYaspSourceLimit'),
                     (e.WebNextWaveLikesAndShares = 'WebNextWaveLikesAndShares'),
                     (e.WebNextWaveLikesAndSharesNdaLabel = 'WebNextWaveLikesAndSharesNdaLabel'),
+                    // for PulseSync: BEGIN yellow play button experiment ID for mod settings
+                    (e.WebNextPlayerBarYellowButton = 'WebNextPlayerBarYellowButton'),
+                    // for PulseSync: END yellow play button experiment ID for mod settings
                     (e.WebNextNewWaveTab = 'WebNextNewWaveTab'),
                     (e.WebNextWavePauseState = 'WebNextWavePauseState'),
                     (e.WebNextNewWaveEntryPoint = 'WebNextNewWaveEntryPoint'),
