@@ -5404,6 +5404,63 @@
         99295: (e, t, a) => {
             'use strict';
             a.d(t, { SonataProvider: () => ny });
+            // for PulseSync: BEGIN report player state, actions, queue neighbors and volume to the desktop bridge
+            function getPulseSyncPlaybackCodec(entity) {
+                const source = entity?.mediaSourceData;
+                const trackId = entity?.data?.meta?.id;
+                const sourceTrackId = source?.data?.trackId;
+                if (source?.type !== 'downloadInfoSource' || trackId == null) return null;
+                if (sourceTrackId != null && String(sourceTrackId) !== String(trackId)) return null;
+                const codec = source.data?.codec;
+                return typeof codec === 'string' ? codec.trim().toUpperCase() || null : null;
+            }
+            // for PulseSync: BEGIN distinguish unloaded library from an explicit unlike
+            function getPulseSyncTrackLike(entity) {
+                const library = entity?.likeStore;
+                const id = entity?.data?.meta?.id;
+                if (id == null || !library || (library.tracks && library.tracks.revision == null)) return;
+                return library.isTrackLiked?.(id);
+            }
+            // for PulseSync: END distinguish unloaded library from an explicit unlike
+            function reportPulseSyncPlayerState(player) {
+                if (!player) return;
+                const state = player.state;
+                const queue = state.queueState;
+                const index = queue.index.value ?? 0;
+                const order = queue.order.value;
+                const entities = queue.entityList.value;
+                const entity = queue.currentEntity.value?.entity;
+                const track = entity?.data?.meta;
+                const actions = state.currentContext.value?.availableActions;
+                const previousIndex = index > 0 ? (order?.[index - 1] ?? index - 1) : null;
+                const nextIndex = index + 1 < (entities?.length ?? 0) ? (order?.[index + 1] ?? index + 1) : null;
+                window.musicDesktop?.player.reportState({
+                    status: state.playerState.status.value,
+                    isPlaying: state.playerState.status.value === D.MT.PLAYING,
+                    canMoveBackward: actions?.moveBackward?.value,
+                    canMoveForward: actions?.moveForward?.value,
+                    track,
+                    playbackCodec: getPulseSyncPlaybackCodec(entity),
+                    progress: state.playerState.progress.value,
+                    availableActions: {
+                        moveBackward: actions?.moveBackward?.value,
+                        moveForward: actions?.moveForward?.value,
+                        repeat: actions?.repeat?.value,
+                        shuffle: actions?.shuffle?.value,
+                        speed: actions?.speed?.value,
+                    },
+                    actionsStore: {
+                        repeat: queue.repeat.value,
+                        shuffle: queue.shuffle.value,
+                        isLiked: getPulseSyncTrackLike(entity),
+                        isDisliked: !!entity?.likeStore?.isTrackDisliked?.(track?.id),
+                    },
+                    previousTrack: previousIndex == null ? void 0 : entities?.[previousIndex]?.entity?.data?.meta,
+                    nextTrack: nextIndex == null ? void 0 : entities?.[nextIndex]?.entity?.data?.meta,
+                    volume: state.playerState.exponentVolume.value,
+                });
+            }
+            // for PulseSync: END report player state, actions, queue neighbors and volume to the desktop bridge
             var r,
                 i,
                 s,
@@ -17762,11 +17819,55 @@
                             S,
                         ]);
                     (((e) => {
-                        let t = (0, T.useCallback)(
-                            (t) => {
-                                switch (t) {
+                        // for PulseSync: BEGIN desktop player action handler and native track like/dislike actions
+                        const { sonataState } = (0, si.g)();
+                        const likeTrack = (0, T.useCallback)(
+                            async (action) => {
+                                if (!e || window.__pulseSyncPendingPlayerInstance !== e) return;
+                                const track = sonataState.entityMeta;
+                                const entity = e.state.queueState.currentEntity.value?.entity;
+                                const id = entity?.data?.meta?.id;
+                                if (id == null || track?.id == null || String(track.id) !== String(id)) return;
+                                if (action === 'TOGGLE_LIKE' || (action === 'LIKE' && !track.isLiked) || (action === 'LIKE_NONE' && track.isLiked)) {
+                                    await track.toggleLike?.();
+                                }
+                                if (window.__pulseSyncPendingPlayerInstance === e) reportPulseSyncPlayerState(e);
+                            },
+                            [e, sonataState],
+                        );
+                        const dislikeTrack = (0, T.useCallback)(
+                            async (action) => {
+                                if (!e || window.__pulseSyncPendingPlayerInstance !== e) return;
+                                const track = sonataState.entityMeta;
+                                const entity = e.state.queueState.currentEntity.value?.entity;
+                                const id = entity?.data?.meta?.id;
+                                if (id == null || track?.id == null || String(track.id) !== String(id)) return;
+                                const shouldToggle =
+                                    action === 'TOGGLE_DISLIKE' || (action === 'DISLIKE' && !track.isDisliked) || (action === 'DISLIKE_NONE' && track.isDisliked);
+                                if (shouldToggle) {
+                                    await track.toggleDislike?.();
+                                    if (window.__pulseSyncPendingPlayerInstance !== e) return;
+                                }
+                                reportPulseSyncPlayerState(e);
+                            },
+                            [e, sonataState],
+                        );
+                        const onAction = (0, T.useCallback)(
+                            (action, value) => {
+                                switch (action) {
+                                    // for PulseSync: BEGIN keep desktop play requests from pausing active playback
                                     case P.PLAY:
+                                        if (e && ![D.MT.PLAYING, D.MT.LOADING_MEDIA_SOURCE, D.MT.BUFFERING].includes(e.state.playerState.status.value)) e.togglePause();
+                                        break;
+                                    // for PulseSync: END keep desktop play requests from pausing active playback
+                                    // for PulseSync: BEGIN keep desktop pause requests from starting inactive playback
                                     case P.PAUSE:
+                                        if (e && [D.MT.PLAYING, D.MT.LOADING_MEDIA_SOURCE, D.MT.BUFFERING].includes(e.state.playerState.status.value)) e.togglePause();
+                                        break;
+                                    // for PulseSync: END keep desktop pause requests from starting inactive playback
+                                    // for PulseSync: BEGIN desktop toggle-play player action
+                                    case 'TOGGLE_PLAY':
+                                        // for PulseSync: END desktop toggle-play player action
                                         null == e || e.togglePause();
                                         break;
                                     case P.MOVE_BACKWARD:
@@ -17774,14 +17875,127 @@
                                         break;
                                     case P.MOVE_FORWARD:
                                         null == e || e.moveForward();
+                                        // for PulseSync: BEGIN desktop repeat, shuffle, like/dislike, volume and seek actions
+                                        break;
+                                    case 'REPEAT_NONE':
+                                        e?.setRepeatMode('none');
+                                        break;
+                                    case 'REPEAT_CONTEXT':
+                                        e?.setRepeatMode('context');
+                                        break;
+                                    case 'REPEAT_ONE':
+                                        e?.setRepeatMode('one');
+                                        break;
+                                    case 'TOGGLE_REPEAT': {
+                                        const current = e?.state?.queueState?.repeat?.value;
+                                        const mode =
+                                            current === 'none'
+                                                ? e?.state?.currentContext?.value?.contextData?.type === 'vibe'
+                                                    ? 'one'
+                                                    : 'context'
+                                                : current === 'context'
+                                                  ? 'one'
+                                                  : 'none';
+                                        e?.setRepeatMode(mode);
+                                        break;
+                                    }
+                                    case 'TOGGLE_SHUFFLE':
+                                        e?.toggleShuffle();
+                                        break;
+                                    case 'SHUFFLE':
+                                    case 'SHUFFLE_NONE':
+                                        e?.setShuffle(action === 'SHUFFLE');
+                                        break;
+                                    case 'TOGGLE_LIKE':
+                                    case 'LIKE':
+                                    case 'LIKE_NONE':
+                                        void likeTrack(action).catch((error) => console.error('PulseSync player like action failed', error));
+                                        break;
+                                    case 'TOGGLE_DISLIKE':
+                                    case 'DISLIKE':
+                                    case 'DISLIKE_NONE':
+                                        void dislikeTrack(action).catch((error) => console.error('PulseSync player dislike action failed', error));
+                                        break;
+                                    case 'INCREASE_VOLUME':
+                                        if (Number.isFinite(value)) e?.increaseExponentVolume(value);
+                                        break;
+                                    case 'DECREASE_VOLUME':
+                                        if (Number.isFinite(value)) e?.decreaseExponentVolume(value);
+                                        break;
+                                    case 'SET_VOLUME':
+                                        if (Number.isFinite(value)) e?.setExponentVolume(Math.min(Math.max(value, 0), 1));
+                                        break;
+                                    // for PulseSync: BEGIN apply mini-player volume actions to the current player volume
+                                    case 'ADJUST_VOLUME': {
+                                        const currentVolume = e?.state.playerState.exponentVolume.value;
+                                        if (Number.isFinite(currentVolume) && Number.isFinite(value)) {
+                                            e.setExponentVolume(Math.min(Math.max(currentVolume + value, 0), 1));
+                                        }
+                                        break;
+                                    }
+                                    case 'TOGGLE_MUTE': {
+                                        const currentVolume = e?.state.playerState.exponentVolume.value;
+                                        if (currentVolume > 0) {
+                                            x.set(sN.c.YmPlayerPrevVolume, currentVolume, { expires: 365 });
+                                            e.setExponentVolume(0);
+                                        } else if (currentVolume === 0) {
+                                            const previousVolume = x.get(sN.c.YmPlayerPrevVolume);
+                                            x.remove(sN.c.YmPlayerPrevVolume);
+                                            e.setExponentVolume(Number.isFinite(previousVolume) && previousVolume > 0 && previousVolume <= 1 ? previousVolume : 1);
+                                        }
+                                        break;
+                                    }
+                                    // for PulseSync: END apply mini-player volume actions to the current player volume
+                                    case 'SET_PROGRESS':
+                                        if (Number.isFinite(value)) e?.setProgress(Math.max(value, 0));
+                                    // for PulseSync: END desktop repeat, shuffle, like/dislike, volume and seek actions
                                 }
                             },
-                            [e],
+                            // for PulseSync: BEGIN refresh the desktop action handler when its dependencies change
+                            [e, likeTrack, dislikeTrack, x],
+                            // for PulseSync: END refresh the desktop action handler when its dependencies change
                         );
+                        // for PulseSync: END desktop player action handler and native track like/dislike actions
+                        // for PulseSync: BEGIN subscribe to desktop player actions
+                        (0, T.useEffect)(() => window.musicDesktop?.player.onAction(onAction), [onAction]);
+                        // for PulseSync: END subscribe to desktop player actions
+                        // for PulseSync WebHost: BEGIN expose native track like/dislike methods to addons
                         (0, T.useEffect)(() => {
-                            var e;
-                            return null == (e = window.musicDesktop) ? void 0 : e.player.onAction(t);
-                        }, [t]);
+                            let registeredApi;
+                            let previousMethods;
+                            const methods = {
+                                likeTrack: () => likeTrack('LIKE'),
+                                unlikeTrack: () => likeTrack('LIKE_NONE'),
+                                dislikeTrack: () => dislikeTrack('DISLIKE'),
+                                undislikeTrack: () => dislikeTrack('DISLIKE_NONE'),
+                            };
+                            const unregister = () => {
+                                if (!registeredApi) return;
+                                for (const key of Object.keys(methods)) {
+                                    if (registeredApi[key] !== methods[key]) continue;
+                                    if (previousMethods[key] === undefined) delete registeredApi[key];
+                                    else registeredApi[key] = previousMethods[key];
+                                }
+                                registeredApi = undefined;
+                                previousMethods = undefined;
+                            };
+                            const register = () => {
+                                const api = window.pulsesyncApi;
+                                if (registeredApi === api) return;
+                                unregister();
+                                if (!api) return;
+                                registeredApi = api;
+                                previousMethods = Object.fromEntries(Object.keys(methods).map((key) => [key, api[key]]));
+                                Object.assign(api, methods);
+                            };
+                            document.addEventListener('pulsesync:runtime-ready', register);
+                            register();
+                            return () => {
+                                document.removeEventListener('pulsesync:runtime-ready', register);
+                                unregister();
+                            };
+                        }, [likeTrack, dislikeTrack]);
+                        // for PulseSync WebHost: END expose native track like/dislike methods to addons
                     })(ec),
                         ((e) => {
                             let {
@@ -17954,7 +18168,8 @@
                                                     let e,
                                                         a = n.getYaspAudioElement();
                                                     ((e = window.Worker ? new tg() : new tf()),
-                                                        V
+                                                        // for PulseSync: BEGIN register two audio players for gapless handoffs independently of crossfade
+                                                        V || pulseSyncCanRetainAudioPreloads()
                                                             ? ec.registerMediaPlayer({
                                                                   mediaPlayerParams: {
                                                                       mediaPlayerType: 'crossMediaPlayer',
@@ -17963,7 +18178,7 @@
                                                                       contentType: G.e.AUDIO,
                                                                       core: new t({ yaspAudioElement: a, yaspTelemetry: ed }),
                                                                       additionalCore: new t({ yaspAudioElement: a, yaspTelemetry: ed }),
-                                                                      config: { useVolumeForAudioEffect: !Z },
+                                                                      config: { useVolumeForAudioEffect: !Z, useGapless: true, useCrossfade: V },
                                                                       variables: {
                                                                           get enableDebugLogging() {
                                                                               return !!W && !!x.get(sN.c.EnableCrossfadeDebugMode);
@@ -17980,6 +18195,7 @@
                                                                       contentType: G.e.AUDIO,
                                                                   },
                                                               }),
+                                                        // for PulseSync: END register two audio players for gapless handoffs independently of crossfade
                                                         ec.registerMediaPlayer({
                                                             mediaPlayerParams: {
                                                                 core: new t({ yaspAudioElement: a }),
@@ -18079,45 +18295,105 @@
                                 });
                         }, [ea, O.player, n, b, g, el, eu, f, Q, ei, en, ec, u, v.hasPlus]),
                         ((e) => {
-                            let { sonata: t } = e,
-                                a = (0, so.c)((e) => {
-                                    var t;
-                                    let { isPlaying: a, canMoveBackward: r, canMoveForward: i } = e;
-                                    null == (t = window.musicDesktop) || t.player.reportState({ isPlaying: a, canMoveBackward: r, canMoveForward: i });
-                                });
+                            // for PulseSync: BEGIN access the player instance for desktop state reporting
+                            const { sonata: t } = e;
+                            // for PulseSync: END access the player instance for desktop state reporting
+                            // for PulseSync: BEGIN bind desktop state-reporting subscriptions to the player instance
                             (0, T.useEffect)(() => {
-                                let e,
-                                    r,
-                                    i =
-                                        null == t
-                                            ? void 0
-                                            : t.state.playerState.status.onChange((e) => {
-                                                  e && a({ isPlaying: e === D.MT.PLAYING });
-                                              }),
-                                    s =
-                                        null == t
-                                            ? void 0
-                                            : t.state.currentContext.onChange(() => {
-                                                  var i, s;
-                                                  (null == e || e(),
-                                                      null == r || r(),
-                                                      (e =
-                                                          null == t || null == (i = t.state.currentContext.value)
-                                                              ? void 0
-                                                              : i.availableActions.moveBackward.onChange((e) => {
-                                                                    a({ canMoveBackward: !!e });
-                                                                })),
-                                                      (r =
-                                                          null == t || null == (s = t.state.currentContext.value)
-                                                              ? void 0
-                                                              : s.availableActions.moveForward.onChange((e) => {
-                                                                    a({ canMoveForward: !!e });
-                                                                })));
-                                              });
-                                return () => {
-                                    (null == i || i(), null == s || s(), null == e || e(), null == r || r());
+                                // for PulseSync: BEGIN subscribe to player and queue changes for desktop state reporting
+                                if (!t) return;
+                                let active = true;
+                                const report = () => {
+                                    if (active) reportPulseSyncPlayerState(t);
                                 };
-                            }, [a, null == t ? void 0 : t.state.currentContext, null == t ? void 0 : t.state.playerState.status]);
+                                const cleanups = [];
+                                let actionCleanups = [];
+                                const subscribe = (observable, listener = report, disposers = cleanups) => {
+                                    if (!observable) return;
+                                    const cleanup = observable.onChange(listener, { skipFirstChange: observable.value !== undefined });
+                                    if (typeof cleanup === 'function') disposers.push(cleanup);
+                                };
+                                const bindActions = () => {
+                                    actionCleanups.forEach((cleanup) => cleanup());
+                                    actionCleanups = [];
+                                    const actions = t.state.currentContext.value?.availableActions;
+                                    for (const key of ['moveBackward', 'moveForward', 'repeat', 'shuffle', 'speed']) subscribe(actions?.[key], report, actionCleanups);
+                                    report();
+                                };
+                                for (const observable of [
+                                    t.state.playerState.status,
+                                    t.state.playerState.exponentVolume,
+                                    t.state.queueState.currentEntity,
+                                    t.state.queueState.entityList,
+                                    t.state.queueState.index,
+                                    t.state.queueState.order,
+                                    t.state.queueState.repeat,
+                                    t.state.queueState.shuffle,
+                                ])
+                                    subscribe(observable);
+                                // for PulseSync: BEGIN report library likes independently of playback status
+                                let disposeLike;
+                                const observeLike = () => {
+                                    disposeLike?.();
+                                    const entity = t.state.queueState.currentEntity.value?.entity;
+                                    disposeLike = entity ? (0, sE.mJ)(() => [getPulseSyncTrackLike(entity), entity.isDisliked], report) : undefined;
+                                };
+                                subscribe(t.state.queueState.currentEntity, observeLike);
+                                observeLike();
+                                cleanups.push(() => disposeLike?.());
+                                // for PulseSync: END report library likes independently of playback status
+                                subscribe(t.state.playerState.event, () => {
+                                    const event = t.state.playerState.event.value;
+                                    if (event === 'SET_PROGRESS' || event === D.Iu.SET_PROGRESS) report();
+                                });
+                                // for PulseSync: END subscribe to player and queue changes for desktop state reporting
+                                // for PulseSync WebHost: BEGIN handle desktop current-track requests and expose the player instance to addons
+                                subscribe(t.state.currentContext, bindActions);
+                                const unsubscribeCurrentTrack = window.musicDesktop?.pulsesync.player.onCurrentTrackRequest?.(report);
+                                if (typeof unsubscribeCurrentTrack === 'function') cleanups.push(unsubscribeCurrentTrack);
+                                window.__pulseSyncPendingPlayerInstance = t;
+                                window.pulsesyncApi?.setPlayerInstance?.(t);
+                                bindActions();
+                                // for PulseSync WebHost: END handle desktop current-track requests and expose the player instance to addons
+                                // for PulseSync: BEGIN report source metadata that arrives after the current track notification
+                                let sourceMetadataTimer;
+                                const refreshSourceMetadata = () => {
+                                    clearInterval(sourceMetadataTimer);
+                                    const entity = t.state.queueState.currentEntity.value?.entity;
+                                    if (!entity) return;
+                                    let sourceCodec = getPulseSyncPlaybackCodec(entity);
+                                    if (sourceCodec && t.state.playerState.status.value !== D.MT.LOADING_MEDIA_SOURCE) return;
+                                    let attempts = 50;
+                                    const timer = setInterval(() => {
+                                        if (!active || entity !== t.state.queueState.currentEntity.value?.entity) {
+                                            clearInterval(timer);
+                                            return;
+                                        }
+                                        const codec = getPulseSyncPlaybackCodec(entity);
+                                        if (codec !== sourceCodec) {
+                                            sourceCodec = codec;
+                                            report();
+                                        }
+                                        if (--attempts === 0 || (sourceCodec && t.state.playerState.status.value !== D.MT.LOADING_MEDIA_SOURCE)) clearInterval(timer);
+                                    }, 200);
+                                    sourceMetadataTimer = timer;
+                                };
+                                subscribe(t.state.queueState.currentEntity, refreshSourceMetadata);
+                                subscribe(t.state.playerState.status, refreshSourceMetadata);
+                                refreshSourceMetadata();
+                                cleanups.push(() => clearInterval(sourceMetadataTimer));
+                                // for PulseSync: END report source metadata that arrives after the current track notification
+                                return () => {
+                                    // for PulseSync WebHost: BEGIN clean up desktop state subscriptions and the exposed addon player instance
+                                    active = false;
+                                    cleanups.forEach((cleanup) => cleanup());
+                                    actionCleanups.forEach((cleanup) => cleanup());
+                                    if (window.__pulseSyncPendingPlayerInstance === t) delete window.__pulseSyncPendingPlayerInstance;
+                                    if (window.pulsesyncApi?.playerInstance === t) window.pulsesyncApi.playerInstance = null;
+                                    // for PulseSync WebHost: END clean up desktop state subscriptions and the exposed addon player instance
+                                };
+                            }, [t]);
+                            // for PulseSync: END bind desktop state-reporting subscriptions to the player instance
                         })({ sonata: ec }),
                         ((e) => {
                             let { sonata: t } = e,
