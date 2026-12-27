@@ -1129,6 +1129,9 @@
         },
         26076: (e, t, a) => {
             'use strict';
+            // for PulseSync: BEGIN reuse the remote-control status location in fullscreen content
+            const pulseSyncControlStatus = a(9958930);
+            // for PulseSync: END reuse the remote-control status location in fullscreen content
             (a.r(t), a.d(t, { ProductLayoutClientOnlyModalsContent: () => d0 }));
             var i,
                 l,
@@ -1384,6 +1387,25 @@
                 ef = a(85614),
                 eT = a(94770),
                 eN = a.n(eT);
+            // for PulseSync: BEGIN observe lyrics preferences while their controls are mounted
+            const usePulseSyncLyricsPreference = (key) => {
+                const [enabled, setEnabled] = (0, b.useState)(() => {
+                    try {
+                        return window.nativeSettings?.get?.(key) !== !1;
+                    } catch {
+                        return !0;
+                    }
+                });
+                (0, b.useEffect)(
+                    () =>
+                        window.musicDesktop?.pulsesync?.settings?.onChange?.((changedKey, value) => {
+                            if (changedKey === key) setEnabled(value !== !1);
+                        }),
+                    [key],
+                );
+                return enabled;
+            };
+            // for PulseSync: END observe lyrics preferences while their controls are mounted
             let ej = (e) => {
                 let { lyrics: t, authors: a, source: i, isShimmerVisible: l, isShimmerActive: s } = e,
                     { formatMessage: n } = (0, K.A)();
@@ -1433,25 +1455,36 @@
                     });
                 },
                 eP = (0, h.PA)((e) => {
-                    var t, a, i, l;
+                    var l;
                     let { track: s } = e,
                         { formatMessage: n } = (0, K.A)(),
-                        { notify: r } = (0, en.l)(),
+                        // for PulseSync: BEGIN share plain-text lyrics error handling with the modal
                         { track: o, trackLyrics: c } = (0, N.g)(),
+                        // for PulseSync: END share plain-text lyrics error handling with the modal
                         { state: d, setState: u } = (0, eg.e)(!1),
-                        _ = c.currentTrackId !== (null == (t = o.meta) ? void 0 : t.id),
-                        m = o.isOpened && o.isResolved && (null == (a = o.meta) ? void 0 : a.isLyricsAvailable);
-                    ((0, b.useEffect)(() => {
-                        var e;
-                        (null == (e = o.meta) ? void 0 : e.id) && m && _ && c.getLyrics(o.meta.id);
-                    }, [_, m, c, null == (i = o.meta) ? void 0 : i.id]),
-                        c.shouldShowErrorNotification &&
-                            (r((0, C.jsx)(er.h, { error: n({ id: 'error-messages.error-during-action' }) }), { containerId: es.u.ERROR }), c.resetShouldShowError()));
+                        // for PulseSync: BEGIN track identity and availability for plain-text lyrics fallback
+                        trackId = s?.id,
+                        isCurrentTrack = !!trackId && String(c.currentTrackId) === String(trackId),
+                        nativeAvailable = s?.isLyricsAvailable,
+                        canLoad = o.isOpened && o.isResolved && !!trackId && !c.modal.isOpened && (nativeAvailable || s.isAvailable !== !1);
+                    // for PulseSync: END track identity and availability for plain-text lyrics fallback
+                    // for PulseSync: BEGIN load native or fallback plain-text lyrics for resolved track metadata
+                    (0, b.useEffect)(() => {
+                        if (!canLoad || !o.isOpened || !o.isResolved || String(o.meta?.id) !== String(trackId) || c.modal.isOpened) return;
+                        if (String(c.currentTrackId) === String(trackId) && (c.isLoading || c.isResolved || c.isRejected)) return;
+                        c.setTrack(s);
+                        void c.getLyrics(trackId);
+                    }, [canLoad, isCurrentTrack, c.isLoading, c.isResolved, c.isRejected, c, o, s, trackId]);
+                    // for PulseSync: END load native or fallback plain-text lyrics for resolved track metadata
                     let p = (0, A.c)((e) => {
                         (u(e), e && s && c.sendViews({ trackId: s.id, albumId: s.albumId }));
                     });
-                    return _ || c.isShimmerVisible || !c.lyrics || o.isShimmerVisible
-                        ? (0, C.jsx)(eM, { isShimmerActive: c.isLoading || o.isLoading })
+                    // for PulseSync: BEGIN show loading state only until plain-text lyrics are available
+                    if (o.isShimmerVisible || (canLoad && (!isCurrentTrack || c.isLoading)))
+                        return (0, C.jsx)(eM, { isShimmerActive: c.isLoading || o.isLoading });
+                    const hasLyrics = isCurrentTrack && c.isResolved && !!c.lyrics?.trim();
+                    return !hasLyrics
+                        ? null
                         : (0, C.jsxs)('div', {
                               className: eS().root,
                               'data-test-id': Y.Xk.track.TRACK_PAGE_LYRICS,
@@ -1493,6 +1526,7 @@
                                   }),
                               ],
                           });
+                    // for PulseSync: END show loading state only until plain-text lyrics are available
                 });
             var ew = a(18593),
                 eO = a(40512),
@@ -1732,7 +1766,7 @@
                           : null;
                 }),
                 tr = (0, h.PA)(() => {
-                    var e, t, a, i, l, s, n;
+                    var e, t, a, i, l, n;
                     let { formatMessage: r } = (0, K.A)(),
                         { notify: o } = (0, en.l)(),
                         {
@@ -1740,6 +1774,9 @@
                             track: d,
                             albumCPA: { isPlusCPAPlayerBarEnabled: u },
                         } = (0, N.g)(),
+                        // for PulseSync: BEGIN observe the track lyrics fallback preference
+                        lrclibEnabled = usePulseSyncLyricsPreference('modSettings.lrclib.useText'),
+                        // for PulseSync: END observe the track lyrics fallback preference
                         _ = u(
                             null == (t = d.meta) || null == (e = t.mainAlbum) ? void 0 : e.id,
                             null == (i = d.meta) || null == (a = i.mainAlbum) ? void 0 : a.isNonMusic,
@@ -1779,7 +1816,11 @@
                                     'data-test-id': Y.Xk.track.TRACK_PAGE_CONTENT,
                                     children: [
                                         (0, C.jsx)(ey, { onModalClose: p }),
-                                        (null == (s = d.meta) ? void 0 : s.isLyricsAvailable) && (0, C.jsx)(eP, { track: d.meta }, d.meta.id),
+                                        // for PulseSync: BEGIN show the track lyrics section when LRCLIB fallback is enabled
+                                        d.meta &&
+                                            (d.meta.isLyricsAvailable || (lrclibEnabled && d.meta.isAvailable !== !1)) &&
+                                            (0, C.jsx)(eP, { track: d.meta }, d.meta.id),
+                                        // for PulseSync: END show the track lyrics section when LRCLIB fallback is enabled
                                         m &&
                                             d.similarTracks &&
                                             (0, C.jsx)(ez, {
@@ -2233,6 +2274,10 @@
             });
             var tI = a(71880),
                 tE = a.n(tI);
+            // for PulseSync: BEGIN observe plain-text lyrics requests across both views
+            const pulseSyncLyricsReaction = a(96706).mJ;
+            const getPulseSyncLyricsTrackId = (track, lrclibEnabled) => (track && (track.isLyricsAvailable || lrclibEnabled) ? track.id : void 0);
+            // for PulseSync: END observe plain-text lyrics requests across both views
             let tM = (0, h.PA)(() => {
                 var e;
                 let { formatMessage: t } = (0, K.A)(),
@@ -2240,19 +2285,63 @@
                     { contentRef: i } = (0, T.g)(),
                     {
                         trackLyrics: l,
+                        // for PulseSync: BEGIN identify the active track page for shared lyrics requests
+                        track: trackPage,
+                        // for PulseSync: END identify the active track page for shared lyrics requests
                         settings: { isMobile: s },
                         fullscreenPlayer: n,
                     } = (0, N.g)(),
                     { modal: r, track: o } = l,
                     c = null == o ? void 0 : o.explicitDisclaimer,
-                    d = (null == o ? void 0 : o.isLyricsAvailable) ? o.id : void 0,
+                    // for PulseSync: BEGIN load modal lyrics when LRCLIB fallback is enabled
+                    lrclibEnabled = usePulseSyncLyricsPreference('modSettings.lrclib.useText'),
+                    d = getPulseSyncLyricsTrackId(o, lrclibEnabled),
+                    // for PulseSync: END load modal lyrics when LRCLIB fallback is enabled
                     u = l.isResolved && l.currentTrackId === d;
-                ((0, b.useEffect)(() => {
-                    d && r.isOpened && l.getLyrics(d);
-                }, [d, l, r.isOpened]),
-                    (0, b.useEffect)(() => {
-                        r.isOpened && d && u && l.sendViews({ trackId: d, albumId: null == o ? void 0 : o.albumId });
-                    }, [d, null == o ? void 0 : o.albumId, u, l, r.isOpened]));
+                // for PulseSync: BEGIN consume each current plain-text lyrics failure once
+                const reportLyricsError = (0, A.c)(() =>
+                    a((0, C.jsx)(er.h, { error: t({ id: 'error-messages.error-during-action' }) }), { containerId: es.u.ERROR }),
+                );
+                (0, b.useEffect)(() => {
+                    let pageRequestToken;
+                    const isActivePage = (id) => trackPage.isOpened && trackPage.isResolved && String(trackPage.meta?.id) === String(id);
+                    return pulseSyncLyricsReaction(
+                        () => ({
+                            token: l.requestToken,
+                            id: l.currentTrackId,
+                            requested: getPulseSyncLyricsTrackId(l.track, lrclibEnabled),
+                            pending: l.isLoading,
+                            failed: l.shouldShowErrorNotification,
+                            opened: r.isOpened,
+                        }),
+                        (state, previous) => {
+                            if (state.pending && state.token !== previous?.token)
+                                pageRequestToken = !state.opened && isActivePage(state.id) ? state.token : null;
+                            // for PulseSync: BEGIN suppress expected lyrics-unavailable errors in the modal
+                            if (state.failed) {
+                                // The provider closes the modal in the same action that rejects the request.
+                                const current =
+                                    previous?.pending &&
+                                    previous.token === state.token &&
+                                    state.id != null &&
+                                    String(previous.id) === String(state.id) &&
+                                    String(l.trackId) === String(state.id) &&
+                                    String(l.track?.id) === String(state.id);
+                                const fromModal = previous?.opened && previous.requested != null && String(previous.requested) === String(state.id);
+                                const fromPage = pageRequestToken === state.token && isActivePage(state.id);
+                                l.resetShouldShowError();
+                                if (current && (fromModal || fromPage)) reportLyricsError();
+                            }
+                            // for PulseSync: END suppress expected lyrics-unavailable errors in the modal
+                            if (state.opened && state.requested && (!previous?.opened || previous.requested !== state.requested)) void l.getLyrics(state.requested);
+                        },
+                        { fireImmediately: !0 },
+                    );
+                }, [l, r, lrclibEnabled, trackPage, reportLyricsError]);
+                (0, b.useEffect)(() => {
+                    r.isOpened && d && u && l.sendViews({ trackId: d, albumId: null == o ? void 0 : o.albumId });
+                }, [d, null == o ? void 0 : o.albumId, u, l, r.isOpened]);
+                // for PulseSync: END consume each current plain-text lyrics failure once
                 let _ = (0, b.useCallback)(
                     (e) => {
                         var t;
@@ -2260,7 +2349,6 @@
                     },
                     [r],
                 );
-                l.isRejected && l.modal.isOpened && a((0, C.jsx)(er.h, { error: t({ id: 'error-messages.error-during-action' }) }), { containerId: es.u.ERROR });
                 let m = (0, b.useMemo)(() => {
                     if (o)
                         return (0, C.jsxs)('span', {
@@ -2298,13 +2386,18 @@
                     children: (0, C.jsx)('div', {
                         className: tE().content,
                         'data-test-id': Y.e8.content.TRACK_LYRICS_TEXT,
-                        children: (0, C.jsx)(ej, {
-                            lyrics: l.lyrics,
-                            authors: l.writersNames,
-                            source: null == (e = l.major) ? void 0 : e.prettyName,
-                            isShimmerVisible: !u,
-                            isShimmerActive: l.isLoading,
-                        }),
+                        // for PulseSync: BEGIN only show the requested lyrics in the modal
+                        children:
+                            d &&
+                            !(l.isRejected && l.currentTrackId === d) &&
+                            (0, C.jsx)(ej, {
+                                lyrics: l.lyrics,
+                                authors: l.writersNames,
+                                source: null == (e = l.major) ? void 0 : e.prettyName,
+                                isShimmerVisible: !u,
+                                isShimmerActive: l.isLoading,
+                            }),
+                        // for PulseSync: END only show the requested lyrics in the modal
                     }),
                 });
             });
@@ -5735,8 +5828,28 @@
             var ny = a(37076),
                 ng = a.n(ny);
             let nb = (e) => {
-                let { className: t, text: a } = e;
-                return (0, C.jsx)('span', { className: (0, ek.$)(ng().root, t), children: a });
+                // for PulseSync: BEGIN render timed word opacity for synchronized lyrics
+                let { className: t, text: a, words, progressPosition, isActive } = e;
+                const className = (0, ek.$)(ng().root, t);
+                if (!isActive || !Array.isArray(words) || !words.length) return (0, C.jsx)('span', { className, children: a });
+                return (0, C.jsx)('span', {
+                    className,
+                    children: words.map((word, index) => {
+                        const { fromSec, toSec, text } = word;
+                        const end = typeof toSec === 'number' && toSec > fromSec ? toSec : fromSec;
+                        const progress = progressPosition < fromSec ? 0 : progressPosition >= end ? 1 : (progressPosition - fromSec) / (end - fromSec);
+                        return (0, C.jsx)(
+                            'span',
+                            {
+                                className: 'PulseSyncWordLyrics_word',
+                                style: { opacity: 0.35 + 0.65 * Math.max(0, Math.min(1, progress)) },
+                                children: text,
+                            },
+                            `${fromSec}:${toSec}:${index}`,
+                        );
+                    }),
+                });
+                // for PulseSync: END render timed word opacity for synchronized lyrics
             };
             var nA = a(68164),
                 nf = a.n(nA);
@@ -5761,6 +5874,9 @@
                         [l, n, s, r],
                     ),
                     u = c.getActiveLineIndex(l);
+                // for PulseSync: BEGIN read and subscribe to the word-sync lyrics preference
+                const pulseSyncWordSyncEnabled = usePulseSyncLyricsPreference('modSettings.lrclib.useWordSync');
+                // for PulseSync: END read and subscribe to the word-sync lyrics preference
                 return (
                     ((e) => {
                         let t = (0, b.useRef)(0),
@@ -5777,6 +5893,9 @@
                     })(u),
                     (0, b.useEffect)(() => {
                         if (!s) {
+                            // for PulseSync: BEGIN update the synchronized lyrics scroll state
+                            o.update();
+                            // for PulseSync: END update the synchronized lyrics scroll state
                             if (((i === np.INTRO || i === np.PREPARE) && o.slideTo(0), i === np.OUTRO)) {
                                 var e;
                                 o.slideTo(Number(null == (e = c.lines) ? void 0 : e.length));
@@ -5797,7 +5916,14 @@
                                           [nf().line_active]: t === u && !s,
                                       }),
                                       'data-test-id': Y.e8.player.SYNC_LYRICS_LINE,
-                                      children: (0, C.jsx)(nb, { text: e.text }),
+                                      // for PulseSync: BEGIN pass word timing and active-line state to lyric rendering
+                                      children: (0, C.jsx)(nb, {
+                                          text: e.text,
+                                          words: e.words,
+                                          progressPosition: l,
+                                          isActive: pulseSyncWordSyncEnabled && t === u && !s,
+                                      }),
+                                      // for PulseSync: END pass word timing and active-line state to lyric rendering
                                   },
                                   e.key,
                               );
@@ -5805,6 +5931,66 @@
                 );
             });
             nT.displayName = 'SwiperSlide';
+            // for PulseSync: BEGIN include cached fallback results in synchronized lyrics availability
+            const hasPulseSyncLyrics = (track, syncLyrics) =>
+                !!(
+                    track?.isSyncLyricsAvailable ||
+                    track?.isSyncLyricsAvailableWithOfflineFeature ||
+                    track?.hasSyncLyrics ||
+                    (track?.id && syncLyrics.hasLyricsForTrack(track.id))
+                );
+            // for PulseSync: END include cached fallback results in synchronized lyrics availability
+            // for PulseSync: BEGIN synchronize lyrics while either fullscreen layout is open
+            const PulseSyncFullscreenLyrics = (0, h.PA)(() => {
+                // for PulseSync: BEGIN access the player runtime for next-track lyrics prefetch
+                const sonataRuntimeState = (0, aI.e)();
+                // for PulseSync: END access the player runtime for next-track lyrics prefetch
+                // for PulseSync: BEGIN access synchronized lyrics auto-hide and restore actions
+                const { sonataState, fullscreenPlayer } = (0, N.g)(),
+                    { syncLyrics } = fullscreenPlayer,
+                    track = sonataState.entityMeta,
+                    trackId = track?.id,
+                    lrclibEnabled = usePulseSyncLyricsPreference('modSettings.lrclib.useText'),
+                    available = hasPulseSyncLyrics(track, syncLyrics),
+                    eligible = !!trackId && !track.isNonMusic && (available || lrclibEnabled || track.trackSource === 'UGC'),
+                    isActive = (0, b.useCallback)(
+                        () => !!trackId && fullscreenPlayer.isOpened && String(sonataState.entityMeta?.id) === String(trackId),
+                        [trackId, fullscreenPlayer, sonataState],
+                    );
+                // for PulseSync: END access synchronized lyrics auto-hide and restore actions
+                // for PulseSync: BEGIN load, prefetch and auto-hide synchronized lyrics per track
+                (0, b.useEffect)(() => {
+                    if (!eligible || !isActive()) return;
+                    if (String(syncLyrics.currentTrackId) === String(trackId) && (syncLyrics.isLoading || (syncLyrics.isResolved && syncLyrics.lines?.length)))
+                        return;
+                    void syncLyrics.getData(trackId);
+                }, [trackId, eligible, available, lrclibEnabled, isActive, syncLyrics]);
+                (0, b.useEffect)(() => {
+                    if (lrclibEnabled && sonataRuntimeState && isActive()) void syncLyrics.prefetchNextTrack(sonataRuntimeState);
+                }, [isActive, lrclibEnabled, sonataRuntimeState, syncLyrics]);
+                // for PulseSync: BEGIN restore synchronized lyrics when a new track has valid lyrics
+                (0, b.useEffect)(() => {
+                    if (!isActive() || String(syncLyrics.currentTrackId) !== String(trackId) || syncLyrics.isLoadingForTrack(trackId)) return;
+                    if (syncLyrics.isRejected || syncLyrics.hasInvalidLyrics) fullscreenPlayer.autoHideSyncLyrics(trackId);
+                    else if (fullscreenPlayer.shouldRestoreSyncLyrics && syncLyrics.isResolved && syncLyrics.lines?.length)
+                        fullscreenPlayer.restoreSyncLyricsForTrack(trackId);
+                }, [
+                    trackId,
+                    isActive,
+                    fullscreenPlayer,
+                    syncLyrics,
+                    syncLyrics.currentTrackId,
+                    syncLyrics.isLoading,
+                    syncLyrics.isRejected,
+                    syncLyrics.hasInvalidLyrics,
+                    syncLyrics.isResolved,
+                    syncLyrics.lines?.length,
+                ]);
+                // for PulseSync: END restore synchronized lyrics when a new track has valid lyrics
+                // for PulseSync: END load, prefetch and auto-hide synchronized lyrics per track
+                return null;
+            });
+            // for PulseSync: END synchronize lyrics while either fullscreen layout is open
             let nN = { forceToAxis: !0 },
                 nj = (0, h.PA)(() => {
                     let {
@@ -5933,17 +6119,23 @@
                         r = (0, b.useRef)(null),
                         {
                             sonataState: { entityMeta: o },
-                            fullscreenPlayer: { syncLyrics: c, hideSyncLyrics: d },
+                            // for PulseSync: BEGIN access the synchronized lyrics model
+                            fullscreenPlayer: { syncLyrics: c },
+                            // for PulseSync: END access the synchronized lyrics model
                         } = (0, N.g)(),
-                        u = (null == o ? void 0 : o.isSyncLyricsAvailable) ? o.id : void 0,
-                        _ = c.isResolved && c.currentTrackId === u;
-                    (0, b.useEffect)(() => {
-                        u && c.currentTrackId !== u && c.getData(u);
-                    }, [u, c]);
-                    let m = (0, b.useMemo)(
-                            () => (_ ? (0, C.jsx)(nj, {}) : ((c.isRejected || c.hasInvalidLyrics) && d(), (0, C.jsx)(nd, { className: n }))),
-                            [_, c.isRejected, c.hasInvalidLyrics, c.setInvisible, n],
+                        // for PulseSync: BEGIN render only synchronized lyrics resolved for the current track
+                        trackId = o?.id,
+                        isCurrentTrack = !!trackId && String(c.currentTrackId) === String(trackId),
+                        hasDisplayedLyrics = isCurrentTrack && c.isResolved && !!c.lines?.length,
+                        m = (0, b.useMemo)(
+                            () => {
+                                if (hasDisplayedLyrics) return (0, C.jsx)(nj, {}, String(trackId));
+                                if (isCurrentTrack && !c.isLoadingForTrack(trackId) && (c.isRejected || c.hasInvalidLyrics)) return null;
+                                return (0, C.jsx)(nd, { className: n });
+                            },
+                            [trackId, isCurrentTrack, hasDisplayedLyrics, c.isLoading, c.isRejected, c.hasInvalidLyrics, n, c],
                         ),
+                        // for PulseSync: END render only synchronized lyrics resolved for the current track
                         p = (0, b.useMemo)(() => ({ counterClassName: a, scrollerClassName: l, footerClassName: i }), [a, i, l]);
                     return (0, C.jsx)(ns.Provider, {
                         value: p,
@@ -6044,7 +6236,13 @@
             let nH = (0, h.PA)(() => {
                 var e;
                 let [t, a] = (0, b.useState)(!1),
-                    { sonataState: i, user: l } = (0, N.g)(),
+                    // for PulseSync: BEGIN access the synchronized lyrics model for the desktop button
+                    {
+                        sonataState: i,
+                        user: l,
+                        fullscreenPlayer: { syncLyrics },
+                    } = (0, N.g)(),
+                    // for PulseSync: END access the synchronized lyrics model for the desktop button
                     { entityMeta: s } = i,
                     { handleDebouncedToggle: n } = (0, sc.F)({ delay: 1500, throttleTimeout: 300 }),
                     r = i.canSpeed && ((null == s ? void 0 : s.supportsSpeedControl) || (null == s || null == (e = s.mainAlbum) ? void 0 : e.isNonMusic)),
@@ -6067,8 +6265,10 @@
                                 'data-test-id': Y.e8.player.FULLSCREEN_PLAYER_CONTEXT_MENU_BUTTON,
                             });
                     }),
+                    // for PulseSync: BEGIN refresh synchronized lyrics availability when model state changes
+                    syncLyricsAvailable = hasPulseSyncLyrics(s, syncLyrics),
                     u = (0, b.useMemo)(() => {
-                        if (null == s ? void 0 : s.isSyncLyricsAvailable)
+                        if (syncLyricsAvailable)
                             return (0, C.jsx)(nF, {
                                 className: nV().syncLyricsButton,
                                 iconSize: 'm',
@@ -6077,7 +6277,8 @@
                                 color: 'secondary',
                                 disabled: !l.isAuthorized,
                             });
-                    }, [null == s ? void 0 : s.isSyncLyricsAvailable, l.isAuthorized]);
+                    }, [syncLyricsAvailable, l.isAuthorized]);
+                // for PulseSync: END refresh synchronized lyrics availability when model state changes
                 return (
                     (0, b.useEffect)(
                         () => (
@@ -6257,6 +6458,9 @@
                                     }),
                                     'data-test-id': Y.e8.player.FULLSCREEN_PLAYER_FULLSCREEN_CONTENT,
                                     children: [
+                                        // for PulseSync: BEGIN show room or remote-device text in the existing fullscreen status position
+                                        (0, C.jsx)(pulseSyncControlStatus.S, { fullscreen: true }),
+                                        // for PulseSync: END show room or remote-device text in the existing fullscreen status position
                                         (0, C.jsx)(nq, {
                                             className: (0, ek.$)(n$().poster, n$().important),
                                             coverUri: null == i ? void 0 : i.coverUri,
@@ -6352,12 +6556,14 @@
                 n8 = a(68039),
                 n5 = a(58292);
             let n7 = (0, h.PA)((e) => {
-                var t, a;
+                var t;
                 let { className: i, onSyncLyricsButtonClick: l } = e,
                     {
                         sonataState: s,
                         settings: { isLandscape: n },
-                        fullscreenPlayer: { isSyncLyricsMode: r },
+                        // for PulseSync: BEGIN access the synchronized lyrics model in fullscreen player controls
+                        fullscreenPlayer: { isSyncLyricsMode: r, syncLyrics },
+                        // for PulseSync: END access the synchronized lyrics model in fullscreen player controls
                         user: { hasPlus: o },
                     } = (0, N.g)(),
                     { formatMessage: c } = (0, K.A)(),
@@ -6375,8 +6581,11 @@
                     f = (0, A.c)(() => {
                         _(s);
                     }),
+                    // for PulseSync: BEGIN refresh the fullscreen lyrics button when fallback results change
+                    // for PulseSync: BEGIN check fallback lyrics availability for the fullscreen lyrics button
+                    syncLyricsAvailable = hasPulseSyncLyrics(p, syncLyrics),
+                    // for PulseSync: END check fallback lyrics availability for the fullscreen lyrics button
                     T = (0, b.useMemo)(() => {
-                        var e;
                         if (h) return;
                         let t = ''.concat(c({ id: 'interface-actions.open-sync-lyrics' }), ' ').concat(c({ id: 'warning-messages.can-break-accessibility' }));
                         return (0, C.jsx)(q.t, {
@@ -6384,14 +6593,17 @@
                             radius: 'round',
                             size: 'xxxs',
                             variant: 'text',
-                            disabled: !(null == (e = s.entityMeta) ? void 0 : e.isSyncLyricsAvailable) || n,
+                            // for PulseSync: BEGIN enable the synchronized lyrics button for fallback results
+                            disabled: !syncLyricsAvailable || n,
+                            // for PulseSync: END enable the synchronized lyrics button for fallback results
                             withRipple: !1,
                             withHover: !1,
                             'aria-label': t,
                             icon: (0, C.jsx)(Q.t, { variant: 'syncLyrics', size: 'xs' }),
                             onClick: l,
                         });
-                    }, [c, h, r, l, n, null == (a = s.entityMeta) ? void 0 : a.isSyncLyricsAvailable]);
+                    }, [c, h, r, l, n, syncLyricsAvailable]);
+                // for PulseSync: END refresh the fullscreen lyrics button when fallback results change
                 return (0, C.jsx)('div', {
                     className: (0, ek.$)(n1().footer, i),
                     children: (0, C.jsxs)('div', {
@@ -6434,9 +6646,12 @@
                         f = (0, b.useCallback)(() => {
                             d && !x && n && r();
                         }, [r, d, n, x]),
+                        // for PulseSync: BEGIN toggle synchronized lyrics for fallback results on mobile
+                        syncLyricsAvailable = hasPulseSyncLyrics(v, p),
                         T = (0, b.useCallback)(() => {
-                            if (null == v ? void 0 : v.isSyncLyricsAvailable) return d ? _() : u();
-                        }, [v, _, d, u]),
+                            if (syncLyricsAvailable) return d ? _() : u();
+                        }, [syncLyricsAvailable, _, d, u]),
+                        // for PulseSync: END toggle synchronized lyrics for fallback results on mobile
                         j = (0, b.useMemo)(() => {
                             if (v)
                                 return y
@@ -6723,9 +6938,16 @@
                 rc = (0, h.PA)(() => {
                     let {
                             settings: { isMobileLandscapeHeight: e, layout: t },
+                            // for PulseSync: BEGIN observe the fullscreen lifecycle in both layouts
+                            fullscreenPlayer: { isOpened },
+                            // for PulseSync: END observe the fullscreen lifecycle in both layouts
                         } = (0, N.g)(),
                         a = t === l3.u.Mobile;
-                    return (!a && e) || a ? (0, C.jsx)(ro, {}) : (0, C.jsx)(nJ, {});
+                    // for PulseSync: BEGIN keep lyrics discovery active independently of panel visibility
+                    return (0, C.jsxs)(C.Fragment, {
+                        children: [isOpened && (0, C.jsx)(PulseSyncFullscreenLyrics, {}), (!a && e) || a ? (0, C.jsx)(ro, {}) : (0, C.jsx)(nJ, {})],
+                    });
+                    // for PulseSync: END keep lyrics discovery active independently of panel visibility
                 });
             var rd = a(56049),
                 ru = a(91467),
