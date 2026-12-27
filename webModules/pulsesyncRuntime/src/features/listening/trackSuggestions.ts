@@ -8,7 +8,12 @@ import type { MusicDesktopBridge, SuggestedListeningTrack } from '../../../../sh
 import type { ListeningFrame } from './protocol';
 
 const owner = 'pulsesync-listening-suggestion';
+const menuSlot = 'listeningTrackContextMenu';
 const catalogId = (id: unknown): id is string => typeof id === 'string' && /^\d{1,32}$/u.test(id);
+
+function notifyMenuChange() {
+    document.dispatchEvent(new CustomEvent('pulsesync:native-slot-change', { detail: menuSlot }));
+}
 
 function readTrack(value: unknown): SuggestedListeningTrack | null {
     const { trackId, albumId, title } = record(value);
@@ -183,9 +188,17 @@ export function installTrackSuggestions(
     };
 
     const unsubscribe = desktop.onListeningTrackSuggestion?.((value) => void receive(value));
+    const onActivate = (event: Event) => void send(event);
     const removeMenu = () => {
+        const wasConnected = menu?.isConnected;
+
+        menu?.removeEventListener('pulsesync:native-slot-activate', onActivate);
         menu?.remove();
         menu = undefined;
+
+        if (wasConnected) {
+            notifyMenuChange();
+        }
     };
 
     return {
@@ -197,17 +210,19 @@ export function installTrackSuggestions(
             if (!frameFor('listener') || !desktop.suggestListeningTrack) {
                 removeMenu();
             } else if (!menu?.isConnected) {
+                removeMenu();
                 menu = document.createElement('span');
                 menu.hidden = true;
                 menu.dataset.pulsesyncAddonId = owner;
-                menu.dataset.pulsesyncNativeSlot = 'listeningTrackContextMenu';
+                menu.dataset.pulsesyncNativeSlot = menuSlot;
                 menu.dataset.pulsesyncNativeSlotItemId = 'suggest-track';
                 menu.dataset.pulsesyncNativeSlotPayload = JSON.stringify({
                     label: 'Предложить трек',
                     icon: 'playNext',
                 });
-                menu.addEventListener('pulsesync:native-slot-activate', (event) => void send(event));
+                menu.addEventListener('pulsesync:native-slot-activate', onActivate);
                 document.body.append(menu);
+                notifyMenuChange();
             }
         },
         dispose() {

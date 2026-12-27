@@ -454,6 +454,32 @@
                 pulseSyncMenuItems = x,
                 pulseSyncMenuIcons = p;
             // for PulseSync: END imports for native addon context menu items
+            // for PulseSync: BEGIN refresh the track menu when native addon slots change
+            const PulseSyncTrackMenuItems = (0, n.PA)(({ inject, items }) => {
+                const [, refresh] = (0, r.useReducer)((revision) => revision + 1, 0);
+                // for PulseSync: BEGIN refresh track-menu lyrics availability when LRCLIB state changes
+                const withLyrics = typeof items === 'function';
+                (0, r.useEffect)(() => {
+                    const onNativeSlotChange = (event) => {
+                        if (event.detail === 'trackContextMenu' || event.detail === 'listeningTrackContextMenu') refresh();
+                    };
+                    document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                    const unsubscribe = withLyrics
+                        ? window.musicDesktop?.pulsesync?.settings?.onChange?.((key) => {
+                              if (key === 'modSettings' || key === 'modSettings.lrclib' || (typeof key === 'string' && key.startsWith('modSettings.lrclib.'))) refresh();
+                          })
+                        : undefined;
+                    refresh();
+                    return () => {
+                        document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                        unsubscribe?.();
+                    };
+                }, [withLyrics]);
+                // for PulseSync: END refresh track-menu lyrics availability when LRCLIB state changes
+                return inject(withLyrics ? items() : items);
+            });
+            const pulseSyncRenderMenuItems = (inject, items) => (0, pulseSyncMenuJsx.jsx)(PulseSyncTrackMenuItems, { inject, items });
+            // for PulseSync: END refresh the track menu when native addon slots change
             let ef = (0, n.PA)((e) => {
                     var t, i;
                     let { track: s, utmLink: l } = e,
@@ -627,9 +653,6 @@
                         tm = '/album/:albumId/track/:trackId';
                     ej.albumId || (tm = '/track/:trackId');
                     let { shareLink: t_, pathname: tv } = (0, $.b)(tm, { params: { albumId: null != (eS = ej.albumId) ? eS : '', trackId: ej.id } }),
-                        // for PulseSync: BEGIN read the LRCLIB plain-text lyrics preference
-                        pulseSyncLrclibEnabled = window.nativeSettings?.get?.('modSettings.lrclib.useText') !== !1,
-                        // for PulseSync: END read the LRCLIB plain-text lyrics preference
                         ty = ej.isUGC ? W.D.UGC_TRACK : W.D.TRACK,
                         tp = (0, k.A)({ entityVariant: ty, urlParams: { id: ej.id } }),
                         tx = ((e) => {
@@ -694,45 +717,22 @@
                             (eJ.setTrackId(ej.id), e1.isOpened && e1.close(), te.open(), null == eP || eP(!1));
                         }),
                         // for PulseSync: BEGIN include LRCLIB results in track-menu lyrics availability
-                        pulseSyncHasCachedLyrics = tC && e$.syncLyrics.hasLyricsForTrack(ej.id),
-                        tB = (0, y.c)(
-                            () =>
-                                (ej.isSyncLyricsAvailable || ej.isSyncLyricsAvailableWithOfflineFeature || ej.hasSyncLyrics || pulseSyncHasCachedLyrics) &&
-                                e$.isOpened &&
-                                td,
-                        ),
-                        tz = (0, y.c)(() => (ej.isLyricsAvailable || pulseSyncLrclibEnabled) && !e$.isOpened),
+                        pulseSyncTrackMenu = (inject, renderItems) =>
+                            pulseSyncRenderMenuItems(inject, () => {
+                                // for PulseSync: BEGIN read the LRCLIB plain-text lyrics preference
+                                const pulseSyncLrclibEnabled = window.nativeSettings?.get?.('modSettings.lrclib.useText') !== !1;
+                                // for PulseSync: END read the LRCLIB plain-text lyrics preference
+                                const pulseSyncHasCachedLyrics = tC && e$.syncLyrics.hasLyricsForTrack(ej.id);
+                                return renderItems({
+                                    withSyncLyricsItem:
+                                        (ej.isSyncLyricsAvailable || ej.isSyncLyricsAvailableWithOfflineFeature || ej.hasSyncLyrics || pulseSyncHasCachedLyrics) &&
+                                        e$.isOpened &&
+                                        td,
+                                    withLyricsItem: (ej.isLyricsAvailable || pulseSyncLrclibEnabled) && !e$.isOpened,
+                                    withTrailerItem: (null == (ep = ej.trailer) ? void 0 : ep.isAvailable) && !e$.isOpened && eB,
+                                });
+                            });
                         // for PulseSync: END include LRCLIB results in track-menu lyrics availability
-                        tF = (0, y.c)(() => {
-                            var e;
-                            return (null == (e = ej.trailer) ? void 0 : e.isAvailable) && !e$.isOpened && eB;
-                        }),
-                        {
-                            withSyncLyricsItem: tY,
-                            withLyricsItem: tq,
-                            withTrailerItem: tV,
-                        } = (0, r.useMemo)(
-                            () => ({ withSyncLyricsItem: tB(), withLyricsItem: tz(), withTrailerItem: tF() }),
-                            // for PulseSync: BEGIN refresh track-menu lyrics availability when LRCLIB state changes
-                            [
-                                tB,
-                                tz,
-                                tF,
-                                ej.isSyncLyricsAvailable,
-                                ej.isSyncLyricsAvailableWithOfflineFeature,
-                                ej.hasSyncLyrics,
-                                ej.isLyricsAvailable,
-                                pulseSyncLrclibEnabled,
-                                pulseSyncHasCachedLyrics,
-                                e$.isOpened,
-                                td,
-                                e$.syncLyrics.currentTrackId,
-                                e$.syncLyrics.lines,
-                                e$.syncLyrics.isResolved,
-                                null == (ep = ej.trailer) ? void 0 : ep.isAvailable,
-                            ],
-                            // for PulseSync: END refresh track-menu lyrics availability when LRCLIB state changes
-                        );
                     (0, q.N)(eL);
                     let tW = !tT,
                         tH = ej.isNonUserGenerated && !tT && !eG.checkExperiment(H.z.WebNextProductWithoutRecommendation, 'on'),
@@ -815,7 +815,7 @@
                                 variant: 'text',
                                 ...eY,
                                 // for PulseSync: BEGIN inject native addon items into the compact track context menu
-                                children: pulseSyncInjectTrackMenuItems([
+                                children: pulseSyncRenderMenuItems(pulseSyncInjectTrackMenuItems, [
                                     th && (0, a.jsx)(ek, { track: ej }),
                                     ej.isNonUserGenerated && (0, a.jsx)(ee.H, { shareLink: t_, entityMeta: t8 }),
                                 ]),
@@ -834,7 +834,7 @@
                                 variant: 'text',
                                 ...eY,
                                 // for PulseSync: BEGIN inject native addon items into the track context menu
-                                children: pulseSyncInjectTrackMenuItems([
+                                children: pulseSyncTrackMenu(pulseSyncInjectTrackMenuItems, ({ withSyncLyricsItem: tY, withLyricsItem: tq, withTrailerItem: tV }) => [
                                     (0, a.jsx)(eN, { track: ej }),
                                     td && (0, a.jsx)(es.C, { getDescriptionTexts: ej.getDescriptionTexts, entityId: ej.id }),
                                     tI && (0, a.jsx)(h.d, { entityVariant: ty, adminUrl: tp }),

@@ -814,6 +814,21 @@
                 pulseSyncMenuItems = F,
                 pulseSyncMenuIcons = pulseSyncPlaylistDownloadIcons;
             // for PulseSync: END imports for native addon context menu items
+            // for PulseSync: BEGIN refresh the playlist menu when native addon slots change
+            const PulseSyncPlaylistMenuItems = (0, l.PA)(({ inject, items }) => {
+                const [, refresh] = (0, o.useReducer)((revision) => revision + 1, 0);
+                (0, o.useEffect)(() => {
+                    const onNativeSlotChange = (event) => {
+                        if (event.detail === 'playlistContextMenu') refresh();
+                    };
+                    document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                    refresh();
+                    return () => document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                }, []);
+                return inject(items);
+            });
+            const pulseSyncRenderMenuItems = (inject, items) => (0, pulseSyncMenuJsx.jsx)(PulseSyncPlaylistMenuItems, { inject, items });
+            // for PulseSync: END refresh the playlist menu when native addon slots change
             let Z = (0, l.PA)((e) => {
                     let { playlist: t } = e,
                         { trailer: r } = (0, j.g)(),
@@ -880,7 +895,7 @@
                             containerDataTestId: p.Kq.playlist.PLAYLIST_CONTEXT_MENU,
                             ...o,
                             // for PulseSync: BEGIN inject native addon items into the playlist context menu
-                            children: pulseSyncInjectPlaylistMenuItems([
+                            children: pulseSyncRenderMenuItems(pulseSyncInjectPlaylistMenuItems, [
                                 m && (0, i.jsx)(J.d, { entityVariant: H.D.PLAYLIST, adminUrl: r.isFavouritePlaylist ? void 0 : x }),
                                 !u && (0, i.jsx)(G.L, { onClick: _, isPinned: r.isPinned }),
                                 !r.isFavouritePlaylist && (0, i.jsx)(X.T, { onClick: y, isLiked: r.isLiked, disabled: !d.isAuthorized }),

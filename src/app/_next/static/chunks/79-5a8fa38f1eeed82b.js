@@ -758,6 +758,21 @@
                 pulseSyncMenuItems = m,
                 pulseSyncMenuIcons = S;
             // for PulseSync: END imports for native addon context menu items
+            // for PulseSync: BEGIN refresh the album menu when native addon slots change
+            const PulseSyncAlbumMenuItems = (0, r.PA)(({ inject, items }) => {
+                const [, refresh] = (0, a.useReducer)((revision) => revision + 1, 0);
+                (0, a.useEffect)(() => {
+                    const onNativeSlotChange = (event) => {
+                        if (event.detail === 'albumContextMenu') refresh();
+                    };
+                    document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                    refresh();
+                    return () => document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                }, []);
+                return inject(items);
+            });
+            const pulseSyncRenderMenuItems = (inject, items) => (0, pulseSyncMenuJsx.jsx)(PulseSyncAlbumMenuItems, { inject, items });
+            // for PulseSync: END refresh the album menu when native addon slots change
             // for PulseSync: BEGIN download-to-file action in the album context menu
             var pulseSyncMst = i(40753);
             const pulseSyncDownloadAlbumToFile = (0, r.PA)(({ album }) => {
@@ -811,17 +826,6 @@
                     return (0, s.jsx)($.N, { onClick: m, disabled: !t.isAvailable });
                 }),
                 X = (0, r.PA)((e) => {
-                    // for PulseSync: BEGIN refresh the album menu when native addon slots change
-                    const [, pulseSyncSetAlbumMenuRevision] = (0, a.useState)(0);
-                    (0, a.useEffect)(() => {
-                        const onNativeSlotChange = (event) => {
-                            if (event.detail === 'albumContextMenu') pulseSyncSetAlbumMenuRevision((revision) => revision + 1);
-                        };
-                        document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
-                        pulseSyncSetAlbumMenuRevision((revision) => revision + 1);
-                        return () => document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
-                    }, []);
-                    // for PulseSync: END refresh the album menu when native addon slots change
                     var t;
                     let { album: i, children: r, onOpenChange: R, open: S, wrapperClassName: H, variant: W, ...Y } = e,
                         { shouldShowBuySubscriptionModal: $, showBuySubscriptionModal: X } = (0, L.q)(),
@@ -939,7 +943,7 @@
                         containerDataTestId: d.Kq.album.ALBUM_CONTEXT_MENU,
                         ...Y,
                         // for PulseSync: BEGIN inject native addon items into the album context menu
-                        children: pulseSyncInjectAlbumMenuItems([
+                        children: pulseSyncRenderMenuItems(pulseSyncInjectAlbumMenuItems, [
                             J && (0, s.jsx)(G.C, { getDescriptionTexts: i.getDescriptionTexts, entityId: i.id }),
                             en && (0, s.jsx)(g.d, { entityVariant: f.D.ARTIST, adminUrl: eA }),
                             ev,
