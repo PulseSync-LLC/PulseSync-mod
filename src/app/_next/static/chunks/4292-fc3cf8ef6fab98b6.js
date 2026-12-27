@@ -1565,7 +1565,9 @@
                     isComposer: e.composer,
                     isAvailable: null == (i = e.available) || i,
                     disclaimers: e.disclaimers,
-                    coverUri: null == (t = e.cover) ? void 0 : t.uri,
+                    // for PulseSync: BEGIN retain artist cover fallbacks for addon metadata
+                    coverUri: (null == (t = e.cover) ? void 0 : t.uri) ?? e.coverUri ?? e.ogImage,
+                    // for PulseSync: END retain artist cover fallbacks for addon metadata
                 };
             };
         },

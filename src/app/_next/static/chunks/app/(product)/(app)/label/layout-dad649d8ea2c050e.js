@@ -236,10 +236,14 @@
                 var t, r, l;
                 let { mapArtists: o = !0 } = arguments.length > 1 && void 0 !== arguments[1] ? arguments[1] : {};
                 return {
-                    id: e.id,
+                    // for PulseSync: BEGIN album id metadata fallback
+                    id: Number(e.id),
+                    // for PulseSync: END album id metadata fallback
                     title: e.title,
                     artists: o ? (null == (t = e.artists) ? void 0 : t.map(i.G)) : void 0,
-                    coverUri: e.coverUri,
+                    // for PulseSync: BEGIN album coverUri metadata fallback
+                    coverUri: e.coverUri ?? e.ogImage ?? e.cover?.uri ?? e.cover?.prefix,
+                    // for PulseSync: END album coverUri metadata fallback
                     type: e.type,
                     year: e.year,
                     version: e.version,
@@ -456,6 +460,9 @@
                             e.listeningFinished = t;
                         },
                     }))
+                    // for PulseSync: BEGIN attach addon album metadata actions
+                    .actions(r(999994).metadataModelActions('album'))
+                    // for PulseSync: END attach addon album metadata actions
                     .named('AlbumModel');
         },
         27506: (e, t, r) => {
@@ -1705,7 +1712,9 @@
                     isComposer: e.composer,
                     isAvailable: null == (r = e.available) || r,
                     disclaimers: e.disclaimers,
-                    coverUri: null == (t = e.cover) ? void 0 : t.uri,
+                    // for PulseSync: BEGIN retain artist cover fallbacks for addon metadata
+                    coverUri: (null == (t = e.cover) ? void 0 : t.uri) ?? e.coverUri ?? e.ogImage,
+                    // for PulseSync: END retain artist cover fallbacks for addon metadata
                 };
             };
         },
@@ -1836,12 +1845,16 @@
                             let { pinsCollection: t } = (0, l.M)(e);
                             return t.isPinned(this.pinId);
                         },
+                        // for PulseSync: BEGIN guard artist legal views after node destruction
                         get isLegalRejected() {
+                            if (!(0, i._n)(e)) return !1;
                             return e.getIsLegalRejected(e.isAvailable);
                         },
                         get isUnsafeLegal() {
+                            if (!(0, i._n)(e)) return !1;
                             return e.getIsUnsafeLegal(e.isAvailable);
                         },
+                        // for PulseSync: END guard artist legal views after node destruction
                         get isCoverFromAlbum() {
                             if (!(0, i._n)(e)) return !1;
                             return e.coverType === s.Q.FROM_ALBUM_COVER;
@@ -1868,7 +1881,10 @@
                             if (r.isAuthorized) return yield t.toggleArtistPin({ id: e.id }, e.pinId);
                         }),
                         getKey: (t) => ''.concat(t, '_').concat(e.id),
-                    })),
+                    }))
+                    // for PulseSync: BEGIN attach addon artist metadata actions
+                    .actions(r(999994).metadataModelActions('artist')),
+                    // for PulseSync: END attach addon artist metadata actions
                 b = i.gK.model('Counts', { albums: i.gK.number, compilations: i.gK.number, tracks: i.gK.number }),
                 y = p.props({ separator: i.gK.maybe(i.gK.string) }),
                 v = p.props({ decomposed: i.gK.maybe(i.gK.array(y)), averageColor: i.gK.maybe(i.gK.string), counts: i.gK.maybe(b) }).views((e) => ({

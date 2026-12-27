@@ -1244,8 +1244,16 @@
                         let { usersResource: i, modelActionsLogger: a } = (0, l._$)(e);
                         try {
                             var n, s;
-                            let l = yield i.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (n = e.revision) ? n : 0, playlistKind: e.kind });
-                            return ((e.revision = l.revision), (e.isAvailable = null == (s = l.available) || s), g.Y.OK);
+                            // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            let result = yield i.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (n = e.revision) ? n : 0, playlistKind: e.kind });
+                            if (!(0, l._n)(e)) return g.Y.ERROR;
+                            // for PulseSync: END preserve playlist revision and availability after edits
+                            // for PulseSync: BEGIN keep playlist track counts for append-to-end insertion
+                            Number.isSafeInteger(result.trackCount) && result.trackCount >= 0 && (e.tracksCount = result.trackCount);
+                            // for PulseSync: END keep playlist track counts for append-to-end insertion
+                            // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            return ((e.revision = result.revision), (e.isAvailable = null == (s = result.available) || s), g.Y.OK);
+                            // for PulseSync: END preserve playlist revision and availability after edits
                         } catch (e) {
                             if ((a.error(e), e && 'object' == typeof e && 'statusCode' in e && e.statusCode === r.X1.PRECONDITION_FAILED)) return g.Y.RELOAD;
                             return g.Y.ERROR;
@@ -1300,6 +1308,26 @@
                         }
                         return ((e.visibility = c), o.F.ERROR);
                     }),
+                    // for PulseSync: BEGIN playlist model download-to-file action
+                    downloadToFile: (0, l.L3)(function* () {
+                        if (!(0, l._n)(e)) return;
+                        let { usersResource: resource, modelActionsLogger: logger } = (0, l._$)(e);
+                        try {
+                            let { tracks = [] } = yield resource.getPlaylistWithTracksIds({
+                                userId: String(e.uid),
+                                playlistKind: e.kind,
+                                resumeStream: !1,
+                            });
+                            if (!(0, l._n)(e)) return;
+                            let trackIds = tracks
+                                .map((track) => (null == track?.id ? null : track.albumId ? ''.concat(track.id, ':').concat(track.albumId) : String(track.id)))
+                                .filter(Boolean);
+                            trackIds.length && window.musicDesktop?.pulsesync.downloads.tracks?.(trackIds, 'playlist', e.title || '');
+                        } catch (error) {
+                            logger.error(error);
+                        }
+                    }),
+                    // for PulseSync: END playlist model download-to-file action
                     getKey: (t) => ''.concat(t, '_').concat(e.id),
                 }));
         },

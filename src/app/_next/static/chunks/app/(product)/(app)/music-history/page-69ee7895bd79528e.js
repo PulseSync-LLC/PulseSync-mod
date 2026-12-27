@@ -1403,7 +1403,9 @@
                 return (0, a.wg)({
                     id: String(o.id),
                     name: o.name,
-                    coverUri: null == (t = o.cover) ? void 0 : t.uri,
+                    // for PulseSync WebHost: BEGIN accept alternate addon album cover fields
+                    coverUri: (null == (t = o.cover) ? void 0 : t.uri) ?? o.coverUri ?? o.ogImage,
+                    // for PulseSync WebHost: END accept alternate addon album cover fields
                     various: o.various,
                     decomposed: u,
                     isAvailable: m,
@@ -3406,8 +3408,16 @@
                         let { usersResource: i, modelActionsLogger: n } = (0, a._$)(e);
                         try {
                             var s, o;
-                            let a = yield i.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (s = e.revision) ? s : 0, playlistKind: e.kind });
-                            return ((e.revision = a.revision), (e.isAvailable = null == (o = a.available) || o), m.Y.OK);
+                            // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            let result = yield i.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (s = e.revision) ? s : 0, playlistKind: e.kind });
+                            if (!(0, a._n)(e)) return m.Y.ERROR;
+                            // for PulseSync: END preserve playlist revision and availability after edits
+                            // for PulseSync: BEGIN keep playlist track counts for append-to-end insertion
+                            Number.isSafeInteger(result.trackCount) && result.trackCount >= 0 && (e.tracksCount = result.trackCount);
+                            // for PulseSync: END keep playlist track counts for append-to-end insertion
+                            // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            return ((e.revision = result.revision), (e.isAvailable = null == (o = result.available) || o), m.Y.OK);
+                            // for PulseSync: END preserve playlist revision and availability after edits
                         } catch (e) {
                             if ((n.error(e), e && 'object' == typeof e && 'statusCode' in e && e.statusCode === r.X1.PRECONDITION_FAILED)) return m.Y.RELOAD;
                             return m.Y.ERROR;
@@ -3462,6 +3472,26 @@
                         }
                         return ((e.visibility = c), l.F.ERROR);
                     }),
+                    // for PulseSync: BEGIN playlist model download-to-file action
+                    downloadToFile: (0, a.L3)(function* () {
+                        if (!(0, a._n)(e)) return;
+                        let { usersResource: resource, modelActionsLogger: logger } = (0, a._$)(e);
+                        try {
+                            let { tracks = [] } = yield resource.getPlaylistWithTracksIds({
+                                userId: String(e.uid),
+                                playlistKind: e.kind,
+                                resumeStream: !1,
+                            });
+                            if (!(0, a._n)(e)) return;
+                            let trackIds = tracks
+                                .map((track) => (null == track?.id ? null : track.albumId ? ''.concat(track.id, ':').concat(track.albumId) : String(track.id)))
+                                .filter(Boolean);
+                            trackIds.length && window.musicDesktop?.pulsesync.downloads.tracks?.(trackIds, 'playlist', e.title || '');
+                        } catch (error) {
+                            logger.error(error);
+                        }
+                    }),
+                    // for PulseSync: END playlist model download-to-file action
                     getKey: (t) => ''.concat(t, '_').concat(e.id),
                 }));
         },
@@ -5046,10 +5076,14 @@
                 let { album: o, artists: l, bookmateOptionRequired: c, chart: d, likesCount: u, trailer: m, releaseYear: _, releaseDate: v } = e,
                     { available: p, disclaimers: g } = (0, n.f)(o);
                 return (0, a.wg)({
-                    id: o.id,
+                    // for PulseSync WebHost: BEGIN normalize addon album IDs to numbers
+                    id: Number(o.id),
+                    // for PulseSync WebHost: END normalize addon album IDs to numbers
                     title: o.title,
-                    coverUri: null == (t = o.cover) ? void 0 : t.uri,
-                    type: o.albumType,
+                    // for PulseSync WebHost: BEGIN accept addon album cover and album-type metadata
+                    coverUri: (null == (t = o.cover) ? void 0 : t.uri) ?? o.coverUri ?? o.ogImage,
+                    type: o.albumType ?? o.type,
+                    // for PulseSync WebHost: END accept addon album cover and album-type metadata
                     disclaimers: g,
                     artists: null == l ? void 0 : l.map((e) => (0, r.a)({ artist: e })),
                     averageColor: null == (i = o.cover) ? void 0 : i.color,
@@ -5058,8 +5092,10 @@
                     bookmateOptionRequired: c,
                     chart: d,
                     trailer: (0, s.m)(m),
-                    year: _ ? Number(_) : void 0,
-                    releaseDate: v,
+                    // for PulseSync WebHost: BEGIN accept addon album year and release-date metadata
+                    year: _ ? Number(_) : o.year,
+                    releaseDate: v ?? o.releaseDate,
+                    // for PulseSync WebHost: END accept addon album year and release-date metadata
                 });
             };
         },

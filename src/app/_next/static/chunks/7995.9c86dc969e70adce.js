@@ -234,6 +234,9 @@
                             e.listeningFinished = t;
                         },
                     }))
+                    // for PulseSync: BEGIN attach addon album metadata actions
+                    .actions(i(999994).metadataModelActions('album'))
+                    // for PulseSync: END attach addon album metadata actions
                     .named('AlbumModel');
         },
         34407: (e, t, i) => {
@@ -396,8 +399,16 @@
                         let { usersResource: i, modelActionsLogger: a } = (0, n._$)(e);
                         try {
                             var l, s;
-                            let n = yield i.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (l = e.revision) ? l : 0, playlistKind: e.kind });
-                            return ((e.revision = n.revision), (e.isAvailable = null == (s = n.available) || s), g.Y.OK);
+                            // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            let result = yield i.changePlaylistRelative({ userId: e.uid, diff: t, revision: null != (l = e.revision) ? l : 0, playlistKind: e.kind });
+                            if (!(0, n._n)(e)) return g.Y.ERROR;
+                            // for PulseSync: END preserve playlist revision and availability after edits
+                            // for PulseSync: BEGIN keep playlist track counts for append-to-end insertion
+                            Number.isSafeInteger(result.trackCount) && result.trackCount >= 0 && (e.tracksCount = result.trackCount);
+                            // for PulseSync: END keep playlist track counts for append-to-end insertion
+                            // for PulseSync: BEGIN preserve playlist revision and availability after edits
+                            return ((e.revision = result.revision), (e.isAvailable = null == (s = result.available) || s), g.Y.OK);
+                            // for PulseSync: END preserve playlist revision and availability after edits
                         } catch (e) {
                             if ((a.error(e), e && 'object' == typeof e && 'statusCode' in e && e.statusCode === r.X1.PRECONDITION_FAILED)) return g.Y.RELOAD;
                             return g.Y.ERROR;
@@ -452,6 +463,26 @@
                         }
                         return ((e.visibility = d), o.F.ERROR);
                     }),
+                    // for PulseSync: BEGIN playlist model download-to-file action
+                    downloadToFile: (0, n.L3)(function* () {
+                        if (!(0, n._n)(e)) return;
+                        let { usersResource: resource, modelActionsLogger: logger } = (0, n._$)(e);
+                        try {
+                            let { tracks = [] } = yield resource.getPlaylistWithTracksIds({
+                                userId: String(e.uid),
+                                playlistKind: e.kind,
+                                resumeStream: !1,
+                            });
+                            if (!(0, n._n)(e)) return;
+                            let trackIds = tracks
+                                .map((track) => (null == track?.id ? null : track.albumId ? ''.concat(track.id, ':').concat(track.albumId) : String(track.id)))
+                                .filter(Boolean);
+                            trackIds.length && window.musicDesktop?.pulsesync.downloads.tracks?.(trackIds, 'playlist', e.title || '');
+                        } catch (error) {
+                            logger.error(error);
+                        }
+                    }),
+                    // for PulseSync: END playlist model download-to-file action
                     getKey: (t) => ''.concat(t, '_').concat(e.id),
                 }));
         },
@@ -1594,12 +1625,16 @@
                             let { pinsCollection: t } = (0, l.M)(e);
                             return t.isPinned(this.pinId);
                         },
+                        // for PulseSync: BEGIN guard artist legal views after node destruction
                         get isLegalRejected() {
+                            if (!(0, n._n)(e)) return !1;
                             return e.getIsLegalRejected(e.isAvailable);
                         },
                         get isUnsafeLegal() {
+                            if (!(0, n._n)(e)) return !1;
                             return e.getIsUnsafeLegal(e.isAvailable);
                         },
+                        // for PulseSync: END guard artist legal views after node destruction
                         get isCoverFromAlbum() {
                             if (!(0, n._n)(e)) return !1;
                             return e.coverType === r.Q.FROM_ALBUM_COVER;
@@ -1626,7 +1661,10 @@
                             if (i.isAuthorized) return yield t.toggleArtistPin({ id: e.id }, e.pinId);
                         }),
                         getKey: (t) => ''.concat(t, '_').concat(e.id),
-                    })),
+                    }))
+                    // for PulseSync: BEGIN attach addon artist metadata actions
+                    .actions(i(999994).metadataModelActions('artist')),
+                    // for PulseSync: END attach addon artist metadata actions
                 v = n.gK.model('Counts', { albums: n.gK.number, compilations: n.gK.number, tracks: n.gK.number }),
                 b = m.props({ separator: n.gK.maybe(n.gK.string) }),
                 f = m.props({ decomposed: n.gK.maybe(n.gK.array(b)), averageColor: n.gK.maybe(n.gK.string), counts: n.gK.maybe(v) }).views((e) => ({

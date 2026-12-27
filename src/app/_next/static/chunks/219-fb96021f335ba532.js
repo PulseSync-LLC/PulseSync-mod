@@ -21,10 +21,14 @@
                 var t, i, a;
                 let { mapArtists: s = !0 } = arguments.length > 1 && void 0 !== arguments[1] ? arguments[1] : {};
                 return {
-                    id: e.id,
+                    // for PulseSync: BEGIN album id metadata fallback
+                    id: Number(e.id),
+                    // for PulseSync: END album id metadata fallback
                     title: e.title,
                     artists: s ? (null == (t = e.artists) ? void 0 : t.map(r.G)) : void 0,
-                    coverUri: e.coverUri,
+                    // for PulseSync: BEGIN album coverUri metadata fallback
+                    coverUri: e.coverUri ?? e.ogImage ?? e.cover?.uri ?? e.cover?.prefix,
+                    // for PulseSync: END album coverUri metadata fallback
                     type: e.type,
                     year: e.year,
                     version: e.version,
@@ -238,6 +242,9 @@
                             e.listeningFinished = t;
                         },
                     }))
+                    // for PulseSync: BEGIN attach addon album metadata actions
+                    .actions(i(999994).metadataModelActions('album'))
+                    // for PulseSync: END attach addon album metadata actions
                     .named('AlbumModel');
         },
         25918: (e, t, i) => {
@@ -318,23 +325,41 @@
             let s = (e, t) => {
                 var i, s, o, u, d, g, c, m, v, b, y, K;
                 let { isSmartPreview: f, hasEverFinished: p } = t || {},
-                    A = (0, a.Q)(null == e ? void 0 : e.derivedColors),
+                    // for PulseSync: BEGIN use substituted track colors
+                    A = (0, a.Q)(e?.substituted?.derivedColors ?? e?.derivedColors),
+                    // for PulseSync: END use substituted track colors
                     k = f ? (null == e || null == (i = e.smartPreviewParams) ? void 0 : i.durationMs) : null == e ? void 0 : e.durationMs,
                     I = { available: !!(null == e || null == (s = e.specialAudioResources) ? void 0 : s.includes(r.w.SMART_PREVIEW)) };
                 return {
                     id: ((null == e ? void 0 : e.id) || 0).toString(),
                     isAvailable: !!(null == e ? void 0 : e.available),
                     isRemoved: (null == e ? void 0 : e.error) === 'not-found',
-                    title: null != (y = null == e ? void 0 : e.title) ? y : '',
-                    version: null == e ? void 0 : e.version,
+                    // for PulseSync: BEGIN substituted track title
+                    title: e?.substituted?.title ?? e?.title ?? '',
+                    // for PulseSync: END substituted track title
+                    // for PulseSync: BEGIN substituted track version
+                    version: e?.substituted?.version ?? e?.version,
+                    isSubstituted: !!(e?.isSubstituted || e?.substituted),
+                    // for PulseSync: END substituted track version
                     durationMs: k,
-                    coverUri: null == e ? void 0 : e.coverUri,
+                    // for PulseSync: BEGIN substituted track coverUri
+                    coverUri: e?.substituted?.coverUri || e?.substituted?.ogImage || e?.substituted?.cover?.uri || e?.substituted?.albums?.[0]?.coverUri || e?.coverUri,
+                    // for PulseSync: END substituted track coverUri
                     averageColor: A,
                     trackParameters: null == e ? void 0 : e.trackParameters,
                     trackSource: null == e ? void 0 : e.trackSource,
-                    albumId: null == e || null == (u = e.albums) || null == (o = u[0]) ? void 0 : o.id,
-                    disclaimers: null == e ? void 0 : e.disclaimers,
-                    type: null == e ? void 0 : e.type,
+                    // for PulseSync: BEGIN substituted track albumId
+                    albumId: e?.albums?.[0]?.id == null ? void 0 : Number(e.albums[0].id),
+                    // for PulseSync: END substituted track albumId
+                    // for PulseSync: BEGIN substituted track disclaimers
+                    disclaimers:
+                        e?.isSubstituted || e?.substituted
+                            ? Array.from(new Set([...(e.disclaimers ?? []), 'substitutedIcon:pulsesync-substituted', 'descriptionText:pulsesync-substituted']))
+                            : e?.disclaimers,
+                    // for PulseSync: END substituted track disclaimers
+                    // for PulseSync: BEGIN normalize substituted MUSIC track types to lowercase
+                    type: e?.type === 'MUSIC' ? 'music' : e?.type,
+                    // for PulseSync: END normalize substituted MUSIC track types to lowercase
                     pubDate: null == e ? void 0 : e.pubDate,
                     hasLyrics: null == e || null == (d = e.lyricsInfo) ? void 0 : d.hasAvailableTextLyrics,
                     hasSyncLyrics: null == e || null == (g = e.lyricsInfo) ? void 0 : g.hasAvailableSyncLyrics,
@@ -345,12 +370,16 @@
                     }))(null == e ? void 0 : e.streamProgress, { hasEverFinished: p }),
                     shortDescription: null != (K = null == e ? void 0 : e.shortDescription) ? K : '',
                     trailer: I,
-                    clipIds: null == e ? void 0 : e.clipIds,
+                    // for PulseSync: BEGIN substituted track clipIds
+                    clipIds: e?.substituted?.clipIds ?? e?.clipIds,
+                    // for PulseSync: END substituted track clipIds
                     major: (null == e ? void 0 : e.major) ? { id: e.major.id, name: e.major.name } : null,
                     genre: null == e || null == (m = e.albums) || null == (c = m[0]) ? void 0 : c.genre,
                     realId: null == e ? void 0 : e.realId,
                     cutoutCover: null == e ? void 0 : e.cutoutCover,
-                    artists: null == e || null == (v = e.artists) ? void 0 : v.map(l.G),
+                    // for PulseSync: BEGIN use substituted artists in track metadata
+                    artists: null == e || null == (v = e.substituted?.artists ?? e.artists) ? void 0 : v.map(l.G),
+                    // for PulseSync: END use substituted artists in track metadata
                     albums: null == e || null == (b = e.albums) ? void 0 : b.map((e) => (0, n.m)(e, { mapArtists: !1 })),
                 };
             };
@@ -511,7 +540,9 @@
                     isComposer: e.composer,
                     isAvailable: null == (i = e.available) || i,
                     disclaimers: e.disclaimers,
-                    coverUri: null == (t = e.cover) ? void 0 : t.uri,
+                    // for PulseSync: BEGIN retain artist cover fallbacks for addon metadata
+                    coverUri: (null == (t = e.cover) ? void 0 : t.uri) ?? e.coverUri ?? e.ogImage,
+                    // for PulseSync: END retain artist cover fallbacks for addon metadata
                 };
             };
         },
@@ -617,12 +648,16 @@
                             let { pinsCollection: t } = (0, a.M)(e);
                             return t.isPinned(this.pinId);
                         },
+                        // for PulseSync: BEGIN guard artist legal views after node destruction
                         get isLegalRejected() {
+                            if (!(0, r._n)(e)) return !1;
                             return e.getIsLegalRejected(e.isAvailable);
                         },
                         get isUnsafeLegal() {
+                            if (!(0, r._n)(e)) return !1;
                             return e.getIsUnsafeLegal(e.isAvailable);
                         },
+                        // for PulseSync: END guard artist legal views after node destruction
                         get isCoverFromAlbum() {
                             if (!(0, r._n)(e)) return !1;
                             return e.coverType === n.Q.FROM_ALBUM_COVER;
@@ -649,7 +684,10 @@
                             if (i.isAuthorized) return yield t.toggleArtistPin({ id: e.id }, e.pinId);
                         }),
                         getKey: (t) => ''.concat(t, '_').concat(e.id),
-                    })),
+                    }))
+                    // for PulseSync: BEGIN attach addon artist metadata actions
+                    .actions(i(999994).metadataModelActions('artist')),
+                    // for PulseSync: END attach addon artist metadata actions
                 b = r.gK.model('Counts', { albums: r.gK.number, compilations: r.gK.number, tracks: r.gK.number }),
                 y = v.props({ separator: r.gK.maybe(r.gK.string) }),
                 K = v.props({ decomposed: r.gK.maybe(r.gK.array(y)), averageColor: r.gK.maybe(r.gK.string), counts: r.gK.maybe(b) }).views((e) => ({
@@ -858,9 +896,15 @@
                                 return ['track:'.concat(e.id)];
                             },
                             get isLegalRejected() {
+                                // for PulseSync: BEGIN ignore metadata updates after the model is destroyed
+                                if (!(0, r._n)(e)) return !1;
+                                // for PulseSync: END ignore metadata updates after the model is destroyed
                                 return e.getIsLegalRejected(e.isAvailable);
                             },
                             get isUnsafeLegal() {
+                                // for PulseSync: BEGIN ignore metadata updates after the model is destroyed
+                                if (!(0, r._n)(e)) return !1;
+                                // for PulseSync: END ignore metadata updates after the model is destroyed
                                 return e.getIsUnsafeLegal(e.isAvailable);
                             },
                             get entityId() {
@@ -937,6 +981,9 @@
                         }),
                         getKey: (t) => ''.concat(t, '_').concat(e.id),
                     }))
+                    // for PulseSync: BEGIN attach addon track metadata actions
+                    .actions(i(999994).metadataModelActions('track'))
+                    // for PulseSync: END attach addon track metadata actions
                     .named('Track');
         },
         97335: (e, t, i) => {
