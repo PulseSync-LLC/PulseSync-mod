@@ -1591,6 +1591,9 @@
                 return (0, r.jsxs)(x.C, {
                     ref: Y,
                     'aria-label': $,
+                    // for PulseSync: BEGIN publish the track ID on the native track DOM element for addons
+                    'data-pulsesync-track-id': s.id,
+                    // for PulseSync: END publish the track ID on the native track DOM element for addons
                     onClick: ea,
                     className: (0, n.$)(b().root, { [b().root_disabled]: !s.isAvailableForInteraction, [b().root_current]: j && U }, i),
                     ...P,

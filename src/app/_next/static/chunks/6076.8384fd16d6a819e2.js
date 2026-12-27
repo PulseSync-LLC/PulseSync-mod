@@ -10826,6 +10826,12 @@
         33169: (e, t, a) => {
             'use strict';
             a.d(t, { R: () => f });
+            // for PulseSync: BEGIN imports for native addon header title items
+            var pulseSyncHeaderReact = a(53548),
+                pulseSyncHeaderJsx = a(88800),
+                pulseSyncHeaderText = a(24767),
+                pulseSyncHeaderIcon = a(19696);
+            // for PulseSync: END imports for native addon header title items
             var i = a(88800),
                 l = a(65724),
                 s = a(84961),
@@ -10863,6 +10869,17 @@
                 b = a(48100),
                 A = a.n(b);
             let f = (0, s.PA)((e) => {
+                // for PulseSync: BEGIN refresh header titles when native addon slots change
+                let [, pulseSyncSetHeaderSlotRevision] = (0, pulseSyncHeaderReact.useState)(0);
+                (0, pulseSyncHeaderReact.useEffect)(() => {
+                    const onNativeSlotChange = (e) => {
+                        if (e.detail === 'headerTitleItems') pulseSyncSetHeaderSlotRevision((e) => e + 1);
+                    };
+                    document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                    pulseSyncSetHeaderSlotRevision((e) => e + 1);
+                    return () => document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                }, []);
+                // for PulseSync: END refresh header titles when native addon slots change
                 let {
                         title: t = '',
                         'aria-labelledby': a,
@@ -10947,12 +10964,49 @@
                               })
                             : z,
                     );
+                // for PulseSync: BEGIN render native addon items beside header titles
+                const pulseSyncInjectHeaderTitleItems = (items) =>
+                    window.pulsesyncApi?.injectNativeSlotItems?.('headerTitleItems', items, {
+                        eventDetail: null,
+                        renderItem: ({ key, payload }) => {
+                            const text = String(payload?.text ?? '').trim(),
+                                icon = String(payload?.icon ?? '').trim(),
+                                label = String(payload?.label ?? text).trim();
+                            if (!text && !icon) return null;
+                            return (0, pulseSyncHeaderJsx.jsxs)(
+                                pulseSyncHeaderText.t,
+                                {
+                                    variant: 'span',
+                                    type: 'text',
+                                    size: 's',
+                                    weight: 'medium',
+                                    ...(label
+                                        ? {
+                                              'aria-label': label,
+                                          }
+                                        : {}),
+                                    'data-pulsesync-addon-header-item': 'title',
+                                    children: [
+                                        icon &&
+                                            (0, pulseSyncHeaderJsx.jsx)(pulseSyncHeaderIcon.t, {
+                                                variant: icon,
+                                                size: 'xxs',
+                                            }),
+                                        text,
+                                    ],
+                                },
+                                key,
+                            );
+                        },
+                    }) ?? items;
+                // for PulseSync: END render native addon items beside header titles
                 return (0, i.jsxs)(i.Fragment, {
                     children: [
                         !F &&
                             (0, i.jsxs)('div', {
                                 className: (0, l.$)(A().root, N),
-                                children: [
+                                // for PulseSync: BEGIN inject native addon items into the header title
+                                children: pulseSyncInjectHeaderTitleItems([
                                     (0, i.jsx)(x, { title: t, className: A().stickyTitle, children: W }),
                                     s &&
                                         (0, i.jsx)('div', {
@@ -10966,7 +11020,8 @@
                                                 'data-test-id': o.e8.pageHeader.EDIT_TITLE_BUTTON,
                                             }),
                                         }),
-                                ],
+                                ]),
+                                // for PulseSync: END inject native addon items into the header title
                             }),
                         F &&
                             (0, i.jsx)('div', {
@@ -12046,6 +12101,9 @@
                 return (0, i.jsxs)(C.C, {
                     ref: z,
                     'aria-label': Y,
+                    // for PulseSync: BEGIN publish the track ID on the native track DOM element for addons
+                    'data-pulsesync-track-id': s.id,
+                    // for PulseSync: END publish the track ID on the native track DOM element for addons
                     onClick: en,
                     className: (0, l.$)(A().root, { [A().root_disabled]: !s.isAvailableForInteraction, [A().root_current]: S && F }, a),
                     ...w,
@@ -14066,6 +14124,13 @@
         93554: (e, t, a) => {
             'use strict';
             a.d(t, { k: () => T });
+            // for PulseSync: BEGIN imports for native addon header action buttons and tooltips
+            var pulseSyncHeaderReact = a(53548),
+                pulseSyncHeaderJsx = a(88800),
+                pulseSyncHeaderIcon = a(19696),
+                pulseSyncHeaderButton = a(31006),
+                pulseSyncHeaderTooltip = a(94398);
+            // for PulseSync: END imports for native addon header action buttons and tooltips
             var i = a(88800),
                 l = a(65724),
                 s = a(84961),
@@ -14087,6 +14152,17 @@
                 b = a(33169);
             let A = 'entity-header-block-controls',
                 f = (0, s.PA)((e) => {
+                    // for PulseSync: BEGIN refresh header action buttons when native addon slots change
+                    let [, pulseSyncSetHeaderSlotRevision] = (0, pulseSyncHeaderReact.useState)(0);
+                    (0, pulseSyncHeaderReact.useEffect)(() => {
+                        const onNativeSlotChange = (e) => {
+                            if (e.detail === 'headerActions') pulseSyncSetHeaderSlotRevision((e) => e + 1);
+                        };
+                        document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                        pulseSyncSetHeaderSlotRevision((e) => e + 1);
+                        return () => document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                    }, []);
+                    // for PulseSync: END refresh header action buttons when native addon slots change
                     let {
                             'aria-labelledby': t,
                             entityName: a,
@@ -14151,6 +14227,43 @@
                                       }),
                             [k, a, R, I],
                         );
+                    // for PulseSync: BEGIN render native addon header action buttons
+                    const pulseSyncInjectHeaderActionsItems = (items) =>
+                        window.pulsesyncApi?.injectNativeSlotItems?.('headerActions', items, {
+                            eventDetail: null,
+                            renderItem: ({ key, payload, activate }) => {
+                                const label = String(payload?.label ?? '').trim(),
+                                    description = String(payload?.description ?? '').trim(),
+                                    icon = String(payload?.icon ?? '').trim();
+                                if (!label || !icon) return null;
+                                return (0, pulseSyncHeaderJsx.jsx)(
+                                    pulseSyncHeaderTooltip.k,
+                                    {
+                                        title: label,
+                                        ...(description
+                                            ? {
+                                                  description,
+                                              }
+                                            : {}),
+                                        children: (0, pulseSyncHeaderJsx.jsx)(pulseSyncHeaderButton.t, {
+                                            radius: 'round',
+                                            size: 'xs',
+                                            variant: 'text',
+                                            withRipple: !1,
+                                            'aria-label': label,
+                                            icon: (0, pulseSyncHeaderJsx.jsx)(pulseSyncHeaderIcon.t, {
+                                                variant: icon,
+                                                size: 'xxs',
+                                            }),
+                                            onClick: activate,
+                                            'data-pulsesync-addon-header-action': '',
+                                        }),
+                                    },
+                                    key,
+                                );
+                            },
+                        }) ?? items;
+                    // for PulseSync: END render native addon header action buttons
                     return (0, i.jsxs)('div', {
                         className: (0, l.$)(
                             g().root,
@@ -14185,7 +14298,13 @@
                                             !!m && (0, i.jsx)('div', { className: (0, l.$)(g().meta, { [g().meta_withDisclaimerLabel]: !!k }, P), children: m }),
                                         ],
                                     }),
-                                    (0, i.jsx)('div', { className: g().controls, 'data-test-id': o.e8.pageHeader.BASE_PAGE_HEADER_CONTROLS, children: p }),
+                                    // for PulseSync: BEGIN inject native addon items into the header action group
+                                    (0, i.jsx)('div', {
+                                        className: g().controls,
+                                        'data-test-id': o.e8.pageHeader.BASE_PAGE_HEADER_CONTROLS,
+                                        children: pulseSyncInjectHeaderActionsItems(Array.isArray(p) ? p : [p]),
+                                    }),
+                                    // for PulseSync: END inject native addon items into the header action group
                                     H &&
                                         (0, i.jsxs)('div', {
                                             className: g().buttonContainer,
