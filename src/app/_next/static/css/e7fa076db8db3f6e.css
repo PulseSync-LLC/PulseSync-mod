@@ -204,6 +204,9 @@
 }
 .PlayerBarDesktopWithBackgroundProgressBar_meta__FhKTC,
 .PlayerBarDesktopWithBackgroundProgressBar_sonataControls__rSmXQ.PlayerBarDesktopWithBackgroundProgressBar_important__HzXrK {
+    /* for PulseSync: BEGIN animate player-bar control spacing changes */
+    transition: gap 0.3s;
+    /* for PulseSync: END animate player-bar control spacing changes */
     gap: var(--ym-spacer-size-l);
 }
 .PlayerBarDesktopWithBackgroundProgressBar_meta__FhKTC {
@@ -438,3 +441,34 @@
 .RedAlert_button__Ho43z:not(:disabled):focus-visible {
     background-color: var(--button-color);
 }
+/* for PulseSync: BEGIN compact player-bar control styles */
+.PlayerBarDesktopWithBackgroundProgressBar_sonata__mGFb_ > [data-pulsesync-listening-status] {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+@media only screen and (max-width: 53.8rem) {
+    .PlayerBarDesktopWithBackgroundProgressBar_meta__FhKTC {
+        gap: 0.2rem;
+    }
+    .PlayerBarDesktopWithBackgroundProgressBar_sonataControls__rSmXQ.PlayerBarDesktopWithBackgroundProgressBar_important__HzXrK,
+    .PlayerBarDesktopWithBackgroundProgressBar_sonata__mGFb_ {
+        gap: 0.25rem;
+    }
+}
+@media only screen and (min-width: 768px) and (max-width: 1000px) {
+    .PlayerBarDesktopWithBackgroundProgressBar_infoCard__i0cbW {
+        padding-inline-end: var(--ym-spacer-size-xs);
+    }
+    .PlayerBarDesktopWithBackgroundProgressBar_meta__FhKTC {
+        padding-inline-start: var(--ym-spacer-size-xs);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .PlayerBarDesktopWithBackgroundProgressBar_meta__FhKTC,
+    .PlayerBarDesktopWithBackgroundProgressBar_sonataControls__rSmXQ.PlayerBarDesktopWithBackgroundProgressBar_important__HzXrK {
+        transition: none;
+    }
+}
+/* for PulseSync: END compact player-bar control styles */

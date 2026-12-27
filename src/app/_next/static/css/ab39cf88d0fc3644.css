@@ -275,6 +275,9 @@
     overflow: hidden;
 }
 .Content_root_newVibe__5S1qr {
+    /* for PulseSync: BEGIN allow the custom wave interface to overflow its content container */
+    overflow: visible;
+    /* for PulseSync: END allow the custom wave interface to overflow its content container */
     margin-block-end: calc(var(--ym-spacer-size-m)*-1);
     margin-block-start: calc(var(--ym-spacer-size-m)*-1);
     margin-inline-end: calc(var(--ym-spacer-size-m)*-1);

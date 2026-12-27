@@ -1991,6 +1991,12 @@
     z-index: var(--ym-z-index-header);
 }
 .MainPage_betaSlot_newVibe__DGtXm {
+    /* for PulseSync: BEGIN allow wave status badges to share the header slot */
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
+    /* for PulseSync: END allow wave status badges to share the header slot */
     inset-block-end: 0;
     inset-block-start: auto;
     inset-inline-end: 0;
@@ -2643,7 +2649,9 @@
 .ChangeVolume_slider__fCKGZ {
     --default-thumb-color: var(--ym-controls-color-primary-default-enabled);
     inset-inline-start: 0.5rem;
-    min-width: 12rem;
+    /* for PulseSync: BEGIN wave volume slider minimum width override */
+    min-width: 10.4rem;
+    /* for PulseSync: END wave volume slider minimum width override */
     transform: rotate(-90deg);
     transform-origin: 0.0625rem;
 }
@@ -3392,7 +3400,9 @@
 .VibePlayerControls_root__qr97B {
     align-items: center;
     display: flex;
-    gap: var(--ym-spacer-size-xxxl);
+    /* for PulseSync: BEGIN remove the upstream wave control gap for the custom player layout */
+    gap: 0;
+    /* for PulseSync: END remove the upstream wave control gap for the custom player layout */
     justify-content: center;
     margin-block-start: var(--ym-spacer-size-xl);
 }
@@ -3402,6 +3412,9 @@
     }
 }
 .VibePlayerControls_skipButton__z57B_ {
+    /* for PulseSync: BEGIN wave skip button padding override */
+    padding: 1rem;
+    /* for PulseSync: END wave skip button padding override */
     backdrop-filter: none;
     color: inherit;
     color: var(--accent-color, inherit);
@@ -3457,7 +3470,10 @@
 }
 .VibePlayerControls_playButton__vnoer {
     align-items: center;
-    background-color: var(--ym-logo-color-primary-player);
+    /* for PulseSync: BEGIN wave play button background and horizontal spacing overrides */
+    background-color: #fff;
+    margin-inline: 1rem;
+    /* for PulseSync: END wave play button background and horizontal spacing overrides */
     display: flex;
     height: var(--play-button-size);
     justify-content: center;
@@ -3677,3 +3693,120 @@
         opacity: 1;
     }
 }
+/* for PulseSync: BEGIN animate updates to the wave quality label */
+.PulseSync_waveQualityLabel {
+    display: block;
+    overflow: hidden;
+}
+.PulseSync_waveQualityLabel > span {
+    display: block;
+    white-space: nowrap;
+    width: max-content;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .PulseSync_waveQualityLabel {
+        transition: width 220ms ease-out;
+    }
+}
+/* for PulseSync: END animate updates to the wave quality label */
+/* for PulseSync: BEGIN animate wave badges and style the WASAPI buttons */
+.PulseSync_waveSlidingBadge {
+    display: none;
+    overflow: clip;
+}
+.PulseSync_waveSlidingBadge[data-visible='true'] {
+    display: block;
+}
+.PulseSync_waveSlidingBadgeMotion {
+    display: flex;
+    transform: translateY(100%);
+}
+.PulseSync_waveSlidingBadge[data-visible='true'] > .PulseSync_waveSlidingBadgeMotion {
+    transform: none;
+}
+.PulseSync_waveWasapiButton {
+    color: white;
+    margin-inline-end: var(--ym-spacer-size-xs);
+}
+.PulseSync_waveWasapiButton:not(:disabled) {
+    cursor: pointer;
+}
+.PulseSync_waveWasapiDeviceButton {
+    max-width: 15rem;
+}
+.PulseSync_waveWasapiDeviceLabel {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .PulseSync_waveSlidingBadge {
+        transition: display 220ms allow-discrete;
+    }
+    .PulseSync_waveSlidingBadgeMotion {
+        transition: transform 220ms ease-out;
+    }
+    @starting-style {
+        .PulseSync_waveSlidingBadge[data-visible='true'] > .PulseSync_waveSlidingBadgeMotion {
+            transform: translateY(100%);
+        }
+    }
+}
+/* for PulseSync: END animate wave badges and style the WASAPI buttons */
+/* for PulseSync: BEGIN yellow wave play button background and icon colors */
+.VibePlayerControls_withYellowPlayButton__vnoer {
+    background-color: var(--ym-logo-color-primary-player);
+}
+.VibePlayerControls_withYellowPlayButton__vnoer .VibePlayerControls_playButtonIcon__OXCWN {
+    color: #000;
+}
+/* for PulseSync: END yellow wave play button background and icon colors */
+/* for PulseSync: BEGIN centered wave progress control layout */
+.PulseSync_waveSideControls {
+    display: contents;
+}
+@media only screen and (min-width: 768px) {
+    .VibePlayerBar_progress__Cri6E.PulseSync_waveProgress_improved {
+        --pulsesync-wave-side-width: calc(3 * (var(--ym-icon-size-xs) + 2 * var(--ym-spacer-size-m)) + 2 * var(--ym-spacer-size-xxxs));
+        display: grid;
+        grid-template-columns: var(--pulsesync-wave-side-width) minmax(0, 1fr) var(--pulsesync-wave-side-width);
+    }
+    .PulseSync_waveProgress_improved > .PulseSync_waveSideControls {
+        align-items: center;
+        display: flex;
+        gap: var(--ym-spacer-size-xxxs);
+        min-width: 0;
+    }
+    .PulseSync_waveProgress_improved > .PulseSync_waveSideControls_left {
+        grid-column: 1;
+        justify-content: flex-start;
+    }
+    .PulseSync_waveProgress_improved > .PulseSync_waveSideControls_right {
+        grid-column: 3;
+        justify-content: flex-end;
+    }
+}
+@media only screen and (min-width: 768px) and (max-width: 1000px) {
+    .VibePage_meta__kWwRE:has(.PulseSync_waveProgress_improved) {
+        --pulsesync-wave-row-height: calc(var(--ym-icon-size-xs) + 2 * var(--ym-spacer-size-m) + var(--ym-spacer-size-xxxs));
+        --player-block-height: calc(16.75rem + var(--pulsesync-wave-row-height));
+        --player-controls-height: calc(var(--vibe-player-progress-height) + var(--play-button-size) + var(--ym-spacer-size-xl) + var(--pulsesync-wave-row-height));
+    }
+    .VibePlayerBar_progress__Cri6E.PulseSync_waveProgress_improved {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        max-height: none;
+    }
+    .VibePlayerBar_progress__Cri6E.PulseSync_waveProgress_improved > .VibePlayerbarTimecodeContent_root__arFLi {
+        grid-column: 1 / -1;
+        grid-row: 1;
+        height: 4rem;
+    }
+    .PulseSync_waveProgress_improved > .PulseSync_waveSideControls_right {
+        grid-column: 2;
+    }
+    .PulseSync_waveProgress_improved > .PulseSync_waveSideControls {
+        grid-row: 2;
+    }
+}
+/* for PulseSync: END centered wave progress control layout */
