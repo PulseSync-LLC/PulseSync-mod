@@ -404,6 +404,23 @@
                     );
                 return (0, a.jsx)(x.Dr, { onClick: n, icon: d, className: eC().root, 'data-test-id': _.S7.CONTEXT_MENU_DOWNLOAD_BUTTON, children: o });
             });
+            // for PulseSync: BEGIN download-to-file action in the track context menu
+            const downloadTrackToFile = (0, n.PA)(({ track }) => {
+                const download = (0, r.useCallback)(() => {
+                    if (!track?.id) return;
+                    const artists = (track.artists ?? []).map((artist) => artist.name).filter(Boolean).join(', ');
+                    const name = [artists, track.title].filter(Boolean).join(' — ');
+                    window.musicDesktop?.pulsesync.downloads.track?.(track.id, name);
+                }, [track]);
+                return (0, a.jsx)(x.Dr, {
+                    onClick: download,
+                    icon: (0, a.jsx)(p.t, { variant: 'download', size: 'xxs' }),
+                    className: eC().root,
+                    'data-test-id': 'PULSESYNC_TRACK_CONTEXT_MENU_DOWNLOAD_TO_FILE_BUTTON',
+                    children: 'Скачать в файл',
+                });
+            });
+            // for PulseSync: END download-to-file action in the track context menu
             var eh = i(24767),
                 eI = i(67699),
                 eE = i.n(eI);
@@ -424,6 +441,11 @@
             });
             var eO = i(7600),
                 eb = i(15425);
+            // for PulseSync: BEGIN imports for native addon context menu items
+            var pulseSyncMenuJsx = a,
+                pulseSyncMenuItems = x,
+                pulseSyncMenuIcons = p;
+            // for PulseSync: END imports for native addon context menu items
             let ef = (0, n.PA)((e) => {
                     var t, i;
                     let { track: s, utmLink: l } = e,
@@ -597,6 +619,9 @@
                         tm = '/album/:albumId/track/:trackId';
                     ej.albumId || (tm = '/track/:trackId');
                     let { shareLink: t_, pathname: tv } = (0, $.b)(tm, { params: { albumId: null != (eS = ej.albumId) ? eS : '', trackId: ej.id } }),
+                        // for PulseSync: BEGIN read the LRCLIB plain-text lyrics preference
+                        pulseSyncLrclibEnabled = window.nativeSettings?.get?.('modSettings.lrclib.useText') !== !1,
+                        // for PulseSync: END read the LRCLIB plain-text lyrics preference
                         ty = ej.isUGC ? W.D.UGC_TRACK : W.D.TRACK,
                         tp = (0, k.A)({ entityVariant: ty, urlParams: { id: ej.id } }),
                         tx = ((e) => {
@@ -660,8 +685,16 @@
                         tK = (0, y.c)(() => {
                             (eJ.setTrackId(ej.id), e1.isOpened && e1.close(), te.open(), null == eP || eP(!1));
                         }),
-                        tB = (0, y.c)(() => ej.isSyncLyricsAvailable && e$.isOpened && td),
-                        tz = (0, y.c)(() => ej.isLyricsAvailable && !e$.isOpened),
+                        // for PulseSync: BEGIN include LRCLIB results in track-menu lyrics availability
+                        pulseSyncHasCachedLyrics = tC && e$.syncLyrics.hasLyricsForTrack(ej.id),
+                        tB = (0, y.c)(
+                            () =>
+                                (ej.isSyncLyricsAvailable || ej.isSyncLyricsAvailableWithOfflineFeature || ej.hasSyncLyrics || pulseSyncHasCachedLyrics) &&
+                                e$.isOpened &&
+                                td,
+                        ),
+                        tz = (0, y.c)(() => (ej.isLyricsAvailable || pulseSyncLrclibEnabled) && !e$.isOpened),
+                        // for PulseSync: END include LRCLIB results in track-menu lyrics availability
                         tF = (0, y.c)(() => {
                             var e;
                             return (null == (e = ej.trailer) ? void 0 : e.isAvailable) && !e$.isOpened && eB;
@@ -672,7 +705,25 @@
                             withTrailerItem: tV,
                         } = (0, r.useMemo)(
                             () => ({ withSyncLyricsItem: tB(), withLyricsItem: tz(), withTrailerItem: tF() }),
-                            [tB, tz, tF, ej.isSyncLyricsAvailable, ej.isLyricsAvailable, null == (ep = ej.trailer) ? void 0 : ep.isAvailable],
+                            // for PulseSync: BEGIN refresh track-menu lyrics availability when LRCLIB state changes
+                            [
+                                tB,
+                                tz,
+                                tF,
+                                ej.isSyncLyricsAvailable,
+                                ej.isSyncLyricsAvailableWithOfflineFeature,
+                                ej.hasSyncLyrics,
+                                ej.isLyricsAvailable,
+                                pulseSyncLrclibEnabled,
+                                pulseSyncHasCachedLyrics,
+                                e$.isOpened,
+                                td,
+                                e$.syncLyrics.currentTrackId,
+                                e$.syncLyrics.lines,
+                                e$.syncLyrics.isResolved,
+                                null == (ep = ej.trailer) ? void 0 : ep.isAvailable,
+                            ],
+                            // for PulseSync: END refresh track-menu lyrics availability when LRCLIB state changes
                         );
                     (0, q.N)(eL);
                     let tW = !tT,
@@ -699,6 +750,47 @@
                             trackArtistId: null == (eI = ej.mainArtist) ? void 0 : eI.id,
                             trackAlbumId: ej.albumId,
                         };
+                    // for PulseSync: BEGIN track context and native addon menu item rendering
+                    const pulseSyncInjectTrackMenuItems = (items) => {
+                        const inject = window.pulsesyncApi?.injectNativeSlotItems;
+                        if (!inject) return items;
+                        const [id, albumIdFromTrack] = String(ej.id ?? '').split(':', 2);
+                        if (!id) return items;
+                        const albumId = String(ej.albums?.[0]?.id ?? ej.albumId ?? ej.mainAlbum?.id ?? albumIdFromTrack ?? '').trim();
+                        const tools = {
+                            eventDetail: {
+                                id,
+                                url: albumId
+                                    ? `/album/${encodeURIComponent(albumId)}/track/${encodeURIComponent(id)}`
+                                    : `/track/${encodeURIComponent(id)}`,
+                                ...(albumId ? { albumId } : {}),
+                                ...(ej.title ? { title: String(ej.title) } : {}),
+                            },
+                            renderItem: ({ key, payload, activate }) => {
+                                const label = String(payload?.label ?? '').trim(),
+                                    icon = String(payload?.icon ?? '').trim();
+                                if (!label || !icon) return null;
+                                return (0, pulseSyncMenuJsx.jsx)(
+                                    pulseSyncMenuItems.Dr,
+                                    {
+                                        icon: (0, pulseSyncMenuJsx.jsx)(pulseSyncMenuIcons.t, { variant: icon, size: 'xxs' }),
+                                        onClick: () => {
+                                            activate();
+                                            eP?.(!1);
+                                        },
+                                        children: label,
+                                        'data-pulsesync-addon-menu-item': '',
+                                    },
+                                    key,
+                                );
+                            },
+                        };
+                        const addonItems = inject('trackContextMenu', items, tools) ?? items;
+                        return ej.isNonUserGenerated && ej.isAvailable && !e5.isOfflineModeEnabled
+                            ? (inject('listeningTrackContextMenu', addonItems, tools) ?? addonItems)
+                            : addonItems;
+                    };
+                    // for PulseSync: END track context and native addon menu item rendering
                     return ej.isRestrictedByContentSettings
                         ? null
                         : e5.isOfflineModeEnabled
@@ -714,7 +806,12 @@
                                 ariaLabel: e4({ id: 'interface-actions.context-menu' }),
                                 variant: 'text',
                                 ...eY,
-                                children: [th && (0, a.jsx)(ek, { track: ej }), ej.isNonUserGenerated && (0, a.jsx)(ee.H, { shareLink: t_, entityMeta: t8 })],
+                                // for PulseSync: BEGIN inject native addon items into the compact track context menu
+                                children: pulseSyncInjectTrackMenuItems([
+                                    th && (0, a.jsx)(ek, { track: ej }),
+                                    ej.isNonUserGenerated && (0, a.jsx)(ee.H, { shareLink: t_, entityMeta: t8 }),
+                                ]),
+                                // for PulseSync: END inject native addon items into the compact track context menu
                             })
                           : (0, a.jsxs)(x.W1, {
                                 isMobile: td,
@@ -728,7 +825,8 @@
                                 ariaLabel: e4({ id: 'interface-actions.context-menu' }),
                                 variant: 'text',
                                 ...eY,
-                                children: [
+                                // for PulseSync: BEGIN inject native addon items into the track context menu
+                                children: pulseSyncInjectTrackMenuItems([
                                     (0, a.jsx)(eN, { track: ej }),
                                     td && (0, a.jsx)(es.C, { getDescriptionTexts: ej.getDescriptionTexts, entityId: ej.id }),
                                     tI && (0, a.jsx)(h.d, { entityVariant: ty, adminUrl: tp }),
@@ -758,6 +856,9 @@
                                             children: (0, a.jsx)(c.A, { id: 'non-music.navigate-to-clip' }),
                                         }),
                                     th && (0, a.jsx)(ek, { track: ej }),
+                                    // for PulseSync: BEGIN insert the download-to-file track menu action
+                                    th && (0, a.jsx)(downloadTrackToFile, { track: ej }),
+                                    // for PulseSync: END insert the download-to-file track menu action
                                     tZ &&
                                         (0, a.jsx)(x.Dr, {
                                             onClick: ts,
@@ -842,7 +943,8 @@
                                             icon: (0, a.jsx)(p.t, { variant: 'complain', size: 'xxs' }),
                                             children: (0, a.jsx)(c.A, { id: 'interface-actions.report-problem' }),
                                         }),
-                                ],
+                                ]),
+                                // for PulseSync: END inject native addon items into the track context menu
                             });
                 });
         },

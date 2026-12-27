@@ -1091,6 +1091,14 @@
                 X = i(27817),
                 q = i(9618),
                 Z = i(15425);
+            // for PulseSync: BEGIN import the download icon for playlist menu actions
+            var pulseSyncPlaylistDownloadIcons = C;
+            // for PulseSync: END import the download icon for playlist menu actions
+            // for PulseSync: BEGIN imports for native addon context menu items
+            var pulseSyncMenuJsx = r,
+                pulseSyncMenuItems = H,
+                pulseSyncMenuIcons = pulseSyncPlaylistDownloadIcons;
+            // for PulseSync: END imports for native addon context menu items
             let J = (0, s.PA)((e) => {
                     let { playlist: t } = e,
                         { trailer: i } = (0, j.g)(),
@@ -1116,6 +1124,35 @@
                         { formatMessage: _ } = (0, o.A)(),
                         p = c.checkExperiment(G.z.WebEditorsFeatures, 'on'),
                         C = (0, K.A)({ entityVariant: V.D.PLAYLIST, urlParams: { id: i.uid, kind: i.kind } });
+                    // for PulseSync: BEGIN playlist context and native addon menu item rendering
+                    const pulseSyncInjectPlaylistMenuItems = (items) =>
+                        window.pulsesyncApi?.injectNativeSlotItems?.('playlistContextMenu', items, {
+                            eventDetail: {
+                                id: String(i.kind ?? i.id),
+                                uuid: String(i.uuid ?? ''),
+                                url: String(i.url ?? ''),
+                                ...(i.title ? { title: String(i.title) } : {}),
+                            },
+                            renderItem: ({ key, payload, activate }) => {
+                                const label = String(payload?.label ?? '').trim(),
+                                    icon = String(payload?.icon ?? '').trim();
+                                if (!label || !icon) return null;
+                                return (0, pulseSyncMenuJsx.jsx)(
+                                    pulseSyncMenuItems.Dr,
+                                    {
+                                        icon: (0, pulseSyncMenuJsx.jsx)(pulseSyncMenuIcons.t, { variant: icon, size: 'xxs' }),
+                                        onClick: () => {
+                                            activate();
+                                            a?.(!1);
+                                        },
+                                        children: label,
+                                        'data-pulsesync-addon-menu-item': '',
+                                    },
+                                    key,
+                                );
+                            },
+                        }) ?? items;
+                    // for PulseSync: END playlist context and native addon menu item rendering
                     return (
                         (0, W.N)(s),
                         (0, r.jsxs)(H.W1, {
@@ -1127,10 +1164,19 @@
                             ariaLabel: _({ id: 'interface-actions.context-menu' }),
                             containerDataTestId: m.Kq.playlist.PLAYLIST_CONTEXT_MENU,
                             ...l,
-                            children: [
+                            // for PulseSync: BEGIN inject native addon items into the playlist context menu
+                            children: pulseSyncInjectPlaylistMenuItems([
                                 p && (0, r.jsx)(Y.d, { entityVariant: V.D.PLAYLIST, adminUrl: i.isFavouritePlaylist ? void 0 : C }),
                                 !d && (0, r.jsx)(X.L, { onClick: v, isPinned: i.isPinned }),
                                 !i.isFavouritePlaylist && (0, r.jsx)($.T, { onClick: h, isLiked: i.isLiked, disabled: !u.isAuthorized }),
+                                // for PulseSync: BEGIN download-to-file action in the playlist context menu
+                                (i.tracksCount ?? 1) > 0 &&
+                                    (0, r.jsx)(H.Dr, {
+                                        onClick: i.downloadToFile,
+                                        icon: (0, r.jsx)(pulseSyncPlaylistDownloadIcons.t, { variant: 'download', size: 'xxs' }),
+                                        children: 'Скачать в файл',
+                                    }),
+                                // for PulseSync: END download-to-file action in the playlist context menu
                                 (null == (t = i.trailer) ? void 0 : t.isAvailable) &&
                                     (0, r.jsx)(F.F, {
                                         blockType: n.EntityTypes.Menu,
@@ -1146,7 +1192,8 @@
                                             children: (0, r.jsx)(J, { playlist: i }),
                                         }),
                                     }),
-                            ],
+                            ]),
+                            // for PulseSync: END inject native addon items into the playlist context menu
                         })
                     );
                 });
