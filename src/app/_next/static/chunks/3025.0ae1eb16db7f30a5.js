@@ -408,7 +408,15 @@
                         oauth: g.token,
                         ynisonConnectionConfig: l.ynisonConnectionConfig,
                         metricsTransport: h,
-                        variables: { newConnector: t, isShadow: !0 },
+                        variables: {
+                            newConnector: t,
+                            isShadow: !0,
+                            // for PulseSync: BEGIN resolve the local playback account without connecting to Ynison
+                            get puid() {
+                                return e.get(eN.WA).getPassportUid();
+                            },
+                            // for PulseSync: END resolve the local playback account without connecting to Ynison
+                        },
                     })
                 );
             };
@@ -416,6 +424,32 @@
                 ti = r(10466),
                 tn = r(59174);
             async function ts(e) {
+                // for PulseSync: BEGIN read configured desktop mock rules
+                const getSavedMockRules = (storage) => {
+                    let configuration = storage.get(h.L) ?? storage.get(h.L, false);
+                    try {
+                        if (typeof configuration === 'string') {
+                            const value = configuration.trim();
+                            if (/^https?:\/\//i.test(value)) return value;
+                            configuration = JSON.parse(value);
+                        }
+                        if (configuration && !Array.isArray(configuration) && typeof configuration === 'object' && 'value' in configuration) {
+                            configuration = configuration.value;
+                            if (typeof configuration === 'string') {
+                                const value = configuration.trim();
+                                if (/^https?:\/\//i.test(value)) return value;
+                                configuration = JSON.parse(value);
+                            }
+                        }
+                        if (Array.isArray(configuration) && configuration.some((rule) => typeof rule?.url === 'string' && rule.url.trim())) {
+                            return JSON.stringify(configuration);
+                        }
+                    } catch {
+                        return null;
+                    }
+                    return null;
+                };
+                // for PulseSync: END read configured desktop mock rules
                 let { tld: t, env: G, publicConfig: ey, executionContextStore: eP = {} } = e,
                     eR = (0, eI.u)(),
                     eC = (0, i.u0)(ey, t),
@@ -426,7 +460,12 @@
                         .registerMany({
                             [eN.SX]: (0, s.Gr)(() => G),
                             [eN.S1]: (0, s.Gr)(() => (0, eK.k)()),
-                            [eN.V4]: (0, s.Gr)(() => ey),
+                            // for PulseSync: BEGIN enable desktop mocks only when configuration contains rules
+                            [eN.V4]: (0, s.Gr)((e) => ({
+                                ...ey,
+                                mocks: { ...ey.mocks, enabled: getSavedMockRules(e.get(eN.U2)) !== null },
+                            })),
+                            // for PulseSync: END enable desktop mocks only when configuration contains rules
                             [eN.xF]: (0, s.Gr)(() => null),
                             [eN.qt]: (0, s.Gr)(() => eC),
                             [eN.P0]: (0, s.Gr)(() => new n.q(eU)),
@@ -491,11 +530,10 @@
                                 let { initMocks: s } = await Promise.all([r.e(8019), r.e(3037)]).then(r.bind(r, 33037)),
                                     a = e.get(eN.U2),
                                     u = e.get(eN.Zf),
-                                    g = e.get(eN.cI),
-                                    l = () => {
-                                        var e;
-                                        return null != (e = a.get(h.L, !1)) ? e : null;
-                                    },
+                                    // for PulseSync: BEGIN use the desktop mock worker and read saved rules
+                                    g = '/mockServiceWorker.js',
+                                    l = () => getSavedMockRules(a),
+                                    // for PulseSync: END use the desktop mock worker and read saved rules
                                     c = n || ''.concat(eC, '/*');
                                 return () =>
                                     s({
