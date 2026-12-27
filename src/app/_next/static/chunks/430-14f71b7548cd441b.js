@@ -1,6 +1,53 @@
 (self.webpackChunk_N_E = self.webpackChunk_N_E || []).push([
     [430],
     {
+        // for PulseSync: BEGIN shared text for remote playback and listening rooms
+        9958930: (e, t, a) => {
+            'use strict';
+            a.d(t, { S: () => ControlStatus, L: () => useRoomLabel });
+            const jsx = a(88800), react = a(53548);
+            const deviceTypeMap = {
+                UNSPECIFIED: 'Неизвестного устройства', WEB: 'Сайта', ANDROID: 'Android приложения', IOS: 'IOS приложения',
+                SMART_SPEAKER: 'Умной колонки', WEB_TV: 'ТВ', ANDROID_TV: 'Android ТВ', APPLE_TV: 'Apple ТВ',
+                ANDROID_WEAR: 'Android часов', WEB_DESKTOP: 'ПК приложения',
+            };
+            const getRoomLabel = () => window.pulseSyncListeningRole === 'host'
+                ? 'Совместное прослушивание · Вы ведущий'
+                : window.pulseSyncListeningRole === 'listener' ? 'Совместное прослушивание · Управляет ведущий' : null;
+            const getStatusLabel = () => getRoomLabel() ?? (window.isRemoteDeviceConnected
+                ? `Управление с ${deviceTypeMap[window.remoteDevice?.info?.type] ?? ''}: ${window.remoteDevice?.info?.title ?? ''}`
+                : null);
+            const subscribe = (listener) => {
+                const connected = () => listener(), disconnected = () => listener();
+                window.addEventListener('pulsesync:listening-role-change', listener);
+                (window.onRemoteDeviceConnected ??= []).push(connected);
+                (window.onRemoteDeviceDisconnected ??= []).push(disconnected);
+                return () => {
+                    window.removeEventListener('pulsesync:listening-role-change', listener);
+                    window.onRemoteDeviceConnected = window.onRemoteDeviceConnected.filter(value => value !== connected);
+                    window.onRemoteDeviceDisconnected = window.onRemoteDeviceDisconnected.filter(value => value !== disconnected);
+                };
+            };
+            const getServerLabel = () => null;
+            function useRoomLabel() {
+                return (0, react.useSyncExternalStore)(subscribe, getRoomLabel, getServerLabel);
+            }
+            function ControlStatus({ fullscreen }) {
+                const label = (0, react.useSyncExternalStore)(subscribe, getStatusLabel, getServerLabel);
+                if (!label) return null;
+                return (0, jsx.jsx)('div', {
+                    role: 'status',
+                    'aria-live': 'polite',
+                    'data-pulsesync-listening-status': window.pulseSyncListeningRole ?? 'remote',
+                    style: fullscreen
+                        ? { position: 'absolute', top: '-25px', color: 'var(--ym-controls-color-primary-default-enabled)' }
+                        : { position: 'absolute', bottom: 0, color: 'var(--ym-controls-color-primary-default-enabled)', fontSize: 'small' },
+                    children: (0, jsx.jsx)('span', { children: label }),
+                });
+            }
+        },
+        // for PulseSync: END shared text for remote playback and listening rooms
+
         108: (e, t, a) => {
             'use strict';
             a.d(t, { $: () => r });
@@ -2952,6 +2999,9 @@
         },
         40186: (e, t, a) => {
             'use strict';
+            // for PulseSync: BEGIN reuse the remote-control status location in the player bar
+            const pulseSyncControlStatus = a(9958930);
+            // for PulseSync: END reuse the remote-control status location in the player bar
             a.d(t, { DefaultLayout: () => rc });
             var i,
                 n,
@@ -4100,11 +4150,576 @@
                     });
                 },
                 tO = (0, g.forwardRef)((e, t) => (0, m.jsx)(tR, { forwardRef: t, ...e }));
+            // for PulseSync: BEGIN native pulseSyncPlayerTooltip helper
+            var pulseSyncPlayerTooltip = a(94398);
+            // for PulseSync: END native pulseSyncPlayerTooltip helper
             var tL = a(58292),
                 tM = a(4887),
                 tD = a.n(tM);
+            // for PulseSync: BEGIN native pulseSyncPlayerReact helper
+            const pulseSyncPlayerReact = g;
+            // for PulseSync: END native pulseSyncPlayerReact helper
+            // for PulseSync: BEGIN native pulseSyncPlayerJsx helper
+            const pulseSyncPlayerJsx = m;
+            // for PulseSync: END native pulseSyncPlayerJsx helper
+            // for PulseSync: BEGIN native pulseSyncPlayerIntl helper
+            const pulseSyncPlayerIntl = C;
+            // for PulseSync: END native pulseSyncPlayerIntl helper
+            // for PulseSync: BEGIN native pulseSyncPlayerButton helper
+            const pulseSyncPlayerButton = B;
+            // for PulseSync: END native pulseSyncPlayerButton helper
+            // for PulseSync: BEGIN native pulseSyncPlayerIcon helper
+            const pulseSyncPlayerIcon = I;
+            // for PulseSync: END native pulseSyncPlayerIcon helper
+            // for PulseSync: BEGIN native pulseSyncNormalizeStationText helper
+            const pulseSyncNormalizeStationText = (e) =>
+                String(e ?? '')
+                    .trim()
+                    .toLowerCase()
+                    .replace(/\s+/g, ' ');
+            // for PulseSync: END native pulseSyncNormalizeStationText helper
+            // for PulseSync: BEGIN native pulseSyncStationNamesMatch helper
+            const pulseSyncStationNamesMatch = (e, t) => {
+                const a = pulseSyncNormalizeStationText(e),
+                    i = pulseSyncNormalizeStationText(t);
+                return !!a && !!i && (a.includes(i) || i.includes(a));
+            };
+            // for PulseSync: END native pulseSyncStationNamesMatch helper
+            // for PulseSync: BEGIN native pulseSyncFindLocalStation helper
+            const pulseSyncFindLocalStation = (e, t, a) => {
+                const i = pulseSyncNormalizeStationText(e?.configuration?.glagolDeviceId);
+                if (i) {
+                    const e = t.find((e) => !a.has(e) && pulseSyncNormalizeStationText(e?.deviceId) === i);
+                    if (e) return e;
+                }
+                const n = pulseSyncNormalizeStationText(e?.configuration?.platform);
+                return n
+                    ? (t.find((t) => !a.has(t) && pulseSyncNormalizeStationText(t?.platform) === n && pulseSyncStationNamesMatch(e?.name, t?.name ?? t?.instanceName)) ??
+                          null)
+                    : null;
+            };
+            // for PulseSync: END native pulseSyncFindLocalStation helper
+            // for PulseSync: BEGIN native pulseSyncBuildCastDeviceRows helper
+            const pulseSyncBuildCastDeviceRows = (e = [], t = []) => {
+                const a = new Set();
+                return e.map((e) => {
+                    const i = pulseSyncFindLocalStation(e, t, a);
+                    return (
+                        i && a.add(i),
+                        {
+                            accountSpeaker: e,
+                            localSpeaker: i ?? void 0,
+                            canUseLocal: !!i,
+                        }
+                    );
+                });
+            };
+            // for PulseSync: END native pulseSyncBuildCastDeviceRows helper
+            // for PulseSync: BEGIN native pulseSyncGetCastDevicePlatform helper
+            const pulseSyncGetCastDevicePlatform = (e) =>
+                pulseSyncNormalizeStationText(
+                    e?.accountSpeaker?.configuration?.platform ??
+                        e?.accountSpeaker?.configuration?.quasarInfo?.platform ??
+                        e?.localSpeaker?.platform ??
+                        e?.localSpeaker?.txt?.platform,
+                );
+            // for PulseSync: END native pulseSyncGetCastDevicePlatform helper
+            // for PulseSync: BEGIN native pulseSyncGetCastDeviceIconKind helper
+            const pulseSyncGetCastDeviceIconKind = (e) => {
+                if (e?.isThisDevice) return 'computer';
+                const t = pulseSyncGetCastDevicePlatform(e);
+                const a = {
+                    yandexstation: 'station',
+                    yandexstation_2: 'station',
+                    yandexmidi: 'station2',
+                    yandexmini: 'mini',
+                    yandexmini_2: 'mini',
+                    yandexmicro: 'mini',
+                    yandexmodule: 'module',
+                    yandexmodule_2: 'module',
+                    yandex_tv: 'tv',
+                    saturn: 'chiron',
+                    cucumber: 'cucumber',
+                    bergamot: 'mini',
+                    plum: 'mini',
+                    orion: 'station',
+                    monet: 'tv',
+                    magritte: 'tv',
+                    goya: 'tv',
+                };
+                if (a[t]) return a[t];
+                if (/computer|desktop|windows|win32|darwin|mac|linux|electron/.test(t)) return 'computer';
+                if (/chiron/.test(t)) return 'chiron';
+                if (/cucumber/.test(t)) return 'cucumber';
+                if (/mini/.test(t)) return 'mini';
+                if (/station[_-]?2|station2|yandexstation[_-]?2|yandex_station[_-]?2/.test(t)) return 'station2';
+                return 'station';
+            };
+            // for PulseSync: END native pulseSyncGetCastDeviceIconKind helper
+            // for PulseSync: BEGIN native pulseSyncCastDeviceIconPath helper
+            const pulseSyncCastDeviceIconPath = {
+                computer:
+                    'm14.6,5c1.1024,0 2.01,-0.0016 2.7373,0.0772 0.7461,0.0808 1.4215,0.2556 2.0147,0.6865 0.3394,0.2466 0.6381,0.5453 0.8847,0.8848 0.431,0.5931 0.6057,1.2686 0.6866,2.0146 0.0787,0.7273 0.0771,1.6349 0.0771,2.7373v0.1992c0,1.1024 0.0016,2.01 -0.0771,2.7373 -0.0809,0.7461 -0.2556,1.4215 -0.6866,2.0147 -0.1727,0.2377 -0.3718,0.4545 -0.5918,0.6484h3.3555v2h-22v-2h3.3555c-0.2199,-0.1939 -0.419,-0.4107 -0.5918,-0.6484 -0.4309,-0.5932 -0.6057,-1.2686 -0.6865,-2.0147 -0.0787,-0.7273 -0.0772,-1.6349 -0.0772,-2.7373v-0.1992c0,-1.1024 -0.0016,-2.01 0.0772,-2.7373 0.0808,-0.7461 0.2556,-1.4215 0.6865,-2.0146 0.2466,-0.3394 0.5453,-0.6381 0.8848,-0.8848 0.5932,-0.4309 1.2686,-0.6057 2.0146,-0.6865 0.7273,-0.0787 1.6349,-0.0772 2.7373,-0.0772h5.1992zM9.4008,7c-1.1472,0 -1.9278,0.001 -2.5225,0.0654 -0.5758,0.0624 -0.8583,0.1744 -1.0537,0.3164 -0.1697,0.1233 -0.3191,0.2727 -0.4424,0.4424 -0.142,0.1954 -0.254,0.4779 -0.3164,1.0537 -0.0644,0.5946 -0.0654,1.3754 -0.0654,2.5225v0.1992c0,1.1471 0.001,1.9278 0.0654,2.5225 0.0624,0.5758 0.1744,0.8583 0.3164,1.0537 0.1233,0.1697 0.2727,0.3191 0.4424,0.4424 0.1954,0.1419 0.4779,0.254 1.0537,0.3164 0.5947,0.0644 1.3753,0.0654 2.5225,0.0654h5.1992c1.1472,0 1.9278,-0.001 2.5225,-0.0654 0.5758,-0.0624 0.8583,-0.1745 1.0537,-0.3164 0.1697,-0.1234 0.3191,-0.2727 0.4424,-0.4424 0.1419,-0.1954 0.254,-0.4779 0.3164,-1.0537 0.0644,-0.5947 0.0654,-1.3754 0.0654,-2.5225v-0.1992c0,-1.1471 -0.001,-1.9278 -0.0654,-2.5225 -0.0624,-0.5758 -0.1745,-0.8583 -0.3164,-1.0537 -0.1233,-0.1697 -0.2727,-0.3191 -0.4424,-0.4424 -0.1954,-0.142 -0.4779,-0.254 -1.0537,-0.3164 -0.5947,-0.0644 -1.3753,-0.0654 -2.5225,-0.0654h-5.1992z',
+                module: 'M15.16 3.75L1 11.3l7.84 4.25L23 8l-7.84-4.25zM1 12.95v3.3l7.84 4.25L23 12.95v-3.3L8.84 17.2l-2.6-1.41V17L3.44 15.5v-1.22L1 12.95z',
+                tv: 'M19.6 6.4v7.2H4.4V6.4h15.2zM2 4h2.4h15.2H22v2.4v7.2V16h-2.4H4.4H2v-2.4v-7.2V4zm5 16.2h10v-2.4H7v2.4z',
+                hub: 'M12 5.13l6.6 4.4v9.07h-4.35v-6.1h-4.5v6.1H5.4V9.53l6.6-4.4zM9.75 21H5.4H3v-2.4V8.25l9-6l9 6V18.6V21h-2.4h-4.35h-4.5z',
+                station:
+                    'm16.454,3.4996c0,1.23 -1.9942,2.2271 -4.4542,2.2271 -2.46,0 -4.4542,-0.9971 -4.4542,-2.2271s1.9942,-2.2271 4.4542,-2.2271c2.46,0 4.4542,0.9971 4.4542,2.2271zM18.7659,18.3616c0.2514,-0.4236 0.2331,-1.0072 0.2331,-2.236v-10.066c0,-0.1388 -0.0361,-0.2752 -0.1048,-0.3958s-0.1675,-0.2213 -0.2868,-0.2921c-0.1194,-0.0708 -0.2551,-0.1094 -0.3939,-0.112 -0.1387,-0.0025 -0.2758,0.0311 -0.3976,0.0975l-0.0704,0.0384c-3.0073,1.6403 -4.3768,2.4605 -5.7462,2.4605 -1.3695,0 -2.739,-0.8202 -5.7463,-2.4605l-0.0704,-0.0384c-0.1218,-0.0665 -0.2589,-0.1001 -0.3976,-0.0975 -0.1388,0.0025 -0.2745,0.0411 -0.3938,0.112 -0.1193,0.0708 -0.2182,0.1715 -0.2869,0.2921 -0.0687,0.1206 -0.1048,0.257 -0.1048,0.3958v10.066c0,1.229 -0.0183,1.8126 0.2331,2.2361 0.2514,0.4235 0.7725,0.6869 1.8514,1.2754 2.5725,1.4032 3.7439,2.1048 4.9153,2.1047 1.1712,0 2.3425,-0.7015 4.9142,-2.1043 1.0795,-0.5888 1.6008,-0.8523 1.8523,-1.2759z',
+                station2:
+                    'm8.4897,3.8078c-0.4164,0.1864 -0.7401,0.3313 -0.9898,0.4862 -0.5817,0.3609 -0.0566,0.6464 0.2313,0.7626 3.6409,1.4686 5.111,2.0123 6.4594,1.7962 0.7603,-0.1218 1.4819,-0.4853 2.5322,-1.0608 0.6573,-0.3602 0.9884,-0.5985 0.1269,-1.0421 -0.312,-0.1607 -0.7566,-0.3262 -1.3895,-0.5574 -4.3376,-1.5844 -4.807,-1.3701 -6.4444,-0.6224 -0.1744,0.0796 -0.3623,0.1644 -0.5261,0.2377h-0zM16.7201,20.8098c1.8489,-0.8276 2.2799,-1.0205 2.2799,-3.2928v-10.022c0,-0.1382 -0.0473,-0.274 -0.1373,-0.3941s-0.2195,-0.2203 -0.3759,-0.2908c-0.1564,-0.0705 -0.3343,-0.1089 -0.5161,-0.1115 -0.1819,-0.0025 -0.3614,0.031 -0.5211,0.0971l-0.0923,0.0382c-1.502,0.842 -2.3794,1.3667 -3.3171,1.5181 -1.4591,0.2356 -3.0642,-0.433 -7.3956,-2.2173l-0.0923,-0.0382c-0.1597,-0.0662 -0.3392,-0.0996 -0.5211,-0.0971 -0.1819,0.0025 -0.3597,0.0409 -0.5161,0.1115 -0.1564,0.0705 -0.2859,0.1708 -0.3759,0.2909 -0.09,0.1201 -0.1373,0.2559 -0.1373,0.3941v10.022c0,0.1362 -0.0005,0.2648 -0.001,0.3863 -0.0085,2.0629 -0.0087,2.1084 2.7328,3.1098 5.5921,2.0427 6.1973,1.7663 8.3082,0.8024 0.0732,-0.0334 0.1483,-0.0677 0.2254,-0.1027 0.1597,-0.0725 0.3105,-0.14 0.4529,-0.2038z',
+                chiron: 'm8.4,3h-0.0557c-1.0775,-0 -1.9665,-0 -2.6817,0.0774 -0.7461,0.0808 -1.4206,0.2555 -2.0138,0.6865 -0.3396,0.2467 -0.6382,0.5454 -0.8849,0.8849 -0.431,0.5932 -0.6057,1.2677 -0.6865,2.0138 -0.0775,0.7151 -0.0775,1.6041 -0.0774,2.6817v1.3114c-0,1.0775 -0,1.9665 0.0774,2.6817 0.0808,0.7461 0.2555,1.4206 0.6865,2.0137 0.2467,0.3396 0.5454,0.6383 0.8849,0.885 0.4135,0.3004 0.8665,0.4763 1.3557,0.5826 0.0183,1.4667 0.1098,2.3134 0.5684,2.9447 0.185,0.2546 0.409,0.4786 0.6637,0.6637 0.7886,0.5729 1.9135,0.5729 4.1634,0.5729h3.2c2.2498,0 3.3748,0 4.1634,-0.5729 0.2546,-0.1851 0.4786,-0.4091 0.6637,-0.6637 0.4586,-0.6313 0.5501,-1.478 0.5683,-2.9447 0.4893,-0.1063 0.9423,-0.2822 1.3557,-0.5826 0.3396,-0.2467 0.6383,-0.5454 0.885,-0.885 0.4309,-0.5931 0.6056,-1.2676 0.6865,-2.0137 0.0774,-0.7152 0.0774,-1.6042 0.0774,-2.6817v-1.3114c0,-1.0775 0,-1.9665 -0.0774,-2.6817 -0.0809,-0.7461 -0.2556,-1.4206 -0.6865,-2.0138 -0.2467,-0.3396 -0.5454,-0.6382 -0.885,-0.8849 -0.5931,-0.431 -1.2676,-0.6057 -2.0137,-0.6865 -0.7152,-0.0775 -1.6042,-0.0775 -2.6817,-0.0774h-7.2557zM15.665,15c1.1118,-0.0001 1.8736,-0.0026 2.4569,-0.0658 0.576,-0.0624 0.8583,-0.1742 1.0537,-0.3162 0.1698,-0.1233 0.3191,-0.2726 0.4424,-0.4424 0.142,-0.1954 0.2538,-0.4777 0.3162,-1.0537 0.0644,-0.5946 0.0658,-1.3747 0.0658,-2.5219v-1.2c0,-1.1472 -0.0014,-1.9273 -0.0658,-2.5219 -0.0624,-0.576 -0.1742,-0.8582 -0.3162,-1.0536 -0.1233,-0.1698 -0.2726,-0.3191 -0.4424,-0.4425 -0.1954,-0.142 -0.4777,-0.2538 -1.0537,-0.3162 -0.5946,-0.0644 -1.3747,-0.0658 -2.5219,-0.0658h-7.2c-1.1472,0 -1.9273,0.0014 -2.5219,0.0658 -0.576,0.0624 -0.8582,0.1742 -1.0536,0.3162 -0.1698,0.1234 -0.3191,0.2727 -0.4425,0.4425 -0.142,0.1954 -0.2538,0.4777 -0.3162,1.0536 -0.0644,0.5947 -0.0658,1.3747 -0.0658,2.5219v1.2c0,1.1472 0.0014,1.9273 0.0658,2.5219 0.0624,0.576 0.1742,0.8583 0.3162,1.0537 0.1234,0.1698 0.2727,0.3191 0.4425,0.4424 0.1954,0.142 0.4777,0.2538 1.0536,0.3162 0.5834,0.0632 1.3452,0.0657 2.457,0.0658h7.33z',
+                cucumber:
+                    'm8.2522,6.6265 l2.4062,1.2031c0.8445,0.4223 1.8387,0.4223 2.6832,0l2.4062,-1.2031c0.5159,-0.258 0.5159,-0.9942 0,-1.2522l-2.4062,-1.2031c-0.8445,-0.4223 -1.8387,-0.4223 -2.6832,0l-2.4062,1.2031c-0.5159,0.258 -0.5159,0.9942 0,1.2522zM12,10.2496c-1.4143,0 -3.3087,-0.7801 -5.6832,-2.3403 -0.1386,-0.0911 -0.3009,-0.1396 -0.4668,-0.1396 -0.4694,0 -0.85,0.3806 -0.85,0.85v6.6321c0,0.8018 0.3845,1.5549 1.0339,2.025 2.5073,1.8153 4.4961,2.7229 5.9661,2.7229s3.4587,-0.9076 5.9661,-2.7229c0.6494,-0.4701 1.0339,-1.2232 1.0339,-2.025v-6.632c0,-0.1659 -0.0485,-0.3282 -0.1396,-0.4668 -0.2578,-0.3923 -0.7849,-0.5014 -1.1772,-0.2436 -2.3745,1.5602 -4.2689,2.3403 -5.6832,2.3403z',
+                mini: 'm17.939,8.0749c0,1.64 -2.659,2.9695 -5.939,2.9695 -3.2799,0 -5.9389,-1.3295 -5.9389,-2.9695s2.6589,-2.9695 5.9389,-2.9695c3.28,0 5.939,1.3295 5.939,2.9695zM19.8807,11.0635c0.0781,0.1264 0.1194,0.272 0.1194,0.4206v4.3451c0,2.2093 -3.5817,4 -7.9999,4 -4.4183,0 -8.0001,-1.7908 -8.0001,-4v-4.3451c-0.0002,-0.1486 0.0411,-0.2944 0.1191,-0.4208 0.0781,-0.1265 0.1898,-0.2287 0.3227,-0.2952s0.2817,-0.0946 0.4298,-0.0813c0.148,0.0134 0.2894,0.0678 0.4082,0.1571 2.005,1.2692 4.3492,1.8975 6.7203,1.8011 2.371,0.0964 4.7151,-0.5319 6.7201,-1.8011 0.1189,-0.0891 0.2602,-0.1433 0.4081,-0.1566 0.148,-0.0133 0.2967,0.0148 0.4296,0.0813 0.1329,0.0664 0.2446,0.1686 0.3227,0.2949z',
+            };
+            // for PulseSync: END native pulseSyncCastDeviceIconPath helper
+            // for PulseSync: BEGIN native pulseSyncRenderCastDeviceIcon helper
+            const pulseSyncRenderCastDeviceIcon = (e, t = '') =>
+                (0, pulseSyncPlayerJsx.jsx)('span', {
+                    className: 'PulseSync_castPopoverItemIcon'.concat(t ? ' '.concat(t) : ''),
+                    'aria-hidden': !0,
+                    children: (0, pulseSyncPlayerJsx.jsx)('svg', {
+                        width: '32',
+                        height: '32',
+                        viewBox: '0 0 24 24',
+                        fill: 'none',
+                        xmlns: 'http://www.w3.org/2000/svg',
+                        children: (0, pulseSyncPlayerJsx.jsx)('path', {
+                            d: pulseSyncCastDeviceIconPath[pulseSyncGetCastDeviceIconKind(e)] ?? pulseSyncCastDeviceIconPath.station,
+                            fill: 'currentColor',
+                            fillRule: 'evenodd',
+                            clipRule: 'evenodd',
+                        }),
+                    }),
+                });
+            // for PulseSync: END native pulseSyncRenderCastDeviceIcon helper
+            // for PulseSync: BEGIN native pulseSyncGetActiveCastDeviceRow helper
+            const pulseSyncGetActiveCastDeviceRow = (e, t) => (t ? e.find((e) => !e.isThisDevice && e.accountSpeaker?.id === t) : null);
+            // for PulseSync: END native pulseSyncGetActiveCastDeviceRow helper
+            // for PulseSync: BEGIN native pulseSyncSelectYandexStationSpeaker helper
+            const pulseSyncSelectYandexStationSpeaker = (e) =>
+                window.pulseSyncYandexStationCast?.activate
+                    ? window.pulseSyncYandexStationCast.activate(e)
+                    : window.musicDesktop?.pulsesync?.station?.selectSpeaker?.(e);
+            // for PulseSync: END native pulseSyncSelectYandexStationSpeaker helper
+            // for PulseSync: BEGIN native pulseSyncIsYandexStationCastEnabled helper
+            const pulseSyncIsYandexStationCastEnabled = () => {
+                try {
+                    return window.__pulseSyncYandexStationCastEnabled ?? window.ENABLE_YANDEX_STATION_CAST?.() ?? !0;
+                } catch (e) {
+                    return !0;
+                }
+            };
+            // for PulseSync: END native pulseSyncIsYandexStationCastEnabled helper
+            // for PulseSync: BEGIN native pulseSyncApplyYandexStationState helper
+            const pulseSyncApplyYandexStationState = (e, t) => {
+                const a = Array.isArray(e?.accountSpeakers) ? e.accountSpeakers : [],
+                    i = Array.isArray(e?.localSpeakers) ? e.localSpeakers : [];
+                t.setActiveSpeakerId(e?.activeSpeaker?.accountSpeaker?.id ?? window.pulseSyncYandexStationCast?.activeSpeakerId ?? null);
+                t.setDeviceRows([
+                    {
+                        isThisDevice: !0,
+                    },
+                    ...pulseSyncBuildCastDeviceRows(a, i),
+                ]);
+                t.setDevicesLoaded(Boolean(e?.firstFlowCompleted));
+                t.setDevicesLoading(Boolean(e?.refreshing));
+            };
+            // for PulseSync: END native pulseSyncApplyYandexStationState helper
+            // for PulseSync: BEGIN native pulseSyncGetCastPopoverShift helper
+            const pulseSyncGetCastPopoverShift = (e) => {
+                const t = e?.getBoundingClientRect?.();
+                if (!t) return 0;
+                const a = 320,
+                    i = 12,
+                    n = window.innerWidth || document.documentElement?.clientWidth || a,
+                    r = t.left + t.width / 2,
+                    l = r - a / 2,
+                    s = r + a / 2;
+                if (l < i) return i - l;
+                if (s > n - i) return n - i - s;
+                return 0;
+            };
+            // for PulseSync: END native pulseSyncGetCastPopoverShift helper
+            // for PulseSync: BEGIN native pulseSyncYandexStationCastControl helper
+            const pulseSyncYandexStationCastControl = (0, h.PA)((e) => {
+                let { buttonClassName: t, disabled: a } = e,
+                    { formatMessage: i } = (0, pulseSyncPlayerIntl.A)(),
+                    [r, l] = (0, pulseSyncPlayerReact.useState)(!1),
+                    [s, d] = (0, pulseSyncPlayerReact.useState)(!1),
+                    [_, m] = (0, pulseSyncPlayerReact.useState)(0),
+                    [v, y] = (0, pulseSyncPlayerReact.useState)([]),
+                    [g, b] = (0, pulseSyncPlayerReact.useState)(window.pulseSyncYandexStationCast?.activeSpeakerId ?? null),
+                    [x, A] = (0, pulseSyncPlayerReact.useState)(null),
+                    [f, C] = (0, pulseSyncPlayerReact.useState)(null),
+                    [k, P] = (0, pulseSyncPlayerReact.useState)(!1),
+                    [j, S] = (0, pulseSyncPlayerReact.useState)(!1),
+                    [castHoveredDeviceKey, setCastHoveredDeviceKey] = (0, pulseSyncPlayerReact.useState)(null),
+                    [castEnabled, setCastEnabled] = (0, pulseSyncPlayerReact.useState)(pulseSyncIsYandexStationCastEnabled),
+                    castSelectionRef = (0, pulseSyncPlayerReact.useRef)(0),
+                    I = (0, pulseSyncPlayerReact.useRef)(null),
+                    w = (0, pulseSyncPlayerReact.useRef)(null),
+                    castFrameRef = (0, pulseSyncPlayerReact.useRef)(null),
+                    M = (0, pulseSyncPlayerReact.useCallback)(() => {
+                        cancelAnimationFrame(castFrameRef.current);
+                        l(!1);
+                        clearTimeout(w.current);
+                        w.current = setTimeout(() => {
+                            d(!1);
+                            setCastHoveredDeviceKey(null);
+                        }, 160);
+                    }, []),
+                    B = (0, pulseSyncPlayerReact.useCallback)(() => {
+                        m(pulseSyncGetCastPopoverShift(I.current));
+                    }, []),
+                    O = (0, pulseSyncPlayerReact.useCallback)(() => {
+                        clearTimeout(w.current);
+                        d(!0);
+                        cancelAnimationFrame(castFrameRef.current);
+                        castFrameRef.current = requestAnimationFrame(() => {
+                            if (!I.current || !pulseSyncIsYandexStationCastEnabled()) return;
+                            B();
+                            l(!0);
+                        });
+                    }, [B]),
+                    V = (0, pulseSyncPlayerReact.useCallback)(() => {
+                        r ? M() : O();
+                    }, [r, M, O]);
+                (0, pulseSyncPlayerReact.useEffect)(() => {
+                    if (!castEnabled) return;
+                    const station = window.musicDesktop?.pulsesync?.station;
+                    let current = true,
+                        receivedState = false,
+                        activeSpeakerId;
+                    const applyState = (state) => {
+                        if (!current || !pulseSyncIsYandexStationCastEnabled()) return;
+                        receivedState = true;
+                        pulseSyncApplyYandexStationState(state, {
+                            setActiveSpeakerId: b,
+                            setDeviceRows: y,
+                            setDevicesLoaded: S,
+                            setDevicesLoading: P,
+                        });
+                    };
+                    const onConnectionChange = (event) => {
+                        if (!current || !pulseSyncIsYandexStationCastEnabled()) return;
+                        activeSpeakerId = event.detail?.activeSpeakerId ?? null;
+                        b(activeSpeakerId);
+                    };
+                    window.addEventListener('pulse-sync-yandex-station-cast-change', onConnectionChange);
+                    const unsubscribe = station?.onState?.(applyState);
+                    const loadDevices = async () => {
+                        try {
+                            const state = await station?.getState?.();
+                            if (!current || receivedState || !pulseSyncIsYandexStationCastEnabled()) return;
+                            applyState(state);
+                            if (activeSpeakerId !== undefined) b(activeSpeakerId);
+                            if (!state) S(true);
+                        } catch (error) {
+                            if (!current || receivedState || !pulseSyncIsYandexStationCastEnabled()) return;
+                            console.warn('Failed to load Yandex Station cast devices', error);
+                            S(true);
+                            P(false);
+                        }
+                    };
+                    void loadDevices();
+                    return () => {
+                        current = false;
+                        castSelectionRef.current += 1;
+                        window.removeEventListener('pulse-sync-yandex-station-cast-change', onConnectionChange);
+                        unsubscribe?.();
+                    };
+                }, [castEnabled]);
+                (0, pulseSyncPlayerReact.useEffect)(() => {
+                    const e = (e) => {
+                        const t = e.detail?.enabled ?? pulseSyncIsYandexStationCastEnabled();
+                        setCastEnabled(t);
+                        if (!t) {
+                            castSelectionRef.current += 1;
+                            A(null);
+                            C(null);
+                            M();
+                            y([]);
+                            b(null);
+                            S(!1);
+                            P(!1);
+                        }
+                    };
+                    return (
+                        window.addEventListener('pulse-sync-yandex-station-cast-setting-change', e),
+                        e({}),
+                        () => {
+                            window.removeEventListener('pulse-sync-yandex-station-cast-setting-change', e);
+                        }
+                    );
+                }, [M]);
+                (0, pulseSyncPlayerReact.useEffect)(() => () => {
+                    clearTimeout(w.current);
+                    cancelAnimationFrame(castFrameRef.current);
+                }, []);
+                (0, pulseSyncPlayerReact.useEffect)(() => {
+                    if (!s) return;
+                    const e = (e) => {
+                        I.current?.contains?.(e.target) || M();
+                    };
+                    return (
+                        document.addEventListener('pointerdown', e, !0),
+                        () => {
+                            document.removeEventListener('pointerdown', e, !0);
+                        }
+                    );
+                }, [s, M]);
+                (0, pulseSyncPlayerReact.useEffect)(() => {
+                    if (!s) return;
+                    const e = () => B();
+                    return (
+                        B(),
+                        window.addEventListener('resize', e),
+                        () => {
+                            window.removeEventListener('resize', e);
+                        }
+                    );
+                }, [s, B]);
+                return a || !castEnabled
+                    ? null
+                    : (0, pulseSyncPlayerJsx.jsxs)('div', {
+                          ref: I,
+                          style: {
+                              position: 'relative',
+                              display: 'flex',
+                              alignItems: 'center',
+                          },
+                          children: [
+                              (0, pulseSyncPlayerJsx.jsx)(pulseSyncPlayerButton.t, {
+                                  className: t,
+                                  radius: 'round',
+                                  size: 'xxxs',
+                                  variant: 'text',
+                                  withRipple: !1,
+                                  'aria-label': i({
+                                      id: 'player-actions.cast',
+                                  }),
+                                  icon: g
+                                      ? pulseSyncRenderCastDeviceIcon(pulseSyncGetActiveCastDeviceRow(v, g), 'PulseSync_castPlayerButtonIcon')
+                                      : (0, pulseSyncPlayerJsx.jsx)(pulseSyncPlayerIcon.t, {
+                                            variant: 'cast',
+                                            size: 'xs',
+                                        }),
+                                  'aria-expanded': r,
+                                  onClick: V,
+                                  style: g
+                                      ? {
+                                            color: 'var(--ym-controls-color-primary-text-hovered)',
+                                        }
+                                      : void 0,
+                              }),
+                              s &&
+                                  (0, pulseSyncPlayerJsx.jsx)('div', {
+                                      className: 'PulseSync_castPopover',
+                                      style: {
+                                          opacity: r ? 1 : 0,
+                                          transform: 'translateX('.concat(_, 'px) ').concat(r ? 'translateY(0)' : 'translateY(10px)'),
+                                          pointerEvents: r ? 'auto' : 'none',
+                                      },
+                                      children: !j
+                                          ? (0, pulseSyncPlayerJsx.jsx)('div', {
+                                                className: 'PulseSync_castPopoverStatus PulseSync_castPopoverStatus_shimmer',
+                                                children: 'Поиск устройств...',
+                                            })
+                                          : (0, pulseSyncPlayerJsx.jsxs)(
+                                                'div',
+                                                {
+                                                    className: 'PulseSync_castPopoverContent',
+                                                    children: [
+                                                        (0, pulseSyncPlayerJsx.jsx)(
+                                                            'div',
+                                                            {
+                                                                className: 'PulseSync_castPopoverStatus PulseSync_castPopoverStatus_refreshing'.concat(
+                                                                    k ? ' PulseSync_castPopoverStatus_visible' : '',
+                                                                ),
+                                                                children: 'Обновляем список устройств...',
+                                                            },
+                                                            'cast-refreshing',
+                                                        ),
+                                                        v.length
+                                                            ? v.map((e) => {
+                                                                  const t = !e.isThisDevice && !e.canUseLocal,
+                                                                      a = e.isThisDevice ? void 0 : (e.accountSpeaker?.roomName ?? e.accountSpeaker?.householdName),
+                                                                      r = e.accountSpeaker?.id,
+                                                                      selectionTarget = e.isThisDevice ? 'pulse-sync-this-device' : r,
+                                                                      isConnecting = x === selectionTarget && (e.isThisDevice || g !== r),
+                                                                      hasConnectionError = f === selectionTarget && (e.isThisDevice ? !!g : g !== r),
+                                                                      isDisabled = t || !!x || !selectionTarget,
+                                                                      isConnected = e.isThisDevice ? !g : !!r && g === r,
+                                                                      i = e.isThisDevice
+                                                                          ? isConnecting
+                                                                              ? 'Отключение...'
+                                                                              : hasConnectionError
+                                                                                ? 'Не удалось отключить колонку'
+                                                                                : g
+                                                                                  ? 'Отключить колонку'
+                                                                                  : 'Сейчас выбрано'
+                                                                          : isConnecting
+                                                                            ? 'Подключение...'
+                                                                            : hasConnectionError
+                                                                              ? 'Ошибка подключения'
+                                                                              : g === r
+                                                                                ? 'Подключено'
+                                                                                : e.canUseLocal
+                                                                                  ? 'В сети'
+                                                                                  : 'Вне локальной сети',
+                                                                      n = e.isThisDevice
+                                                                          ? 'pulse-sync-this-device'
+                                                                          : (e.accountSpeaker?.id ?? e.accountSpeaker?.name ?? e.localSpeaker?.deviceId);
+                                                                  return (0, pulseSyncPlayerJsx.jsxs)('button', {
+                                                                      key: n,
+                                                                      type: 'button',
+                                                                      className: 'PulseSync_castPopoverItem'.concat(
+                                                                          isConnected || (!isDisabled && castHoveredDeviceKey === n)
+                                                                              ? ' PulseSync_castPopoverItem_active'
+                                                                              : '',
+                                                                      ),
+                                                                      disabled: isDisabled,
+                                                                      onClick: isDisabled
+                                                                          ? void 0
+                                                                          : async () => {
+                                                                                if (!selectionTarget || !pulseSyncIsYandexStationCastEnabled()) return;
+                                                                                const selectionId = ++castSelectionRef.current;
+                                                                                A(selectionTarget);
+                                                                                C(null);
+                                                                                try {
+                                                                                    const result = e.isThisDevice
+                                                                                        ? await (window.pulseSyncYandexStationCast?.clear
+                                                                                              ? window.pulseSyncYandexStationCast.clear()
+                                                                                              : window.musicDesktop?.pulsesync?.station?.clearSpeaker?.())
+                                                                                        : await pulseSyncSelectYandexStationSpeaker(selectionTarget);
+                                                                                    if (
+                                                                                        selectionId !== castSelectionRef.current ||
+                                                                                        result?.code === 'STATION_SELECTION_SUPERSEDED'
+                                                                                    )
+                                                                                        return;
+                                                                                    if (!result?.ok) {
+                                                                                        C(selectionTarget);
+                                                                                        console.warn('Failed to select Yandex Station cast output', result);
+                                                                                        return;
+                                                                                    }
+                                                                                    b(e.isThisDevice ? null : selectionTarget);
+                                                                                    M();
+                                                                                } catch (error) {
+                                                                                    if (selectionId !== castSelectionRef.current) return;
+                                                                                    C(selectionTarget);
+                                                                                    console.warn('Failed to select Yandex Station cast output', error);
+                                                                                } finally {
+                                                                                    if (selectionId === castSelectionRef.current) A(null);
+                                                                                }
+                                                                            },
+                                                                      onMouseEnter: isDisabled ? void 0 : () => setCastHoveredDeviceKey(n),
+                                                                      onMouseLeave: isDisabled ? void 0 : () => setCastHoveredDeviceKey(null),
+                                                                      children: [
+                                                                          pulseSyncRenderCastDeviceIcon(e),
+                                                                          (0, pulseSyncPlayerJsx.jsxs)('div', {
+                                                                              style: {
+                                                                                  display: 'flex',
+                                                                                  alignItems: 'flex-start',
+                                                                                  flexDirection: 'column',
+                                                                                  minWidth: 0,
+                                                                                  flex: '1 1 auto',
+                                                                              },
+                                                                              children: [
+                                                                                  (0, pulseSyncPlayerJsx.jsxs)('span', {
+                                                                                      style: {
+                                                                                          display: 'flex',
+                                                                                          gap: '5px',
+                                                                                          alignItems: 'baseline',
+                                                                                          minWidth: 0,
+                                                                                          maxWidth: '100%',
+                                                                                      },
+                                                                                      children: [
+                                                                                          (0, pulseSyncPlayerJsx.jsx)('span', {
+                                                                                              className: 'PulseSync_castPopoverItemTitle',
+                                                                                              children: e.isThisDevice
+                                                                                                  ? 'Это устройство'
+                                                                                                  : (e.accountSpeaker?.name ?? e.accountSpeaker?.id ?? 'Yandex Station'),
+                                                                                          }),
+                                                                                          a &&
+                                                                                              (0, pulseSyncPlayerJsx.jsx)('span', {
+                                                                                                  className: 'PulseSync_castPopoverItemMeta PulseSync_castPopoverItemRoom',
+                                                                                                  children: (0, pulseSyncPlayerJsx.jsx)('span', {
+                                                                                                      className: 'PulseSync_castPopoverItemRoomText',
+                                                                                                      children: a,
+                                                                                                  }),
+                                                                                              }),
+                                                                                      ],
+                                                                                  }),
+                                                                                  (0, pulseSyncPlayerJsx.jsx)('span', {
+                                                                                      className: 'PulseSync_castPopoverItemMeta'
+                                                                                          .concat(isConnecting ? ' PulseSync_castPopoverItemMeta_shimmer' : '')
+                                                                                          .concat(hasConnectionError ? ' PulseSync_castPopoverItemMeta_error' : ''),
+                                                                                      children: i,
+                                                                                  }),
+                                                                              ],
+                                                                          }),
+                                                                          isConnected &&
+                                                                              (0, pulseSyncPlayerJsx.jsx)('span', {
+                                                                                  children: (0, pulseSyncPlayerJsx.jsx)('svg', {
+                                                                                      width: '16',
+                                                                                      height: '16',
+                                                                                      fill: 'currentColor',
+                                                                                      xmlns: 'http://www.w3.org/2000/svg',
+                                                                                      children: (0, pulseSyncPlayerJsx.jsx)('path', {
+                                                                                          d: 'M6.5 11.5l-3.5-3.5 1.4-1.4L6.5 8.7l5.1-5.1 1.4 1.4z',
+                                                                                      }),
+                                                                                  }),
+                                                                              }),
+                                                                      ],
+                                                                  });
+                                                              })
+                                                            : (0, pulseSyncPlayerJsx.jsx)(
+                                                                  'div',
+                                                                  {
+                                                                      className: 'PulseSync_castPopoverStatus',
+                                                                      children: 'Устройства не найдены',
+                                                                  },
+                                                                  'cast-empty',
+                                                              ),
+                                                    ],
+                                                },
+                                                'cast-content',
+                                            ),
+                                  }),
+                          ],
+                      });
+            });
+            // for PulseSync: END native pulseSyncYandexStationCastControl helper
+            // for PulseSync: BEGIN native pulseSyncPlayerBarRefreshers helper
+            const pulseSyncPlayerBarRefreshers = new Set();
+            // for PulseSync: END native pulseSyncPlayerBarRefreshers helper
+            // for PulseSync: BEGIN native pulseSyncRefreshPlayerBars helper
+            const pulseSyncRefreshPlayerBars = () => pulseSyncPlayerBarRefreshers.forEach((refresh) => refresh());
+            // for PulseSync: END native pulseSyncRefreshPlayerBars helper
             let tU = (0, h.PA)((e) => {
                 var t;
+                // for PulseSync: BEGIN register player-bar rerender callbacks for live mod preferences
+                const [, forcePlayerBarRerender] = (0, g.useReducer)((revision) => revision + 1, 0);
+                (0, g.useEffect)(() => {
+                    const onNativeSlotChange = (event) => {
+                        if (event.detail === 'playerBarButtons') forcePlayerBarRerender();
+                    };
+                    pulseSyncPlayerBarRefreshers.add(forcePlayerBarRerender);
+                    window.forcePlayerBarRerender = pulseSyncRefreshPlayerBars;
+                    window.addEventListener('pulse-sync-yandex-station-cast-setting-change', forcePlayerBarRerender);
+                    document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                    document.addEventListener('pulsesync:runtime-ready', forcePlayerBarRerender);
+                    forcePlayerBarRerender();
+                    return () => {
+                        document.removeEventListener('pulsesync:runtime-ready', forcePlayerBarRerender);
+                        document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                        window.removeEventListener('pulse-sync-yandex-station-cast-setting-change', forcePlayerBarRerender);
+                        pulseSyncPlayerBarRefreshers.delete(forcePlayerBarRerender);
+                        if (!pulseSyncPlayerBarRefreshers.size && window.forcePlayerBarRerender === pulseSyncRefreshPlayerBars) delete window.forcePlayerBarRerender;
+                    };
+                }, [forcePlayerBarRerender]);
+                // for PulseSync: END register player-bar rerender callbacks for live mod preferences
                 let {
                         className: a,
                         entityMeta: i,
@@ -4133,6 +4748,17 @@
                     } = (0, L.g)(),
                     [D, U] = (0, g.useState)(!1),
                     [z, W] = (0, g.useState)(!1),
+                    // for PulseSync: BEGIN player download filename, progress state and desktop download action
+                    [downloadSnapshot, setDownloadSnapshot] = (0, g.useState)(null),
+                    downloadProgress = i?.id != null && downloadSnapshot?.trackId === i.id ? downloadSnapshot.progress : 0,
+                    trackDownloadName = (0, g.useMemo)(() => {
+                        const artists = (i?.artists ?? []).map((artist) => artist.name).filter(Boolean).join(', ');
+                        return [artists, i?.title].filter(Boolean).join(' — ');
+                    }, [i]),
+                    onDownloadClick = (0, g.useCallback)(() => {
+                        if (i?.id) window.musicDesktop?.pulsesync?.downloads?.track?.(i.id, trackDownloadName);
+                    }, [i, trackDownloadName]),
+                    // for PulseSync: END player download filename, progress state and desktop download action
                     { formatMessage: F } = (0, C.A)(),
                     K = _ && !A.isGenerativeContext,
                     V = A.canSpeed && (null == i ? void 0 : i.supportsSpeedControl),
@@ -4163,6 +4789,45 @@
                             _ && 1 === e.detail && (null == i ? void 0 : i.hasTrackLink) && !y.isOpened && Z();
                         }
                     }),
+                    // for PulseSync: BEGIN load, prefetch and restore fallback synchronized lyrics in the player bar
+                    sonataRuntimeState = (0, tt.e)(),
+                    syncLyrics = y.syncLyrics,
+                    trackId = i?.id,
+                    nativeLyricsAvailable = !!(i?.isSyncLyricsAvailable || i?.isSyncLyricsAvailableWithOfflineFeature || i?.hasSyncLyrics),
+                    cachedLyricsAvailable = !!trackId && syncLyrics.hasLyricsForTrack(trackId),
+                    syncLyricsAvailable = nativeLyricsAvailable || cachedLyricsAvailable,
+                    isCurrentLyricsTrack = !!trackId && String(syncLyrics.currentTrackId) === String(trackId),
+                    hasDisplayedLyrics = isCurrentLyricsTrack && syncLyrics.isResolved && !!syncLyrics.lines?.length,
+                    lrclibSyncLyricsEffect =
+                        ((0, g.useEffect)(() => {
+                            if (!trackId || i?.isNonMusic) return;
+                            let lrclibEnabled = true;
+                            try {
+                                lrclibEnabled = window.nativeSettings?.get('modSettings.lrclib.useText') !== false;
+                            } catch (_error) {}
+                            if (!isCurrentLyricsTrack && (syncLyricsAvailable || lrclibEnabled || i.trackSource === 'UGC')) {
+                                void syncLyrics.getData(trackId);
+                            } else if (cachedLyricsAvailable && !hasDisplayedLyrics && !syncLyrics.isLoadingForTrack(trackId)) {
+                                void syncLyrics.getData(trackId);
+                            }
+                        }, [trackId, i?.isNonMusic, i?.trackSource, isCurrentLyricsTrack, syncLyricsAvailable, cachedLyricsAvailable, hasDisplayedLyrics, syncLyrics]),
+                        null),
+                    prefetchSyncLyricsEffect =
+                        ((0, g.useEffect)(() => {
+                            void syncLyrics.prefetchNextTrack(sonataRuntimeState);
+                        }, [trackId, syncLyrics, sonataRuntimeState]),
+                        null),
+                    restoreSyncLyricsEffect =
+                        ((0, g.useEffect)(() => {
+                            if (!isCurrentLyricsTrack || syncLyrics.isLoadingForTrack(trackId)) return;
+                            if (syncLyrics.isRejected || syncLyrics.hasInvalidLyrics) {
+                                y.autoHideSyncLyrics(trackId);
+                            } else if (hasDisplayedLyrics) {
+                                y.restoreSyncLyricsForTrack(trackId);
+                            }
+                        }, [trackId, isCurrentLyricsTrack, syncLyrics.isLoading, syncLyrics.isRejected, syncLyrics.hasInvalidLyrics, hasDisplayedLyrics, syncLyrics, y]),
+                        null),
+                    // for PulseSync: END load, prefetch and restore fallback synchronized lyrics in the player bar
                     et = (0, g.useCallback)(
                         (e) => {
                             let { isPopoverEnabled: t } = e,
@@ -4172,8 +4837,10 @@
                                 radius: 'round',
                                 size: 'xxxs',
                                 variant: 'text',
-                                disabled: !(null == i ? void 0 : i.isSyncLyricsAvailableWithOfflineFeature) || k,
-                                'aria-hidden': !(null == i ? void 0 : i.isSyncLyricsAvailableWithOfflineFeature),
+                                // for PulseSync: BEGIN enable and expose the player-bar lyrics button for fallback results
+                                disabled: !syncLyricsAvailable || k,
+                                'aria-hidden': !syncLyricsAvailable,
+                                // for PulseSync: END enable and expose the player-bar lyrics button for fallback results
                                 withRipple: !1,
                                 'aria-label': a,
                                 icon: (0, m.jsx)(I.t, { variant: 'syncLyrics', size: 'xs' }),
@@ -4181,7 +4848,9 @@
                                 'data-test-id': S.e8.player.PLAYERBAR_DESKTOP_SYNC_LYRICS_BUTTON,
                             });
                         },
-                        [F, y.showSyncLyrics, null == i ? void 0 : i.isSyncLyricsAvailableWithOfflineFeature, k],
+                        // for PulseSync: BEGIN refresh player-bar lyrics controls when fallback availability changes
+                        [F, y.showSyncLyrics, syncLyricsAvailable, k],
+                        // for PulseSync: END refresh player-bar lyrics controls when fallback availability changes
                     ),
                     ea = (0, g.useMemo)(
                         () =>
@@ -4276,7 +4945,74 @@
                                   entityMeta: i,
                               }),
                     ),
-                    el = M.checkExperiment(Y.z.WebNextNewWaveTab, 'on') || M.checkExperiment(Y.z.WebNextNewWaveTab, 'on1');
+                    // for PulseSync WebHost: BEGIN player button layout, addon slots, download progress and audio quality state
+                    el = window.CHANGE_DISLIKE_BUTTON_POS?.() ?? true;
+                const pulseSyncInjectPlayerBarButtons = (items) =>
+                    window.pulsesyncApi?.injectNativeSlotItems?.('playerBarButtons', items, {
+                        eventDetail: null,
+                        renderItem: ({ key, payload, activate }) => {
+                            const label = String(payload?.label ?? '').trim(),
+                                description = String(payload?.description ?? '').trim(),
+                                icon = String(payload?.icon ?? '').trim();
+                            if (!label || !icon) return null;
+                            return (0, m.jsx)(
+                                pulseSyncPlayerTooltip.k,
+                                {
+                                    title: label,
+                                    ...(description
+                                        ? {
+                                              description,
+                                          }
+                                        : {}),
+                                    children: (0, m.jsx)(B.t, {
+                                        className: tD().settingsButton,
+                                        radius: 'round',
+                                        size: 'xxxs',
+                                        variant: 'text',
+                                        withRipple: !1,
+                                        'aria-label': label,
+                                        icon: (0, m.jsx)(I.t, {
+                                            variant: icon,
+                                            size: 'xs',
+                                        }),
+                                        onClick: activate,
+                                        'data-pulsesync-addon-player-button': '',
+                                    }),
+                                },
+                                key,
+                            );
+                        },
+                    }) ?? items;
+                (0, g.useEffect)(() => {
+                    setDownloadSnapshot(null);
+                    if (!trackId) return;
+                    const unsubscribe = window.musicDesktop?.pulsesync?.downloads?.onProgress?.((progressId, progress) => {
+                        if (progressId === `trackDownload|${trackId}`) setDownloadSnapshot({ trackId, progress });
+                    });
+                    return () => unsubscribe?.();
+                }, [trackId]);
+                // for PulseSync: BEGIN subscribe to the current track quality
+                const [qualitySnapshot, setQualitySnapshot] = (0, g.useState)(null),
+                    parsedTrackQualityInfo =
+                        trackId != null && String(qualitySnapshot?.trackId) === String(trackId) ? qualitySnapshot.info : null,
+                    trackQualityMark = window.SHOW_CODEC_INSTEAD_OF_QUALITY_MARK?.() ? parsedTrackQualityInfo?.codec : parsedTrackQualityInfo?.quality;
+                (0, g.useEffect)(() => {
+                    let unsubscribe;
+                    const subscribe = () => {
+                        if (unsubscribe || !sonataRuntimeState) return;
+                        unsubscribe = window.PulseSyncTrackQuality?.subscribeToCurrentTrack(sonataRuntimeState, (info, trackId) => {
+                            setQualitySnapshot({ info, trackId });
+                        });
+                    };
+                    document.addEventListener('pulsesync:runtime-ready', subscribe);
+                    subscribe();
+                    return () => {
+                        document.removeEventListener('pulsesync:runtime-ready', subscribe);
+                        unsubscribe?.();
+                    };
+                }, [sonataRuntimeState]);
+                // for PulseSync: END subscribe to the current track quality
+                // for PulseSync WebHost: END player button layout, addon slots, download progress and audio quality state
                 return (0, m.jsx)('section', {
                     style: R.isAdvertShown ? void 0 : $,
                     className: (0, p.$)(tD().root, tD().important, a, { [tD().root_interactive]: _ }),
@@ -4354,6 +5090,9 @@
                                                 (0, m.jsx)(tB.WithOffline, {
                                                     fallback: (0, m.jsx)(tT._, { disabled: !i || R.isAdvertShown, isDisliked: r, onClick: o, iconSize: 'xs' }),
                                                 }),
+                                            // for PulseSync: BEGIN show room or remote-device text in the existing player status position
+                                            (0, m.jsx)(pulseSyncControlStatus.S, {}),
+                                            // for PulseSync: END show room or remote-device text in the existing player status position
                                         ],
                                     }),
                                     (0, m.jsxs)('div', {
@@ -4363,19 +5102,73 @@
                                                 !A.isGenerativeContext &&
                                                 !R.isAdvertShown &&
                                                 (0, m.jsxs)(m.Fragment, {
-                                                    children: [
+                                                    // for PulseSync WebHost: BEGIN inject native addon items into the player-bar button group
+                                                    children: pulseSyncInjectPlayerBarButtons([
                                                         V && (0, m.jsx)(tw.i, { iconSize: 'l' }),
                                                         ea,
-                                                        en,
-                                                        (0, m.jsx)(tL.p$, {
-                                                            placement: 'bottom',
-                                                            open: z,
-                                                            onOpenChange: W,
-                                                            icon: (0, m.jsx)(I.t, { variant: 'settings', size: 'xs' }),
-                                                            size: 'xxxs',
-                                                            referenceClassName: tD().settingsButton,
+                                                        // for PulseSync: BEGIN player-bar cast, download and audio quality controls
+                                                        (0, m.jsx)(pulseSyncYandexStationCastControl, {
+                                                            buttonClassName: tD().settingsButton,
+                                                            disabled: R.isAdvertShown,
                                                         }),
-                                                    ],
+                                                        en,
+                                                        (0, m.jsx)(pulseSyncPlayerTooltip.k, {
+                                                            title: 'Скачать трек в файл',
+                                                            description: trackId
+                                                                ? 'Скачать трек в читаемый файл на вашем ПК'
+                                                                : 'Не удалось получить данные о треке',
+                                                            children: (0, m.jsx)(B.t, {
+                                                                className: tD().settingsButton,
+                                                                radius: 'round',
+                                                                size: 'xxxs',
+                                                                variant: 'text',
+                                                                withRipple: !1,
+                                                                'aria-label': 'Скачать трек в файл',
+                                                                disabled: !trackId,
+                                                                onClick: onDownloadClick,
+                                                                icon: (0, m.jsxs)('span', {
+                                                                    style: { display: 'flex', flexDirection: 'column', gap: '2px' },
+                                                                    children: [
+                                                                        (0, m.jsx)(I.t, { variant: 'download', size: 'xxs', style: { width: '24px', height: '24px' } }),
+                                                                        (0, m.jsx)('span', {
+                                                                            style: {
+                                                                                backgroundColor: 'var(--ym-controls-color-secondary-text-enabled)',
+                                                                                width: downloadProgress > 0 ? downloadProgress + '%' : '0%',
+                                                                                transition: 'width 0.3s, opacity 0.3s linear 0.5s',
+                                                                                opacity: downloadProgress >= 0 && downloadProgress < 100 ? 1 : 0,
+                                                                                height: '2px',
+                                                                                borderRadius: '10px',
+                                                                            },
+                                                                        }),
+                                                                    ],
+                                                                }),
+                                                            }),
+                                                        }),
+                                                        (0, m.jsx)(pulseSyncPlayerTooltip.k, {
+                                                            title: 'Качество трека',
+                                                            description: parsedTrackQualityInfo?.label ?? 'Не удалось получить качество трека',
+                                                            children: (0, m.jsx)('div', {
+                                                                children: (0, m.jsx)(tL.p$, {
+                                                                    placement: 'bottom',
+                                                                    open: z,
+                                                                    onOpenChange: W,
+                                                                    // for PulseSync: BEGIN display the configured codec or quality mark in player settings
+                                                                    icon: trackQualityMark
+                                                                        ? (0, m.jsx)('span', {
+                                                                              className: tD().settingsButton,
+                                                                              style: { width: 'auto', height: 'auto', alignContent: 'center' },
+                                                                              children: trackQualityMark,
+                                                                          })
+                                                                        : (0, m.jsx)(I.t, { variant: 'settings', size: 'xs' }),
+                                                                    // for PulseSync: END display the configured codec or quality mark in player settings
+                                                                    size: 'xxxs',
+                                                                    referenceClassName: tD().settingsButton,
+                                                                }),
+                                                            }),
+                                                        }),
+                                                        // for PulseSync: END player-bar cast, download and audio quality controls
+                                                    ]),
+                                                    // for PulseSync WebHost: END inject native addon items into the player-bar button group
                                                 }),
                                             (0, m.jsx)(tv.r, { variant: th.q.VERTICAL, sonataVolume: null != f ? f : A.volume, onVolumeClick: Q, playbackId: x }),
                                         ],
@@ -5334,8 +6127,101 @@
                 });
             var aZ = a(26071),
                 aX = a.n(aZ);
+            // for PulseSync: BEGIN native NativeAddonNotification helper
+            const NativeAddonNotification = ({ notification, iconProps, closeToast }) => {
+                const { message, kind, coverUrl, link, isActive } = notification;
+                if (kind === 'error' && !iconProps && !coverUrl && !link)
+                    return (0, m.jsx)(a(66943).h, {
+                        error: message,
+                        closeToast,
+                    });
+                const caption = (0, m.jsxs)(ez.t, {
+                    className: kind === 'error' ? a(49397).message : undefined,
+                    variant: 'div',
+                    type: 'controls',
+                    size: 'm',
+                    role: kind === 'error' ? 'alert' : 'status',
+                    children: [
+                        message,
+                        link && ' ',
+                        link &&
+                            (0, m.jsx)(a(91292).N, {
+                                href: link.href,
+                                className: a(95641).link,
+                                onClick: (event) => {
+                                    if (!isActive()) return event.preventDefault();
+                                    closeToast?.();
+                                },
+                                children: (0, m.jsx)(ez.t, {
+                                    className: a(95641).title,
+                                    variant: 'span',
+                                    type: 'controls',
+                                    size: 'm',
+                                    children: link.label,
+                                }),
+                            }),
+                    ],
+                });
+                return (0, m.jsx)(a(59304).$, {
+                    className: kind === 'error' ? a(49397).root : undefined,
+                    message: caption,
+                    cover: coverUrl
+                        ? (0, m.jsx)(eR._, {
+                              src: coverUrl,
+                              size: 100,
+                              fit: 'cover',
+                              className: a(95641).image,
+                              'aria-hidden': true,
+                          })
+                        : iconProps
+                          ? (0, m.jsx)(I.t, iconProps)
+                          : undefined,
+                    coverRadius: 's',
+                    closeToast,
+                });
+            };
+            // for PulseSync: END native NativeAddonNotification helper
             let aQ = [{ id: aS.u.INFO }, { id: aS.u.ERROR, limit: 1 }, { id: aS.u.PRODUCT_WITHOUT_RECOMMENDATION }],
                 aJ = () => {
+                    // for PulseSync WebHost: BEGIN register native addon notifications
+                    const { notify, dismiss } = (0, aE.l)();
+                    (0, g.useEffect)(() => {
+                        let unregister;
+                        const register = () => {
+                            const api = window.pulsesyncApi;
+                            if (unregister || !api?.registerNativeNotifications) return;
+                            unregister = api.registerNativeNotifications({
+                                show: (notification) => {
+                                    const { id, icon, kind, durationMs, onClose } = notification;
+                                    const iconProps = icon ? I.resolveIcon(icon) : undefined;
+                                    if (icon && !iconProps) throw new TypeError('Notification icon is not in the native catalog');
+                                    const content = (0, m.jsx)(NativeAddonNotification, {
+                                        notification,
+                                        iconProps,
+                                    });
+                                    notify(content, {
+                                        containerId: kind === 'error' ? aS.u.ERROR : aS.u.INFO,
+                                        toastId: id,
+                                        autoClose: durationMs,
+                                        single: false,
+                                        onClose,
+                                    });
+                                },
+                                dismiss: (id) =>
+                                    dismiss({
+                                        notificationId: id,
+                                        forceClose: true,
+                                    }),
+                            });
+                        };
+                        document.addEventListener('pulsesync:runtime-ready', register);
+                        register();
+                        return () => {
+                            document.removeEventListener('pulsesync:runtime-ready', register);
+                            unregister?.();
+                        };
+                    }, [notify, dismiss]);
+                    // for PulseSync WebHost: END register native addon notifications
                     let e = (0, g.useRef)(null);
                     return (
                         (0, g.useEffect)(() => {
@@ -5432,6 +6318,9 @@
                         (e.COLLECTION = 'COLLECTION'),
                         (e.PLUS = 'PLUS'),
                         (e.MUZMARKET = 'MUZMARKET'),
+                        // for PulseSync: BEGIN settings sidebar navigation item ID
+                        (e.SETTINGS = 'SETTINGS'),
+                        // for PulseSync: END settings sidebar navigation item ID
                         e
                     );
                 })({}),
@@ -5518,6 +6407,16 @@
                                     title: a({ id: 'navigation.page-muzmarket' }),
                                     isEnabled: !o,
                                 }),
+                            // for PulseSync: BEGIN add the desktop settings sidebar navigation item
+                            n &&
+                                c.push({
+                                    id: a3.SETTINGS,
+                                    path: W.Z.settings.href,
+                                    availablePaths: [W.Z.settings.href],
+                                    title: a({ id: 'page.settings' }),
+                                    isEnabled: !0,
+                                }),
+                            // for PulseSync: END add the desktop settings sidebar navigation item
                             c
                         );
                     })({
@@ -5604,6 +6503,15 @@
                             iconNewVersionSelected: 'navigationMuzmarket',
                             analyticsParams: { to: Z.AppScreen.MuzmarketScreen, entityType: Z.EntityTypes.Muzmarket },
                         }),
+                        // for PulseSync: BEGIN settings sidebar icon and analytics metadata
+                        [a3.SETTINGS]: () => ({
+                            icon: 'settingsGear',
+                            iconSelected: 'settingsGear',
+                            iconNewVersion: 'settingsGear',
+                            iconNewVersionSelected: 'settingsGear',
+                            analyticsParams: { to: Z.AppScreen.SettingsScreen, entityType: Z.EntityTypes.Profile },
+                        }),
+                        // for PulseSync: END settings sidebar icon and analytics metadata
                     };
                 return s.map((e) => ({ ...e, ...l[e.id]() }));
             };
@@ -6899,11 +7807,15 @@
                     ee = (0, g.useMemo)(() => (o ? _({ id: 'sidebar.uncollapse' }) : _({ id: 'sidebar.collapse' })), [o, _]),
                     et = (0, g.useCallback)(
                         (e, t) =>
-                            e.id === a3.CONCERTS && b.checkExperiment(Y.z.WebNextConcertsTicketIcon, 'on')
-                                ? (0, m.jsx)(nb, { isSelected: t })
-                                : K
-                                  ? (0, m.jsx)(I.t, { variant: t ? e.iconNewVersionSelected : e.iconNewVersion, size: 'xs' })
-                                  : (0, m.jsx)(I.t, { variant: t ? e.iconSelected : e.icon, size: 'm' }),
+                            // for PulseSync: BEGIN render the desktop settings icon at its native size
+                            e.id === a3.SETTINGS
+                                ? (0, m.jsx)(I.t, { variant: 'settingsGear', size: 'xs' })
+                                : e.id === a3.CONCERTS && b.checkExperiment(Y.z.WebNextConcertsTicketIcon, 'on')
+                                  ? (0, m.jsx)(nb, { isSelected: t })
+                                  : K
+                                    ? (0, m.jsx)(I.t, { variant: t ? e.iconNewVersionSelected : e.iconNewVersion, size: 'xs' })
+                                    : (0, m.jsx)(I.t, { variant: t ? e.iconSelected : e.icon, size: 'm' }),
+                            // for PulseSync: END render the desktop settings icon at its native size
                         [b, K],
                     ),
                     ea = (0, E.c)(() => {
@@ -6912,13 +7824,14 @@
                     ei = (0, E.c)((e) => {
                         P && void 0 !== e.to && (f.isNotFound || void 0 !== e.entityType) && w(il(e, f.isNotFound));
                     }),
-                    en = (0, g.useMemo)(
-                        () =>
+                    // for PulseSync: BEGIN share desktop navigation rendering with the settings row
+                    en = (0, g.useCallback)(
+                        (items, key) =>
                             (0, m.jsx)(
                                 a9.Me,
                                 {
                                     className: (0, p.$)({ [ng().navigationGroup]: K }),
-                                    children: y.map((e) => {
+                                    children: items.map((e) => {
                                         let t = u(e.availablePaths),
                                             a = ((e) => (e.id === a3.MUZMARKET ? (0, m.jsx)(im, { children: e.title }) : e.title))(e),
                                             i = e.id === a3.COLLECTION && !!V && e.isEnabled,
@@ -6979,10 +7892,11 @@
                                         );
                                     }),
                                 },
-                                'main',
+                                key,
                             ),
-                        [u, o, b, b.loadingState, l, y, ei, et, V, H],
+                        [u, o, b, b.loadingState, l, ei, et, V, H, K],
                     ),
+                    // for PulseSync: END share desktop navigation rendering with the settings row
                     er = (0, g.useMemo)(
                         () =>
                             c
@@ -7042,7 +7956,9 @@
                                         className: (0, p.$)(ng().navigation, { [ng().navigation_new]: K, [ng().navigation_gapFill]: !1 }),
                                         collapsed: o,
                                         'aria-label': _({ id: 'navigation.main-menu' }),
-                                        children: en,
+                                        // for PulseSync: BEGIN keep desktop settings below the scrollable navigation
+                                        children: en(y.filter((item) => item.id !== a3.SETTINGS), 'main'),
+                                        // for PulseSync: END keep desktop settings below the scrollable navigation
                                     }),
                                     (0, m.jsx)(tB.WithOffline, {
                                         fallback: (0, m.jsx)(nd, { style: D, isCollapsed: o, withCollapseAnimation: !!l, className: ng().pinsList }),
@@ -7052,6 +7968,15 @@
                                 ],
                             }),
                         }),
+                        // for PulseSync: BEGIN show settings above the desktop profile
+                        v.isAuthorized &&
+                            (0, m.jsx)(a9.Vx, {
+                                className: (0, p.$)(ng().navigation, { [ng().navigation_new]: K }),
+                                collapsed: o,
+                                'aria-label': _({ id: 'page.settings' }),
+                                children: en(y.filter((item) => item.id === a3.SETTINGS), 'settings'),
+                            }),
+                        // for PulseSync: END show settings above the desktop profile
                         (0, m.jsx)(n2, { withUserProfileAnimation: l, isCollapsed: o }),
                         X &&
                             null !== q &&
@@ -7122,7 +8047,9 @@
                             children: (0, m.jsx)(a9.Me, {
                                 children: (0, m.jsxs)(m.Fragment, {
                                     children: [
-                                        s.map((e) => {
+                                        // for PulseSync: BEGIN exclude desktop settings from the mobile navigation
+                                        s.filter((item) => item.id !== a3.SETTINGS).map((e) => {
+                                        // for PulseSync: END exclude desktop settings from the mobile navigation
                                             let t,
                                                 a = n(e.availablePaths);
                                             return (0, m.jsx)(
@@ -7330,14 +8257,16 @@
                         className: (0, p.$)({ [$().desktopNavbarContainer]: !t, [$().compositePlayerBar]: t, [$().compositePlayerBar_withNewVibe]: t && a }),
                         children: [
                             t && i && (0, m.jsx)(rr, {}),
+                            // for PulseSync: BEGIN render the legacy mobile player bar on the wave page when requested
                             t &&
-                                !a &&
+                                (!a || window.SHOW_OLD_PLAYER_BAR_ON_NEW_WAVE?.()) &&
                                 (0, m.jsx)(X.a, {
                                     shouldTrackIncomingDeeplink: !1,
                                     pageId: Z.AppScreen.ExpandedPlayerScreen,
                                     pageIdForFrom: aN.b.PLAYER,
                                     children: (0, m.jsx)(tG, { className: $().playerBar }),
                                 }),
+                            // for PulseSync: END render the legacy mobile player bar on the wave page when requested
                             (0, m.jsx)(X.a, {
                                 shouldTrackIncomingDeeplink: !1,
                                 pageId: Z.AppScreen.Sidebar,
@@ -7427,7 +8356,12 @@
                         V = (0, m.jsx)(
                             ev,
                             {
-                                className: (0, p.$)($().content, { [$().content_withPlayerBar]: b && !s, [$().content_withAxeBanner]: B.isVisible }),
+                                // for PulseSync: BEGIN reserve space for the legacy mobile player bar on the wave page
+                                className: (0, p.$)($().content, {
+                                    [$().content_withPlayerBar]: b && (!s || window.SHOW_OLD_PLAYER_BAR_ON_NEW_WAVE?.()),
+                                    [$().content_withAxeBanner]: B.isVisible,
+                                }),
+                                // for PulseSync: END reserve space for the legacy mobile player bar on the wave page
                                 children: (0, m.jsxs)(aO.ErrorBoundary, { fallback: t$.SomethingWentWrong, children: [n, (0, m.jsx)(aJ, {})] }, c),
                             },
                             'content',
@@ -7447,7 +8381,9 @@
                                             b ? [V, K] : [K, V],
                                             !b &&
                                                 W &&
-                                                !s &&
+                                                // for PulseSync: BEGIN render the legacy desktop player bar on the wave page when requested
+                                                (!s || window.SHOW_OLD_PLAYER_BAR_ON_NEW_WAVE?.()) &&
+                                                // for PulseSync: END render the legacy desktop player bar on the wave page when requested
                                                 (0, m.jsx)(X.a, {
                                                     shouldTrackIncomingDeeplink: !1,
                                                     pageId: Z.AppScreen.ExpandedPlayerScreen,
@@ -7471,7 +8407,9 @@
                     { className: a, children: i } = e,
                     n = (0, v.usePathname)(),
                     {
-                        settings: { isMobile: r, isWindowsApplication: s, isLinuxApplication: o },
+                        // for PulseSync: BEGIN detect macOS for the title bar inset
+                        settings: { isMobile: r, isWindowsApplication: s, isLinuxApplication: o, isMacOSApplication: isMacOS },
+                        // for PulseSync: END detect macOS for the title bar inset
                         redAlert: l,
                         communication: d,
                         paywall: c,
@@ -7481,7 +8419,6 @@
                         },
                         sonataState: h,
                         experiments: C,
-                        main: T,
                         words: y,
                     } = (0, L.g)(),
                     S = !r && u.hasPlus && n === W.Z.main.href && C.checkExperiment(Y.z.WebNextProductWithoutRecommendation, 'on') && c.isPassed,
@@ -7510,7 +8447,9 @@
                             return null == (e = d.list) ? void 0 : e.barBelow;
                         }
                     }),
-                    B = (n === W.Z.main.href || n === W.Z.video.href) && T.isNewWaveTabEnabled;
+                    // for PulseSync: BEGIN use the Wave layout on the main and video pages
+                    B = n === W.Z.main.href || n === W.Z.video.href;
+                // for PulseSync: END use the Wave layout on the main and video pages
                 H(F.S.Dark, B);
                 let I = (0, x.w)(),
                     k = l.isVisible || ((null == w ? void 0 : w.isVisible) && w.hasAnimationAlreadyBeenStarted),
@@ -7534,11 +8473,17 @@
                     $().root,
                     R,
                     {
-                        [rd().root_applicationPreserveTitleBar]: s || o,
+                        // for PulseSync: BEGIN preserve the title bar inset on macOS
+                        [rd().root_applicationPreserveTitleBar]: s || o || isMacOS,
+                        // for PulseSync: END preserve the title bar inset on macOS
                         [rd().root_withProductWithoutRecommendation]: S,
                         [P]: k,
                         [rd().withRedAlert]: l.isVisible,
                         [$().root_withAxeBanner]: _.isVisible,
+                        // for PulseSync: BEGIN apply player bar layout preferences
+                        modSettings_alwaysWideBar: window.ALWAYS_WIDE_BAR?.(),
+                        modSettings_showOldPlayerBarOnNewWave: window.SHOW_OLD_PLAYER_BAR_ON_NEW_WAVE?.(),
+                        // for PulseSync: END apply player bar layout preferences
                     },
                     a,
                 );
