@@ -159,8 +159,15 @@ test('legacy autoLike and like changes leave Last.fm requests limited to now pla
 });
 
 function loadPlayerSignals() {
+    const chunks = 'src/app/_next/static/chunks';
+    const chunk = fs.readdirSync(path.resolve(__dirname, '../..', chunks)).find((name) => {
+        if (!name.endsWith('.js')) return false;
+        const code = read(`${chunks}/${name}`);
+        return /^\s*82141: /m.test(code) && /^\s*43297: /m.test(code);
+    });
+    assert.ok(chunk, 'Missing player signals chunk');
     const self = {};
-    vm.runInNewContext(read('src/app/_next/static/chunks/8614-57c2a4261c79ad9b.js'), { self });
+    vm.runInNewContext(read(`${chunks}/${chunk}`), { self });
     const modules = self.webpackChunk_N_E[0][1];
     const signals = {};
     const exports = {};
