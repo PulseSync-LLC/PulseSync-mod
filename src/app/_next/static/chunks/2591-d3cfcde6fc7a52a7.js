@@ -598,6 +598,16 @@
                         (M.setIsApplying(!0), U ? (await z(e), await D(!0)) : await P(e), M.setIsApplying(!1));
                     }),
                     applySetting: q,
+                    // for PulseSync: BEGIN play native wave seeds through the authorized playback flow
+                    playSeeds: (0, c.c)(async (e) => {
+                        let t = Array.isArray(e) && e.length > 0 ? e : g;
+                        if (L.isFreeWebUser || !j.isAuthorized) {
+                            null == _ || _();
+                            return;
+                        }
+                        (M.setIsApplying(!0), U ? (await z(t), await D(!0)) : await P(t), M.setIsApplying(!1));
+                    }),
+                    // for PulseSync: END play native wave seeds through the authorized playback flow
                 };
             };
         },

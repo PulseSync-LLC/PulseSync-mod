@@ -57,6 +57,9 @@
         },
         6647: (e, t, a) => {
             'use strict';
+            // for PulseSync: BEGIN import wheel model lifecycle guard
+            var pulseSyncMst = a(40753);
+            // for PulseSync: END import wheel model lifecycle guard
             a.d(t, { p: () => k });
             var i = a(88800),
                 l = a(65724),
@@ -92,9 +95,13 @@
                     { freeAccess: A } = (0, x.g)(),
                     [w, D] = (0, o.useState)(!1),
                     O = (0, r.g)(),
+                    // for PulseSync: BEGIN ignore feedback on disposed wheel models
                     S = (0, u.c)((e) => {
-                        e && a.handleFeedbackView();
+                        // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                        e && (0, pulseSyncMst._n)(a) && a.handleFeedbackView();
+                        // for PulseSync: END ignore feedback on disposed wheel models
                     }),
+                    // for PulseSync: END ignore feedback on disposed wheel models
                     P = (0, c.D)({ onVisibilityChange: S }),
                     L = (0, E.e)({ item: a, ref: P }),
                     B = (0, _.L)(() =>
@@ -335,6 +342,9 @@
         },
         19199: (e, t, a) => {
             'use strict';
+            // for PulseSync: BEGIN import wheel model lifecycle guard
+            var pulseSyncMst = a(40753);
+            // for PulseSync: END import wheel model lifecycle guard
             a.d(t, { T: () => T });
             var i = a(88800),
                 l = a(65724),
@@ -361,7 +371,9 @@
                     [C, T] = (0, o.useState)(!1),
                     j = (0, r.S)(),
                     E = (0, m.c)((e) => {
-                        e && t.handleFeedbackView();
+                        // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                        e && (0, pulseSyncMst._n)(t) && t.handleFeedbackView();
+                        // for PulseSync: END ignore feedback on disposed wheel models
                     }),
                     g = (0, c.D)({ onVisibilityChange: E }),
                     N = (0, m.c)(() => {
@@ -453,6 +465,9 @@
         },
         38490: (e, t, a) => {
             'use strict';
+            // for PulseSync: BEGIN import wheel model lifecycle guard
+            var pulseSyncMst = a(40753);
+            // for PulseSync: END import wheel model lifecycle guard
             a.d(t, { o: () => f });
             var i = a(88800),
                 l = a(65724),
@@ -489,9 +504,13 @@
                     { from: A } = (0, x.f)({ pageId: null == I ? void 0 : I.pageIdForFrom }),
                     w = (0, y.P)(),
                     D = (0, r.g)(),
+                    // for PulseSync: BEGIN ignore feedback on disposed wheel models
                     O = (0, u.c)((e) => {
-                        e && t.handleFeedbackView();
+                        // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                        e && (0, pulseSyncMst._n)(t) && t.handleFeedbackView();
+                        // for PulseSync: END ignore feedback on disposed wheel models
                     }),
+                    // for PulseSync: END ignore feedback on disposed wheel models
                     S = (0, c.D)({ onVisibilityChange: O }),
                     P = (0, N.e)({ item: t, ref: S }),
                     L = (0, _.L)(() =>
@@ -1216,6 +1235,9 @@
         },
         50601: (e, t, a) => {
             'use strict';
+            // for PulseSync: BEGIN import wheel model lifecycle guard
+            var pulseSyncMst = a(40753);
+            // for PulseSync: END import wheel model lifecycle guard
             a.d(t, { L: () => k });
             var i = a(88800),
                 l = a(65724),
@@ -1244,6 +1266,9 @@
                 M = a.n(N);
             let k = (0, n.PA)((e) => {
                 let { item: t, shouldPlayOnClick: a = !0, onContextPlayback: n } = e,
+                    // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                    pulseSyncFeedbackModel = e.pulseSyncFeedbackModel ?? t,
+                    // for PulseSync: END ignore feedback on disposed wheel models
                     { screen: I } = (0, s.j)(),
                     N = null == I ? void 0 : I.pageIdForFrom,
                     k = (0, _.P)(),
@@ -1253,7 +1278,9 @@
                     D = (0, p.e)(),
                     O = (0, g.U)(),
                     S = (0, m.c)((e) => {
-                        e && t.handleFeedbackView();
+                        // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                        e && (0, pulseSyncMst._n)(pulseSyncFeedbackModel) && pulseSyncFeedbackModel.handleFeedbackView();
+                        // for PulseSync: END ignore feedback on disposed wheel models
                     }),
                     P = (0, c.D)({ onVisibilityChange: S }),
                     { resetContext: L } = (0, v.B)({ seeds: t.data.seeds, pageIdForFrom: N, blockIdForFrom: ''.concat(h.U.RADIO, '-').concat(h.U.WHEEL) }),
@@ -1386,6 +1413,9 @@
         },
         58098: (e, t, a) => {
             'use strict';
+            // for PulseSync: BEGIN import wheel model lifecycle guard
+            var pulseSyncMst = a(40753);
+            // for PulseSync: END import wheel model lifecycle guard
             a.d(t, { G: () => E });
             var i = a(88800),
                 l = a(65724),
@@ -1414,7 +1444,9 @@
                     T = (0, s.S)(),
                     { multivibe: E } = (0, p.g)(),
                     g = (0, d.c)((e) => {
-                        e && n.handleFeedbackView();
+                        // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                        e && (0, pulseSyncMst._n)(n) && n.handleFeedbackView();
+                        // for PulseSync: END ignore feedback on disposed wheel models
                     }),
                     N = n.data.url === h.Z.multivibe.href,
                     M = (0, r.D)({ onVisibilityChange: g }),
@@ -1544,6 +1576,9 @@
         },
         76821: (e, t, a) => {
             'use strict';
+            // for PulseSync: BEGIN import wheel model lifecycle guard
+            var pulseSyncMst = a(40753);
+            // for PulseSync: END import wheel model lifecycle guard
             a.d(t, { B: () => $ });
             var i = a(88800),
                 l = a(84961),
@@ -1842,6 +1877,9 @@
                             h.L,
                             {
                                 item: { data: S, handleFeedbackView: v.handleFeedbackView, handleFeedbackClick: v.handleFeedbackClick },
+                                // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                                pulseSyncFeedbackModel: v,
+                                // for PulseSync: END ignore feedback on disposed wheel models
                                 shouldPlayOnClick: b && !g && !T,
                                 onContextPlayback: O,
                             },
@@ -1870,7 +1908,9 @@
                             shouldPlayOnClick: b,
                             onContextPlayback: y,
                             onClickFeedback: v.handleFeedbackClick,
-                            onFeedbackView: v.handleFeedbackView,
+                            // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                            onFeedbackView: () => (0, pulseSyncMst._n)(v) && v.handleFeedbackView(),
+                            // for PulseSync: END ignore feedback on disposed wheel models
                         },
                         N,
                     );
@@ -1957,6 +1997,9 @@
         },
         93061: (e, t, a) => {
             'use strict';
+            // for PulseSync: BEGIN import wheel model lifecycle guard
+            var pulseSyncMst = a(40753);
+            // for PulseSync: END import wheel model lifecycle guard
             a.d(t, { n: () => W });
             var i = a(88800),
                 l = a(65724),
@@ -1996,7 +2039,9 @@
                     S = (0, s.g)(),
                     P = ''.concat(D, ' ').concat(n.title),
                     L = (0, m.c)((e) => {
-                        e && t.handleFeedbackView();
+                        // for PulseSync: BEGIN ignore feedback on disposed wheel models
+                        e && (0, pulseSyncMst._n)(t) && t.handleFeedbackView();
+                        // for PulseSync: END ignore feedback on disposed wheel models
                     }),
                     B = (0, r.D)({ onVisibilityChange: L }),
                     U = (0, g.e)({ item: t, ref: B }),
