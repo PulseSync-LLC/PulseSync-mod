@@ -1,0 +1,95 @@
+{
+    "desktop-bridge": {
+        "goal": "Desktop IPC, preload and lifecycle",
+        "risk": true,
+        "rules": ["Preserve startup order, IPC payloads, handlers and cleanup. Adapt the upstream entry to the split mod services."]
+    },
+    "runtime-bootstrap": {
+        "goal": "Load runtime and WebHost",
+        "risk": true,
+        "rules": ["Use target build IDs, asset maps and lazy chunks. Keep isolated and main-world contracts separate."]
+    },
+    "ynison-persistence": {
+        "goal": "Persist and restore local playback",
+        "risk": true,
+        "rules": ["Keep queue, position and volume account-scoped and available offline with the experiment off. Check empty state and delayed identity."]
+    },
+    "ynison-connection": {
+        "goal": "Connect eligible Ynison accounts",
+        "risk": true,
+        "rules": ["Preserve subscription and auth gates in both experiment modes, delayed authorization, plugin order and local restore isolation."]
+    },
+    "lyrics-providers": {
+        "goal": "Resolve native and fallback lyrics",
+        "risk": true,
+        "rules": ["Preserve provider order, track identity, stale-request guards, cache invalidation and all route copies."]
+    },
+    "lyrics-native-overrides": {
+        "goal": "Apply addon lyrics to the active track",
+        "risk": true,
+        "rules": ["Check synchronized and plain text consumers, track changes and cleanup when an override disappears."]
+    },
+    "download-actions": {
+        "goal": "Expose download actions and progress",
+        "risk": false,
+        "rules": ["Trace menu and player actions to desktop IPC. Preserve per-track progress, cancellation and errors."]
+    },
+    "cast": {
+        "goal": "Yandex Station controls and setting changes",
+        "risk": true,
+        "rules": [
+            "Regular bar keeps lyrics beside Cast. Wave swaps the controls. Both parents react to preference changes and unsubscribe on cleanup.",
+            "Setting enabled and active speaker are separate. Check bridge, picker, CSS selectors, labels and popover spacing together."
+        ]
+    },
+    "listening-room": {
+        "goal": "Listening room status, actions and indicators",
+        "risk": false,
+        "rules": ["Check participant roles, reconnects and shared remote-device status locations, including Wave."]
+    },
+    "audio-quality": {
+        "goal": "Bitrate, codec and quality indicators",
+        "risk": false,
+        "rules": ["Check partial updates and track/format identity before preserving bitrate."]
+    },
+    "audio-graph": {
+        "goal": "Playback audio graph and output devices",
+        "risk": true,
+        "rules": ["Check node lifecycle, transitions and platform fallback. Avoid duplicate connections."]
+    },
+    "wave-layout": {
+        "goal": "Wave progress, controls and styles",
+        "risk": true,
+        "rules": ["Trace CSS module bindings to the actual timecode and control markup, including compact layout and the disabled preference."]
+    },
+    "wave-renderer": {
+        "goal": "Wave animation, worker and shaders",
+        "risk": true,
+        "rules": ["Check worker asset paths, order and disposal together."]
+    },
+    "playlist-import": {
+        "goal": "Playlist import and retry",
+        "risk": false,
+        "rules": ["Preserve per-attempt state, retries and final cleanup."]
+    },
+    "experiments": {
+        "goal": "Experiment overrides and discovery",
+        "risk": false,
+        "rules": ["Preserve upstream defaults and both overridden and unmodified paths."]
+    },
+    "addon-host": {
+        "goal": "Host slots and addon integration",
+        "risk": true,
+        "rules": ["Check all mounts, teardown and isolated bridge compatibility."]
+    },
+    "settings": {
+        "goal": "Settings, preferences and title bar",
+        "risk": false,
+        "rules": ["Follow settings changes to live consumers and preserve defaults."]
+    },
+    "resources": {
+        "goal": "Resources, models and metadata",
+        "risk": false,
+        "rules": ["Compare route copies independently and preserve new upstream fields."]
+    }
+}

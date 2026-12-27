@@ -463,9 +463,87 @@ function diff(repo, args, destination) {
     return result.status;
 }
 
-function prepareItem({ repo, workDir, item: itemId, targetFile, targetModule, baseFile }) {
+const PREPARED_FILES = ['base.txt', 'donor.txt', 'target.txt', 'mod.diff', 'upstream.diff', 'merge.txt', 'selection.json'];
+const ALIGNED_FILES = [
+    'base.aligned.txt',
+    'donor.aligned.txt',
+    'target.txt',
+    'mod.aligned.diff',
+    'upstream.aligned.diff',
+    'merge.aligned.txt',
+    'bindings.json',
+    'mapping.template.json',
+];
+const shouldReuse = (value) => value === true || value === 'true';
+const fingerprint = (value) => hash(JSON.stringify(value));
+
+function artifact(dir, name) {
+    const file = path.join(dir, name);
+    if (!fs.lstatSync(file).isFile()) throw new Error(`Ожидался обычный файл: ${file}`);
+    return fs.readFileSync(file);
+}
+
+// Publish this last. A partial set of files, even with a valid report, cannot be reused.
+function saveReuse(dir, key, files) {
+    const hashes = Object.fromEntries(files.map((name) => [name, hash(artifact(dir, name))]));
+    writeJson(path.join(dir, 'reuse.json'), { key, hashes });
+}
+
+function verifyReuse(dir, files, expectedKey) {
+    const metadata = JSON.parse(artifact(dir, 'reuse.json'));
+    if ((expectedKey !== undefined && metadata.key !== expectedKey) || files.some((name) => metadata.hashes?.[name] !== hash(artifact(dir, name)))) {
+        throw new Error(`Изменились входы, настройки или файлы: ${dir}`);
+    }
+    return metadata.key;
+}
+
+function prepareSources(repo, { dir, manifest }, item, { baseFile, targetFile, targetModule }, reuse) {
+    const donor = git(repo, ['show', `${manifest.donor}:src/${item.file}`]);
+    const basePath = snapshotPath(manifest.baselineRoot, baseFile);
+    const base = fs.existsSync(basePath) ? fs.readFileSync(basePath) : null;
+    if (!base && item.module) throw new Error('Baseline module отсутствует по старому пути; укажите --baseFile или перенесите новый модуль вручную');
+    const target = fs.readFileSync(snapshotPath(manifest.targetRoot, targetFile));
+    const key =
+        reuse &&
+        fingerprint({
+            algorithm: hash(fs.readFileSync(__filename)),
+            parser: require('@babel/parser/package.json').version,
+            generator: require('@babel/generator/package.json').version,
+            dir,
+            manifest,
+            donor: [item.file, item.module, hash(donor)],
+            base: [baseFile, item.module, base && hash(base)],
+            target: [targetFile, targetModule, hash(target)],
+        });
+    return { base, donor, target, key };
+}
+
+function itemDirectory(repo, dir, id) {
+    return outputDirectory(repo, path.relative(repo, inside(dir, `work/${id}`)));
+}
+
+function verifiedPrepare(repo, workspace, item, expectedKey) {
+    const { dir, manifest, inventory } = workspace;
+    const local = itemDirectory(repo, dir, item.id);
+    const reference = fs.existsSync(path.join(local, 'reference.json')) ? JSON.parse(artifact(local, 'reference.json')) : null;
+    const owner = reference ? inventory.items.find((row) => row.id === reference.canonicalItem) : item;
+    if (owner?.file !== item.file || owner.module !== item.module || (reference && reference.item !== item.id)) {
+        throw new Error(`Неверная ссылка на prepare: ${local}`);
+    }
+    const output = reference ? itemDirectory(repo, dir, owner.id) : local;
+    const key = verifyReuse(output, PREPARED_FILES, expectedKey);
+    const selection = JSON.parse(artifact(output, 'selection.json'));
+    if (selection.item !== owner.id || selection.donor !== manifest.donor) throw new Error('Prepared selection не соответствует workspace/item');
+    if ((reference && reference.key !== key) || (!expectedKey && prepareSources(repo, workspace, owner, selection, true).key !== key)) {
+        throw new Error(`Изменился исходный prepare: ${output}`);
+    }
+    return { output, selection, key };
+}
+
+function prepareItem({ repo, workDir, item: itemId, targetFile, targetModule, baseFile, reuse }) {
     if (targetModule !== undefined) targetModule = String(targetModule);
-    const { dir, manifest, inventory } = loadWorkspace(repo, workDir);
+    const workspace = loadWorkspace(repo, workDir);
+    const { dir, manifest, inventory } = workspace;
     const item = inventory.items.find((row) => row.id === itemId);
     if (!item) throw new Error(`Неизвестная врезка: ${itemId}`);
     if (item.kind === 'removed-file') throw new Error('Для removed-file изучите donor delta; donor body отсутствует');
@@ -477,16 +555,36 @@ function prepareItem({ repo, workDir, item: itemId, targetFile, targetModule, ba
         throw new Error('В выбранном файле несколько кандидатов; укажите --targetModule');
     const selectedModule = targetModule ?? choices[0]?.module ?? (item.module ? undefined : null);
     if (item.module && !selectedModule) throw new Error('Для webpack-врезки укажите --targetModule');
-    const donorText = git(repo, ['show', `${manifest.donor}:src/${item.file}`], { encoding: 'utf8' });
-    const basePath = snapshotPath(manifest.baselineRoot, baseFile ?? item.file);
-    if (!fs.existsSync(basePath) && item.module) throw new Error('Baseline module отсутствует по старому пути; укажите --baseFile или перенесите новый модуль вручную');
-    const baseText = fs.existsSync(basePath) ? extractUnit(fs.readFileSync(basePath, 'utf8'), baseFile ?? item.file, item.module) : '';
-    const targetPath = snapshotPath(manifest.targetRoot, selectedFile);
-    const targetText = extractUnit(fs.readFileSync(targetPath, 'utf8'), selectedFile, selectedModule);
-    const output = outputDirectory(repo, path.relative(repo, inside(dir, `work/${item.id}`)));
+    const selection = { item: item.id, donor: manifest.donor, baseFile: baseFile ?? item.file, targetFile: selectedFile, targetModule: selectedModule };
+    const output = itemDirectory(repo, dir, item.id);
+    const { base, donor, target, key } = prepareSources(repo, workspace, item, selection, shouldReuse(reuse));
+    const notice = 'Merge — заготовка для ручной адаптации bindings/imports, без применения в src.';
+    if (key) {
+        const existing = fs.existsSync(output);
+        for (const candidate of existing ? [item] : inventory.items) {
+            if (candidate.file !== item.file || candidate.module !== item.module || candidate.kind === 'removed-file') continue;
+            if (!existing && !fs.existsSync(path.join(dir, 'work', candidate.id, 'reuse.json'))) continue;
+            let prepared;
+            try {
+                prepared = verifiedPrepare(repo, workspace, candidate, key);
+            } catch (error) {
+                if (existing) throw new Error(`Нельзя переиспользовать ${output}: ${error.message}`, { cause: error });
+                continue;
+            }
+            const canonicalItem = prepared.selection.item;
+            if (!existing) {
+                fs.mkdirSync(output);
+                writeJson(path.join(output, 'reference.json'), { item: item.id, canonicalItem, key });
+            }
+            return { output: prepared.output, conflicts: prepared.selection.conflicts, notice, reused: true, canonicalItem };
+        }
+    }
     if (fs.existsSync(output)) throw new Error(`Подготовленный item уже существует: ${output}; сохраните ручную работу`);
+    const baseText = base ? extractUnit(base.toString('utf8'), selection.baseFile, item.module) : '';
+    const targetText = extractUnit(target.toString('utf8'), selectedFile, selectedModule);
+    const donorText = extractUnit(donor.toString('utf8'), item.file, item.module);
     fs.mkdirSync(output, { recursive: true });
-    for (const [name, text] of Object.entries({ base: baseText, donor: extractUnit(donorText, item.file, item.module), target: targetText })) {
+    for (const [name, text] of Object.entries({ base: baseText, donor: donorText, target: targetText })) {
         fs.writeFileSync(path.join(output, `${name}.txt`), text, { flag: 'wx' });
     }
     diff(repo, ['diff', '--no-index', '--no-ext-diff', '--', path.join(output, 'base.txt'), path.join(output, 'donor.txt')], path.join(output, 'mod.diff'));
@@ -496,23 +594,21 @@ function prepareItem({ repo, workDir, item: itemId, targetFile, targetModule, ba
         ['merge-file', '--diff3', '-p', path.join(output, 'donor.txt'), path.join(output, 'base.txt'), path.join(output, 'target.txt')],
         path.join(output, 'merge.txt'),
     );
-    writeJson(path.join(output, 'selection.json'), {
-        item: item.id,
-        donor: manifest.donor,
-        baseFile: baseFile ?? item.file,
-        targetFile: selectedFile,
-        targetModule: selectedModule,
-        conflicts,
-    });
-    return { output, conflicts, notice: 'Merge — заготовка для ручной адаптации bindings/imports, без применения в src.' };
+    writeJson(path.join(output, 'selection.json'), { ...selection, conflicts });
+    if (key) saveReuse(output, key, PREPARED_FILES);
+    return { output, conflicts, notice, ...(key && { reused: false, canonicalItem: item.id }) };
 }
 
-function checkWorkspace({ repo, workDir }) {
-    const { manifest, inventory, ledger } = loadWorkspace(repo, workDir);
-    checkInputs(manifest);
-    const issues = [...inventory.issues];
+function ledgerTarget(repo, file) {
+    if (typeof file !== 'string' || !/^(src|webModules)\//.test(file) || file.includes('\\') || file.split('/').includes('..'))
+        throw new Error('Target должен быть внутри src/ или webModules/: ' + file);
+    return inside(repo, file);
+}
+
+function checkRows(repo, rows, { modules = true } = {}) {
+    const issues = [];
     const cache = new Map();
-    for (const row of ledger.items) {
+    for (const row of rows) {
         if (row.disposition === 'pending') {
             issues.push({ id: row.id, problem: 'pending' });
             continue;
@@ -520,18 +616,24 @@ function checkWorkspace({ repo, workDir }) {
         if (!row.note?.trim()) issues.push({ id: row.id, problem: 'missing semantic disposition note' });
         if (row.disposition !== 'obsolete' && !row.targets.length) issues.push({ id: row.id, problem: 'missing targets' });
         for (const target of row.targets) {
-            if (!target.file?.startsWith('src/')) throw new Error(`Target должен быть внутри src/: ${row.id}`);
-            const file = inside(repo, target.file);
-            if (!fs.existsSync(file)) {
+            const file = ledgerTarget(repo, target.file);
+            if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
                 issues.push({ id: row.id, problem: 'missing target file', file: target.file });
                 continue;
             }
-            if (target.module !== undefined && target.module !== null) {
+            if (modules && target.module !== undefined && target.module !== null) {
                 if (!cache.has(file)) cache.set(file, describe(target.file, fs.readFileSync(file)));
                 if (!cache.get(file).modules.some((mod) => mod.id === String(target.module))) issues.push({ id: row.id, problem: 'missing target module', target });
             }
         }
     }
+    return issues;
+}
+
+function checkWorkspace({ repo, workDir }) {
+    const { manifest, inventory, ledger } = loadWorkspace(repo, workDir);
+    checkInputs(manifest);
+    const issues = [...inventory.issues, ...checkRows(repo, ledger.items)];
     return {
         ok: !issues.length,
         items: ledger.items.length,
@@ -580,19 +682,23 @@ function alignmentModuleMap(inventory, ledger, manual) {
     return { moduleIds, decisions };
 }
 
-function alignPreparedItem({ repo, workDir, item: itemId, mapping, run = 'auto' }) {
-    const { dir, manifest, inventory, ledger } = loadWorkspace(repo, workDir);
+function alignPreparedItem({ repo, workDir, item: itemId, mapping, run = 'auto', reuse }) {
+    const workspace = loadWorkspace(repo, workDir);
+    const { dir, manifest, inventory, ledger } = workspace;
     const item = inventory.items.find((row) => row.id === itemId);
     if (!item) throw new Error(`Неизвестная врезка: ${itemId}`);
     if (!/\.[cm]?js$/.test(item.file)) throw new Error('AST align поддерживает JS modules/programs; для CSS/HTML используйте prepare и ручной перенос');
     if (typeof run !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(run)) throw new Error('--run должен быть простым именем до 64 символов');
-    const prepared = outputDirectory(repo, path.relative(repo, path.join(dir, 'work', item.id)));
-    const selection = json(path.join(prepared, 'selection.json'));
-    if (selection.item !== item.id || selection.donor !== manifest.donor) throw new Error('Prepared selection не соответствует workspace/item');
+    const verified = shouldReuse(reuse) ? verifiedPrepare(repo, workspace, item) : null;
+    const prepared = verified?.output ?? itemDirectory(repo, dir, item.id);
+    const selection = verified?.selection ?? json(path.join(prepared, 'selection.json'));
+    if (!verified && (selection.item !== item.id || selection.donor !== manifest.donor)) throw new Error('Prepared selection не соответствует workspace/item');
     const output = outputDirectory(repo, path.relative(repo, path.join(prepared, 'aligned', run)));
-    if (fs.existsSync(output)) throw new Error(`Alignment run уже существует; выберите новое --run: ${output}`);
+    const existing = fs.existsSync(output);
+    if (existing && !verified) throw new Error(`Alignment run уже существует; выберите новое --run: ${output}`);
     checkInputs(manifest);
     const config = mapping ? json(inside(repo, mapping)) : {};
+    const mappingHash = verified && fingerprint(config);
     const manualOwner = config.moduleIds?.[item.module];
     const inferred = alignmentModuleMap(inventory, ledger, config.moduleIds);
     config.moduleIds = inferred.moduleIds;
@@ -603,6 +709,29 @@ function alignPreparedItem({ repo, workDir, item: itemId, mapping, run = 'auto' 
         inferred.decisions.push({ from: item.module, to: String(selection.targetModule), method: 'prepare-selection' });
     }
     const inputs = Object.fromEntries(['base', 'donor', 'target'].map((name) => [name, fs.readFileSync(path.join(prepared, `${name}.txt`), 'utf8')]));
+    const inputHashes = Object.fromEntries(Object.entries(inputs).map(([name, text]) => [name, hash(text)]));
+    const key =
+        verified &&
+        fingerprint({
+            algorithm: hash(fs.readFileSync(require.resolve('./migrationAlignment.js'))),
+            traverse: require('@babel/traverse/package.json').version,
+            types: require('@babel/types/package.json').version,
+            prepare: verified.key,
+            selection,
+            inputHashes,
+            run,
+            decisions: inferred.decisions,
+            mappingHash,
+            config,
+        });
+    if (existing) {
+        try {
+            verifyReuse(output, ALIGNED_FILES, key);
+            return alignmentSummary(output, json(path.join(output, 'bindings.json')), true);
+        } catch (error) {
+            throw new Error(`Нельзя переиспользовать alignment, выберите новое --run: ${error.message}`, { cause: error });
+        }
+    }
     const { alignUnits } = require('./migrationAlignment.js');
     const result = alignUnits({ ...inputs, module, targetId: module ? selection.targetModule : undefined, config });
     fs.mkdirSync(output, { recursive: true });
@@ -624,32 +753,39 @@ function alignPreparedItem({ repo, workDir, item: itemId, mapping, run = 'auto' 
         ['merge-file', '--diff3', '-p', path.join(output, 'donor.aligned.txt'), path.join(output, 'base.aligned.txt'), path.join(output, 'target.txt')],
         path.join(output, 'merge.aligned.txt'),
     );
-    writeJson(path.join(output, 'bindings.json'), {
+    const report = {
         ...result.report,
-        item: item.id,
+        item: selection.item,
         selection,
         moduleMapDecisions: inferred.decisions,
-        inputHashes: Object.fromEntries(Object.entries(inputs).map(([name, text]) => [name, hash(text)])),
+        inputHashes,
         conflicts,
-    });
+    };
+    writeJson(path.join(output, 'bindings.json'), report);
     writeJson(path.join(output, 'mapping.template.json'), {
         ...config,
         bindings: config.bindings ?? [],
         scopes: config.scopes ?? [],
         exports: { ...config.exports, ...(module ? { [item.module]: { ...config.exports?.[item.module], ...result.report.inferredOwnExports } } : {}) },
     });
+    if (key) saveReuse(output, key, ALIGNED_FILES);
+    return alignmentSummary(output, report, key ? false : undefined);
+}
+
+function alignmentSummary(output, report, reused) {
     return {
         output,
-        status: result.report.status,
-        rawConflicts: selection.conflicts,
-        alignedConflicts: conflicts,
-        mappedRootBindings: result.report.scopes[0].mapping.length,
-        unresolvedRootBindings: result.report.scopes[0].unresolved,
-        matchedScopes: result.report.scopes.length,
-        unresolvedScopes: result.report.unresolvedScopes.length,
-        missingDonorBindings: result.report.missingDonorBindings.length,
-        unresolvedOwnExports: result.report.unresolvedOwnExports.length,
-        captureRenames: result.report.captureRenames.base.length + result.report.captureRenames.donor.length,
+        ...(reused !== undefined && { reused, canonicalItem: report.item }),
+        status: report.status,
+        rawConflicts: report.selection.conflicts,
+        alignedConflicts: report.conflicts,
+        mappedRootBindings: report.scopes[0].mapping.length,
+        unresolvedRootBindings: report.scopes[0].unresolved,
+        matchedScopes: report.scopes.length,
+        unresolvedScopes: report.unresolvedScopes.length,
+        missingDonorBindings: report.missingDonorBindings.length,
+        unresolvedOwnExports: report.unresolvedOwnExports.length,
+        captureRenames: report.captureRenames.base.length + report.captureRenames.donor.length,
         notice: 'Draft: проверьте bindings.json и aligned diff; src и ledger не изменены. Отсутствие конфликтов не доказывает совместимость.',
     };
 }
@@ -675,4 +811,17 @@ function auditWorkspace({ repo, workDir }) {
     };
 }
 
-module.exports = { initWorkspace, workspaceStatus, prepareItem, alignPreparedItem, checkWorkspace, auditWorkspace };
+module.exports = {
+    initWorkspace,
+    workspaceStatus,
+    prepareItem,
+    alignPreparedItem,
+    checkWorkspace,
+    auditWorkspace,
+    loadWorkspace,
+    checkInputs,
+    outputDirectory,
+    gitFiles,
+    ledgerTarget,
+    checkRows,
+};

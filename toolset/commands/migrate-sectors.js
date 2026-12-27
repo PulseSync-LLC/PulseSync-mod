@@ -1,11 +1,43 @@
 const { initWorkspace, workspaceStatus, prepareItem, alignPreparedItem, checkWorkspace, auditWorkspace } = require('../utils/migrationSectors.js');
-const FLAGS = ['workDir', 'donor', 'baseline', 'target', 'sector', 'item', 'baseFile', 'targetFile', 'targetModule', 'mapping', 'run'];
+const { packetCommand, checkPackets } = require('../utils/migrationPackets.js');
+const PACKET_ACTIONS = ['plan', 'next', 'analyze', 'packet', 'checkpoint', 'merge', 'review', 'complete'];
+const FLAGS = [
+    'workDir',
+    'donor',
+    'baseline',
+    'target',
+    'sector',
+    'item',
+    'baseFile',
+    'targetFile',
+    'targetModule',
+    'mapping',
+    'run',
+    'reuse',
+    'window',
+    'parallel',
+    'maxEffort',
+    'dispatch',
+    'seal',
+    'id',
+    'worker',
+    'replacement',
+    'session',
+    'event',
+    'note',
+    'next',
+    'reviewer',
+    'result',
+    'acknowledge',
+    'reopen',
+    'agentId',
+];
 
 module.exports = {
     name: 'migrate-sectors',
-    description: 'готовит inventory секторов, AST alignment и трёхсторонние заготовки переноса',
+    description: 'планирует перенос мода, подбирает reasoning для каждого пакета и изолирует правки webpack',
     order: 72,
-    usage: 'migrate-sectors <init|status|prepare|align|check|audit> --workDir=analysis/<migration> [--donor=<git-ref> --baseline=<path> --target=<path>] [--sector=<id>] [--item=<id> --baseFile=<path> --targetFile=<path> --targetModule=<id>] [--mapping=<json> --run=<name>]',
+    usage: 'migrate-sectors <init|status|plan|next|analyze|packet|checkpoint|merge|review|complete|prepare|align|check|audit> --workDir=analysis/<migration> [--id=<packet>] [--item=<id>]',
     flags: FLAGS,
     stringFlags: FLAGS,
     flagDescriptions: {
@@ -20,13 +52,33 @@ module.exports = {
         targetModule: 'проверенный новый webpack module ID',
         mapping: 'JSON-карта module IDs, exports, bindings/scopes и точных строк для align',
         run: 'имя новой подпапки alignment run; по умолчанию auto',
+        reuse: 'prepare/align --reuse=true проверяет и переиспользует совпадающие входы',
+        window: 'первый plan: размер окна в токенах, по умолчанию 128000, на чтение 35%',
+        parallel: 'первый plan: общий лимит одновременно работающих агентов от 1 до 5 (по умолчанию 5)',
+        maxEffort: 'первый plan: потолок reasoning исполнителей и ревьюеров (low, medium, high, xhigh, по умолчанию max)',
+        dispatch: 'первый plan: dynamic (по умолчанию) или fixed. В dynamic следуйте next: analyze → analyzed → packet → handoff → merge → review → complete',
+        seal: 'plan --seal=true фиксирует зависимости и режим очереди',
+        id: 'пакет из next. В dynamic после analyze уточните scope.json, перед review выполните merge',
+        worker: 'уникальное имя исполнителя при analyze либо при открытии пакета fixed',
+        replacement: 'новый исполнитель при checkpoint --event=resume. Для уже сданной работы не нужен',
+        session: 'packet и resume: по умолчанию CODEX_THREAD_ID, off отключает учёт',
+        event: 'checkpoint: analyzed, progress, decision, handoff, compaction, recovered, rework, solo, regression, pause, resume',
+        note: 'checkpoint, review или complete: решение, вывод ревью или итог',
+        next: 'checkpoint: что сделать дальше',
+        reviewer: 'автор review, без --id проводится итоговое ревью всех пакетов',
+        result: 'review: pass или changes. При повышении reasoning запустите нового worker из ответа в том же слоте',
+        acknowledge: 'отпечаток из review после перепроверки изменённых целей и ledger',
+        reopen: 'итоговое review --result=changes --reopen=<id> возвращает один пакет на исправление',
+        agentId: 'checkpoint: реальный agent_id исполнителя для проверки покрытия телеметрии',
     },
     async execute({ args, core }) {
         const repo = core.constants.REPO_ROOT;
         const options = { ...args, repo, targetModule: args.targetModule === undefined ? undefined : String(args.targetModule) };
         const action = args._[1];
         let result;
-        if (action === 'init') {
+        if (PACKET_ACTIONS.includes(action)) {
+            result = packetCommand(action, options);
+        } else if (action === 'init') {
             if (!args.donor || !args.baseline || !args.target) throw new Error('init требует --donor, --baseline и --target с точными snapshot paths');
             result = initWorkspace(options);
         } else if (action === 'status') {
@@ -44,11 +96,12 @@ module.exports = {
             result = alignPreparedItem(options);
         } else if (action === 'check') {
             result = checkWorkspace(options);
+            if (result.ok) checkPackets(options);
             if (!result.ok) process.exitCode = 1;
         } else if (action === 'audit') {
             result = auditWorkspace(options);
             if (!result.ok) process.exitCode = 1;
-        } else throw new Error('Укажите действие: init, status, prepare, align, check или audit');
+        } else throw new Error('Укажите действие: init, status, plan, next, analyze, packet, checkpoint, merge, review, complete, prepare, align, check или audit');
         console.log(JSON.stringify(result, null, 2));
     },
 };
