@@ -1,0 +1,80 @@
+.CollectionArtistsPageTopArtists_subTitle__xJdoJ {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    padding-block-end: calc(var(--ym-spacer-size-m)*2);
+}
+.CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    grid-gap: var(--ym-spacer-size-m);
+    gap: var(--ym-spacer-size-m);
+}
+@media only screen and (min-width: 360px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+@media only screen and (min-width: 500px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+@media only screen and (min-width: 768px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+@media only screen and (min-width: 890px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        grid-template-columns: repeat(4, 1fr);
+    }
+}
+@media only screen and (min-width: 960px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        gap: calc(var(--ym-spacer-size-m)*2);
+    }
+}
+@media only screen and (min-width: 1024px) and (max-width: 1920px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        --min-column-size: 10.75rem;
+        grid-template-columns: repeat(2, minmax(10.75rem, 1fr)) !important;
+        grid-template-columns: repeat(2, minmax(var(--min-column-size), 1fr)) !important;
+    }
+    @container artist-page-content (width >= 618px) {
+        .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+            grid-template-columns: repeat(3, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container artist-page-content (width >= 815px) {
+        .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+            grid-template-columns: repeat(4, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container artist-page-content (width >= 1010px) {
+        .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+            grid-template-columns: repeat(5, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+    @container artist-page-content (width >= 1206px) {
+        .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+            grid-template-columns: repeat(6, minmax(var(--min-column-size), 1fr)) !important;
+        }
+    }
+}
+@media only screen and (min-width: 1920px) {
+    .CollectionArtistsPageTopArtists_gridLayout__H2AR_ {
+        grid-template-columns: repeat(7, 1fr);
+    }
+}
+.CollectionArtistsPageTopArtists_chart__inbPE {
+    flex-direction: row;
+    font-weight: var(--ym-font-weight-bold);
+    gap: 0;
+    margin-inline-end: auto;
+    margin-inline-start: auto;
+}
+.CollectionArtistsPageTopArtists_position__YDoRC {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+}
+.CollectionArtistsPageTopArtists_listenTime__NqxRf {
+    color: var(--ym-controls-color-primary-text-enabled);
+}

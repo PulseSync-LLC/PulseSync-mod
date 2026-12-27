@@ -1,0 +1,93 @@
+.CollectionAlbumsEmpty_root__xtfuI {
+    margin-block-end: 5rem;
+}
+.CollectionAlbumsEmpty_text__fRpx_ {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    font-size: var(--ym-font-size-label-l);
+}
+.CollectionAlbumsPresaves_root_withControls__qE_u_:hover .CollectionAlbumsPresaves_controls__8twKX {
+    opacity: 1;
+}
+.CollectionAlbumsPresaves_header__1flkp.CollectionAlbumsPresaves_important__EkdBU {
+    padding-block-end: var(--ym-spacer-size-xs);
+}
+.CollectionAlbumsPresaves_tab__V6yvN.CollectionAlbumsPresaves_important__EkdBU {
+    flex-shrink: 0;
+    height: 100%;
+    list-style-type: none;
+    scroll-snap-align: start;
+}
+.CollectionAlbumsPresaves_tabCarousel__hobTn.CollectionAlbumsPresaves_important__EkdBU {
+    padding-block-end: var(--ym-spacer-size-l);
+}
+@media only screen and (max-width: 767.98px) {
+    .CollectionAlbumsPresaves_tabCarousel__hobTn.CollectionAlbumsPresaves_important__EkdBU {
+        padding-block-end: var(--ym-spacer-size-xs);
+    }
+}
+.CollectionAlbumsPresaves_tabPanel__ZHz6v {
+    position: relative;
+}
+.CollectionAlbumsPresaves_carouselEmpty__8szhR {
+    opacity: 0;
+    visibility: hidden;
+}
+.CollectionAlbumsPresaves_item__to1P9.CollectionAlbumsPresaves_important__EkdBU {
+    max-width: 13.125rem;
+    min-width: 10.625rem;
+    width: 100%;
+}
+@media only screen and (min-width: 1240px) and (max-width: 1400px) {
+    .CollectionAlbumsPresaves_item__to1P9.CollectionAlbumsPresaves_important__EkdBU {
+        max-width: none;
+        min-width: 0;
+        min-width: auto;
+        width: calc(20% - var(--ym-spacer-size-l)*4/5);
+    }
+}
+@media only screen and (min-width: 1400px) and (max-width: 1690px) {
+    .CollectionAlbumsPresaves_item__to1P9.CollectionAlbumsPresaves_important__EkdBU {
+        max-width: none;
+        min-width: 0;
+        min-width: auto;
+        width: calc(16.66667% - var(--ym-spacer-size-l)*5/6);
+    }
+}
+@media only screen and (min-width: 1690px) and (max-width: 1920px) {
+    .CollectionAlbumsPresaves_item__to1P9.CollectionAlbumsPresaves_important__EkdBU {
+        max-width: none;
+        min-width: 0;
+        min-width: auto;
+        width: calc(14.28571% - var(--ym-spacer-size-l)*6/7);
+    }
+}
+.CollectionAlbumsPresavesEmpty_root__3w6b7 {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    font-size: var(--ym-font-size-label-l);
+    padding-inline-start: var(--ym-spacer-size-xxl);
+    width: 100%;
+}
+.CollectionAlbumsPresavesEmpty_root_oneEmptyTab__UIaL3 {
+    align-items: flex-start;
+    display: flex;
+    flex-direction: column;
+    gap: var(--ym-spacer-size-s);
+    inset: 0;
+    justify-content: flex-start;
+    position: absolute;
+}
+.CollectionAlbumsPresavesEmpty_root_twoEmptyTabs__4Ct2l {
+    margin-block-end: 5rem;
+}
+@media only screen and (max-width: 768px) {
+    .CollectionAlbumsPresavesEmpty_root__3w6b7 {
+        padding-inline-start: var(--ym-spacer-size-l);
+    }
+}
+.CollectionArtistsEmpty_root__i2XSM {
+    margin-block-end: 5rem;
+}
+.CollectionArtistsEmpty_text__E_gjT {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    font-size: var(--ym-font-size-label-l);
+}

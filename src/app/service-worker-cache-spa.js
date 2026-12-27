@@ -37,31 +37,22 @@
             });
         }
     }
-    const h = '{tld}',
-        l = [`https://api.music.yandex.${h}`, `https://api.music.qa.yandex.${h}`].map((e) =>
-            e
-                .split(h)
-                .map((e) => e.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-                .join('[a-z]+'),
-        ),
-        u = new RegExp(`^(?:${l.join('|')})$`),
-        d = new Map();
-    function p(e) {
-        return d.get(e);
+    function h(e) {
+        return new Promise((t) => setTimeout(t, e));
     }
     try {
         self['workbox:routing:7.4.0'] && _();
     } catch (e) {}
-    const m = (e) => (e && 'object' == typeof e ? e : { handle: e });
-    class f {
+    const l = (e) => (e && 'object' == typeof e ? e : { handle: e });
+    class u {
         constructor(e, t, s = 'GET') {
-            ((this.handler = m(t)), (this.match = e), (this.method = s));
+            ((this.handler = l(t)), (this.match = e), (this.method = s));
         }
         setCatchHandler(e) {
-            this.catchHandler = m(e);
+            this.catchHandler = l(e);
         }
     }
-    class g extends f {
+    class d extends u {
         constructor(e, t, s) {
             super(
                 ({ url: t }) => {
@@ -73,7 +64,7 @@
             );
         }
     }
-    class w {
+    class p {
         constructor() {
             ((this._routes = new Map()), (this._defaultHandlerMap = new Map()));
         }
@@ -148,10 +139,10 @@
             return {};
         }
         setDefaultHandler(e, t = 'GET') {
-            this._defaultHandlerMap.set(t, m(e));
+            this._defaultHandlerMap.set(t, l(e));
         }
         setCatchHandler(e) {
-            this._catchHandler = m(e);
+            this._catchHandler = l(e);
         }
         registerRoute(e) {
             (this._routes.has(e.method) || this._routes.set(e.method, []), this._routes.get(e.method).push(e));
@@ -163,295 +154,28 @@
             this._routes.get(e.method).splice(s, 1);
         }
     }
-    let y;
-    try {
-        self['workbox:cacheable-response:7.4.0'] && _();
-    } catch (e) {}
-    class b {
-        constructor(e = {}) {
-            ((this._statuses = e.statuses), (this._headers = e.headers));
-        }
-        isResponseCacheable(e) {
-            let t = !0;
-            return (
-                this._statuses && (t = this._statuses.includes(e.status)),
-                this._headers && t && (t = Object.keys(this._headers).some((t) => e.headers.get(t) === this._headers[t])),
-                t
-            );
-        }
-    }
-    class v {
-        constructor(e) {
-            ((this.cacheWillUpdate = async ({ response: e }) => (this._cacheableResponse.isResponseCacheable(e) ? e : null)), (this._cacheableResponse = new b(e)));
-        }
-    }
-    let x, k;
-    const E = new WeakMap(),
-        D = new WeakMap(),
-        C = new WeakMap(),
-        q = new WeakMap(),
-        R = new WeakMap();
-    let S = {
-        get(e, t, s) {
-            if (e instanceof IDBTransaction) {
-                if ('done' === t) return D.get(e);
-                if ('objectStoreNames' === t) return e.objectStoreNames || C.get(e);
-                if ('store' === t) return s.objectStoreNames[1] ? void 0 : s.objectStore(s.objectStoreNames[0]);
-            }
-            return M(e[t]);
-        },
-        set: (e, t, s) => ((e[t] = s), !0),
-        has: (e, t) => (e instanceof IDBTransaction && ('done' === t || 'store' === t)) || t in e,
-    };
-    function N(e) {
-        return e !== IDBDatabase.prototype.transaction || 'objectStoreNames' in IDBTransaction.prototype
-            ? (k || (k = [IDBCursor.prototype.advance, IDBCursor.prototype.continue, IDBCursor.prototype.continuePrimaryKey])).includes(e)
-                ? function (...t) {
-                      return (e.apply(T(this), t), M(E.get(this)));
-                  }
-                : function (...t) {
-                      return M(e.apply(T(this), t));
-                  }
-            : function (t, ...s) {
-                  const n = e.call(T(this), t, ...s);
-                  return (C.set(n, t.sort ? t.sort() : [t]), M(n));
-              };
-    }
-    function O(e) {
-        return 'function' == typeof e
-            ? N(e)
-            : (e instanceof IDBTransaction &&
-                  (function (e) {
-                      if (D.has(e)) return;
-                      const t = new Promise((t, s) => {
-                          const n = () => {
-                                  (e.removeEventListener('complete', a), e.removeEventListener('error', r), e.removeEventListener('abort', r));
-                              },
-                              a = () => {
-                                  (t(), n());
-                              },
-                              r = () => {
-                                  (s(e.error || new DOMException('AbortError', 'AbortError')), n());
-                              };
-                          (e.addEventListener('complete', a), e.addEventListener('error', r), e.addEventListener('abort', r));
-                      });
-                      D.set(e, t);
-                  })(e),
-              (t = e),
-              (x || (x = [IDBDatabase, IDBObjectStore, IDBIndex, IDBCursor, IDBTransaction])).some((e) => t instanceof e) ? new Proxy(e, S) : e);
-        var t;
-    }
-    function M(e) {
-        if (e instanceof IDBRequest)
-            return (function (e) {
-                const t = new Promise((t, s) => {
-                    const n = () => {
-                            (e.removeEventListener('success', a), e.removeEventListener('error', r));
-                        },
-                        a = () => {
-                            (t(M(e.result)), n());
-                        },
-                        r = () => {
-                            (s(e.error), n());
-                        };
-                    (e.addEventListener('success', a), e.addEventListener('error', r));
-                });
-                return (
-                    t
-                        .then((t) => {
-                            t instanceof IDBCursor && E.set(t, e);
-                        })
-                        .catch(() => {}),
-                    R.set(t, e),
-                    t
-                );
-            })(e);
-        if (q.has(e)) return q.get(e);
-        const t = O(e);
-        return (t !== e && (q.set(e, t), R.set(t, e)), t);
-    }
-    const T = (e) => R.get(e);
-    const A = ['get', 'getKey', 'getAll', 'getAllKeys', 'count'],
-        I = ['put', 'add', 'delete', 'clear'],
-        L = new Map();
-    function P(e, t) {
-        if (!(e instanceof IDBDatabase) || t in e || 'string' != typeof t) return;
-        if (L.get(t)) return L.get(t);
-        const s = t.replace(/FromIndex$/, ''),
-            n = t !== s,
-            a = I.includes(s);
-        if (!(s in (n ? IDBIndex : IDBObjectStore).prototype) || (!a && !A.includes(s))) return;
-        const r = async function (e, ...t) {
-            const r = this.transaction(e, a ? 'readwrite' : 'readonly');
-            let i = r.store;
-            return (n && (i = i.index(t.shift())), (await Promise.all([i[s](...t), a && r.done]))[0]);
-        };
-        return (L.set(t, r), r);
-    }
-    S = ((e) => ({ ...e, get: (t, s, n) => P(t, s) || e.get(t, s, n), has: (t, s) => !!P(t, s) || e.has(t, s) }))(S);
-    try {
-        self['workbox:expiration:7.4.0'] && _();
-    } catch (e) {}
-    const j = 'cache-entries',
-        U = (e) => {
+    let m;
+    const f = () => (m || ((m = new p()), m.addFetchListener(), m.addCacheListener()), m);
+    function g(e, s, n) {
+        let a;
+        if ('string' == typeof e) {
             const t = new URL(e, location.href);
-            return ((t.hash = ''), t.href);
-        };
-    class $ {
-        constructor(e) {
-            ((this._db = null), (this._cacheName = e));
+            a = new u(({ url: e }) => e.href === t.href, s, n);
+        } else if (e instanceof RegExp) a = new d(e, s, n);
+        else if ('function' == typeof e) a = new u(e, s, n);
+        else {
+            if (!(e instanceof u)) throw new t('unsupported-route-type', { moduleName: 'workbox-routing', funcName: 'registerRoute', paramName: 'capture' });
+            a = e;
         }
-        _upgradeDb(e) {
-            const t = e.createObjectStore(j, { keyPath: 'id' });
-            (t.createIndex('cacheName', 'cacheName', { unique: !1 }), t.createIndex('timestamp', 'timestamp', { unique: !1 }));
-        }
-        _upgradeDbAndDeleteOldDbs(e) {
-            (this._upgradeDb(e),
-                this._cacheName &&
-                    (function (e, { blocked: t } = {}) {
-                        const s = indexedDB.deleteDatabase(e);
-                        (t && s.addEventListener('blocked', (e) => t(e.oldVersion, e)), M(s).then(() => {}));
-                    })(this._cacheName));
-        }
-        async setTimestamp(e, t) {
-            const s = { url: (e = U(e)), timestamp: t, cacheName: this._cacheName, id: this._getId(e) },
-                n = (await this.getDb()).transaction(j, 'readwrite', { durability: 'relaxed' });
-            (await n.store.put(s), await n.done);
-        }
-        async getTimestamp(e) {
-            const t = await this.getDb(),
-                s = await t.get(j, this._getId(e));
-            return null == s ? void 0 : s.timestamp;
-        }
-        async expireEntries(e, t) {
-            const s = await this.getDb();
-            let n = await s.transaction(j).store.index('timestamp').openCursor(null, 'prev');
-            const a = [];
-            let r = 0;
-            for (; n;) {
-                const s = n.value;
-                (s.cacheName === this._cacheName && ((e && s.timestamp < e) || (t && r >= t) ? a.push(n.value) : r++), (n = await n.continue()));
-            }
-            const i = [];
-            for (const e of a) (await s.delete(j, e.id), i.push(e.url));
-            return i;
-        }
-        _getId(e) {
-            return this._cacheName + '|' + U(e);
-        }
-        async getDb() {
-            return (
-                this._db ||
-                    (this._db = await (function (e, t, { blocked: s, upgrade: n, blocking: a, terminated: r } = {}) {
-                        const i = indexedDB.open(e, t),
-                            o = M(i);
-                        return (
-                            n &&
-                                i.addEventListener('upgradeneeded', (e) => {
-                                    n(M(i.result), e.oldVersion, e.newVersion, M(i.transaction), e);
-                                }),
-                            s && i.addEventListener('blocked', (e) => s(e.oldVersion, e.newVersion, e)),
-                            o
-                                .then((e) => {
-                                    (r && e.addEventListener('close', () => r()), a && e.addEventListener('versionchange', (e) => a(e.oldVersion, e.newVersion, e)));
-                                })
-                                .catch(() => {}),
-                            o
-                        );
-                    })('workbox-expiration', 1, { upgrade: this._upgradeDbAndDeleteOldDbs.bind(this) })),
-                this._db
-            );
-        }
-    }
-    class B {
-        constructor(e, t = {}) {
-            ((this._isRunning = !1),
-                (this._rerunRequested = !1),
-                (this._maxEntries = t.maxEntries),
-                (this._maxAgeSeconds = t.maxAgeSeconds),
-                (this._matchOptions = t.matchOptions),
-                (this._cacheName = e),
-                (this._timestampModel = new $(e)));
-        }
-        async expireEntries() {
-            if (this._isRunning) return void (this._rerunRequested = !0);
-            this._isRunning = !0;
-            const e = this._maxAgeSeconds ? Date.now() - 1e3 * this._maxAgeSeconds : 0,
-                t = await this._timestampModel.expireEntries(e, this._maxEntries),
-                s = await self.caches.open(this._cacheName);
-            for (const e of t) await s.delete(e, this._matchOptions);
-            ((this._isRunning = !1), this._rerunRequested && ((this._rerunRequested = !1), o(this.expireEntries())));
-        }
-        async updateTimestamp(e) {
-            await this._timestampModel.setTimestamp(e, Date.now());
-        }
-        async isURLExpired(e) {
-            if (this._maxAgeSeconds) {
-                const t = await this._timestampModel.getTimestamp(e),
-                    s = Date.now() - 1e3 * this._maxAgeSeconds;
-                return void 0 === t || t < s;
-            }
-            return !1;
-        }
-        async delete() {
-            ((this._rerunRequested = !1), await this._timestampModel.expireEntries(1 / 0));
-        }
-    }
-    class W {
-        constructor(e = {}) {
-            ((this.cachedResponseWillBeUsed = async ({ event: e, request: t, cacheName: s, cachedResponse: n }) => {
-                if (!n) return null;
-                const a = this._isResponseDateFresh(n),
-                    r = this._getCacheExpiration(s);
-                o(r.expireEntries());
-                const i = r.updateTimestamp(t.url);
-                if (e)
-                    try {
-                        e.waitUntil(i);
-                    } catch (e) {}
-                return a ? n : null;
-            }),
-                (this.cacheDidUpdate = async ({ cacheName: e, request: t }) => {
-                    const s = this._getCacheExpiration(e);
-                    (await s.updateTimestamp(t.url), await s.expireEntries());
-                }),
-                (this._config = e),
-                (this._maxAgeSeconds = e.maxAgeSeconds),
-                (this._cacheExpirations = new Map()),
-                e.purgeOnQuotaError &&
-                    (function (e) {
-                        s.add(e);
-                    })(() => this.deleteCacheAndMetadata()));
-        }
-        _getCacheExpiration(e) {
-            if (e === r()) throw new t('expire-custom-caches-only');
-            let s = this._cacheExpirations.get(e);
-            return (s || ((s = new B(e, this._config)), this._cacheExpirations.set(e, s)), s);
-        }
-        _isResponseDateFresh(e) {
-            if (!this._maxAgeSeconds) return !0;
-            const t = this._getDateHeaderTimestamp(e);
-            if (null === t) return !0;
-            return t >= Date.now() - 1e3 * this._maxAgeSeconds;
-        }
-        _getDateHeaderTimestamp(e) {
-            if (!e.headers.has('date')) return null;
-            const t = e.headers.get('date'),
-                s = new Date(t).getTime();
-            return isNaN(s) ? null : s;
-        }
-        async deleteCacheAndMetadata() {
-            for (const [e, t] of this._cacheExpirations) (await self.caches.delete(e), await t.delete());
-            this._cacheExpirations = new Map();
-        }
+        return (f().registerRoute(a), a);
     }
     try {
         self['workbox:strategies:7.4.0'] && _();
     } catch (e) {}
-    function H(e) {
+    function w(e) {
         return 'string' == typeof e ? new Request(e) : e;
     }
-    class F {
+    class y {
         constructor(e, t) {
             ((this._cacheKeys = {}),
                 Object.assign(this, t),
@@ -466,7 +190,7 @@
         }
         async fetch(e) {
             const { event: s } = this;
-            let n = H(e);
+            let n = w(e);
             if ('navigate' === n.mode && s instanceof FetchEvent && s.preloadResponse) {
                 const e = await s.preloadResponse;
                 if (e) return e;
@@ -493,7 +217,7 @@
             return (this.waitUntil(this.cachePut(e, s)), t);
         }
         async cacheMatch(e) {
-            const t = H(e);
+            const t = w(e);
             let s;
             const { cacheName: n, matchOptions: a } = this._strategy,
                 r = await this.getCacheKey(t, 'read'),
@@ -504,15 +228,14 @@
             return s;
         }
         async cachePut(e, n) {
-            const a = H(e);
-            var r;
-            await ((r = 0), new Promise((e) => setTimeout(e, r)));
-            const o = await this.getCacheKey(a, 'write');
+            const a = w(e);
+            await h(0);
+            const r = await this.getCacheKey(a, 'write');
             if (!n)
-                throw new t('cache-put-with-no-response', { url: ((c = o.url), new URL(String(c), location.href).href.replace(new RegExp(`^${location.origin}`), '')) });
-            var c;
-            const h = await this._ensureResponseSafeToCache(n);
-            if (!h) return !1;
+                throw new t('cache-put-with-no-response', { url: ((o = r.url), new URL(String(o), location.href).href.replace(new RegExp(`^${location.origin}`), '')) });
+            var o;
+            const c = await this._ensureResponseSafeToCache(n);
+            if (!c) return !1;
             const { cacheName: l, matchOptions: u } = this._strategy,
                 d = await self.caches.open(l),
                 p = this.hasCallback('cacheDidUpdate'),
@@ -523,10 +246,10 @@
                           const r = Object.assign(Object.assign({}, n), { ignoreSearch: !0 }),
                               o = await e.keys(t, r);
                           for (const t of o) if (a === i(t.url, s)) return e.match(t, n);
-                      })(d, o.clone(), ['__WB_REVISION__'], u)
+                      })(d, r.clone(), ['__WB_REVISION__'], u)
                     : null;
             try {
-                await d.put(o, p ? h.clone() : h);
+                await d.put(r, p ? c.clone() : c);
             } catch (e) {
                 if (e instanceof Error)
                     throw (
@@ -537,14 +260,14 @@
                         e
                     );
             }
-            for (const e of this.iterateCallbacks('cacheDidUpdate')) await e({ cacheName: l, oldResponse: m, newResponse: h.clone(), request: o, event: this.event });
+            for (const e of this.iterateCallbacks('cacheDidUpdate')) await e({ cacheName: l, oldResponse: m, newResponse: c.clone(), request: r, event: this.event });
             return !0;
         }
         async getCacheKey(e, t) {
             const s = `${e.url} | ${t}`;
             if (!this._cacheKeys[s]) {
                 let n = e;
-                for (const e of this.iterateCallbacks('cacheKeyWillBeUsed')) n = H(await e({ mode: t, request: n, event: this.event, params: this.params }));
+                for (const e of this.iterateCallbacks('cacheKeyWillBeUsed')) n = w(await e({ mode: t, request: n, event: this.event, params: this.params }));
                 this._cacheKeys[s] = n;
             }
             return this._cacheKeys[s];
@@ -588,7 +311,7 @@
             return (s || (t && 200 !== t.status && (t = void 0)), t);
         }
     }
-    class K {
+    class b {
         constructor(e = {}) {
             ((this.cacheName = r(e.cacheName)), (this.plugins = e.plugins || []), (this.fetchOptions = e.fetchOptions), (this.matchOptions = e.matchOptions));
         }
@@ -601,7 +324,7 @@
             const t = e.event,
                 s = 'string' == typeof e.request ? new Request(e.request) : e.request,
                 n = 'params' in e ? e.params : void 0,
-                a = new F(this, { event: t, request: s, params: n }),
+                a = new y(this, { event: t, request: s, params: n }),
                 r = this._getResponse(a, s, t);
             return [r, this._awaitComplete(r, a, s, t)];
         }
@@ -630,7 +353,7 @@
             if ((await t.runCallbacks('handlerDidComplete', { event: n, request: s, response: a, error: r }), t.destroy(), r)) throw r;
         }
     }
-    class G extends K {
+    class v extends b {
         async _handle(e, s) {
             let n,
                 a = await s.cacheMatch(e);
@@ -644,10 +367,10 @@
             return a;
         }
     }
-    const V = { cacheWillUpdate: async ({ response: e }) => (200 === e.status || 0 === e.status ? e : null) };
-    class Q extends K {
+    const x = { cacheWillUpdate: async ({ response: e }) => (200 === e.status || 0 === e.status ? e : null) };
+    class k extends b {
         constructor(e = {}) {
-            (super(e), this.plugins.some((e) => 'cacheWillUpdate' in e) || this.plugins.unshift(V), (this._networkTimeoutSeconds = e.networkTimeoutSeconds || 0));
+            (super(e), this.plugins.some((e) => 'cacheWillUpdate' in e) || this.plugins.unshift(x), (this._networkTimeoutSeconds = e.networkTimeoutSeconds || 0));
         }
         async _handle(e, s) {
             const n = [],
@@ -684,72 +407,444 @@
             return (e && clearTimeout(e), (!a && r) || (r = await n.cacheMatch(t)), r);
         }
     }
-    const z = new WeakMap();
-    function J(e, t) {
-        const s = e.cacheName(t);
-        let n = z.get(e);
-        n || ((n = new Map()), z.set(e, n));
-        const a = n.get(s);
-        if (a) return a;
-        const r = (function (e, t) {
-            const s = e.cacheName(t),
-                n = [];
-            switch ((e.cacheable && n.push(new v(e.cacheable)), e.expiration && n.push(new W(e.expiration)), e.strategy)) {
-                case 'network-first':
-                    return new Q({ ...e.options, cacheName: s, plugins: n });
-                case 'cache-first':
-                    return new G({ cacheName: s, plugins: n });
-            }
-        })(e, t);
-        return (n.set(s, r), r);
-    }
-    function X(e) {
-        const s = (function (e, s, n) {
-                let a;
-                if ('string' == typeof e) {
-                    const t = new URL(e, location.href);
-                    a = new f(({ url: e }) => e.href === t.href, s, n);
-                } else if (e instanceof RegExp) a = new g(e, s, n);
-                else if ('function' == typeof e) a = new f(e, s, n);
-                else {
-                    if (!(e instanceof f)) throw new t('unsupported-route-type', { moduleName: 'workbox-routing', funcName: 'registerRoute', paramName: 'capture' });
-                    a = e;
+    class E extends b {
+        constructor(e = {}) {
+            (super(e), (this._networkTimeoutSeconds = e.networkTimeoutSeconds || 0));
+        }
+        async _handle(e, s) {
+            let n, a;
+            try {
+                const t = [s.fetch(e)];
+                if (this._networkTimeoutSeconds) {
+                    const e = h(1e3 * this._networkTimeoutSeconds);
+                    t.push(e);
                 }
-                return ((y || ((y = new w()), y.addFetchListener(), y.addCacheListener()), y).registerRoute(a), a);
-            })(
-                e.matcher(),
-                async function (t) {
-                    const { clientId: s } = t.event,
-                        n = p(s);
-                    return J(e, n.puid).handle(t);
+                if (((a = await Promise.race(t)), !a)) throw new Error(`Timed out the network response after ${this._networkTimeoutSeconds} seconds.`);
+            } catch (e) {
+                e instanceof Error && (n = e);
+            }
+            if (!a) throw new t('no-response', { url: e.url, error: n });
+            return a;
+        }
+    }
+    const S = new Map();
+    function D(e) {
+        return S.get(e);
+    }
+    try {
+        self['workbox:cacheable-response:7.4.0'] && _();
+    } catch (e) {}
+    class C {
+        constructor(e = {}) {
+            ((this._statuses = e.statuses), (this._headers = e.headers));
+        }
+        isResponseCacheable(e) {
+            let t = !0;
+            return (
+                this._statuses && (t = this._statuses.includes(e.status)),
+                this._headers && t && (t = Object.keys(this._headers).some((t) => e.headers.get(t) === this._headers[t])),
+                t
+            );
+        }
+    }
+    class q {
+        constructor(e) {
+            ((this.cacheWillUpdate = async ({ response: e }) => (this._cacheableResponse.isResponseCacheable(e) ? e : null)), (this._cacheableResponse = new C(e)));
+        }
+    }
+    let R, N;
+    const T = new WeakMap(),
+        O = new WeakMap(),
+        M = new WeakMap(),
+        A = new WeakMap(),
+        I = new WeakMap();
+    let L = {
+        get(e, t, s) {
+            if (e instanceof IDBTransaction) {
+                if ('done' === t) return O.get(e);
+                if ('objectStoreNames' === t) return e.objectStoreNames || M.get(e);
+                if ('store' === t) return s.objectStoreNames[1] ? void 0 : s.objectStore(s.objectStoreNames[0]);
+            }
+            return j(e[t]);
+        },
+        set: (e, t, s) => ((e[t] = s), !0),
+        has: (e, t) => (e instanceof IDBTransaction && ('done' === t || 'store' === t)) || t in e,
+    };
+    function P(e) {
+        return e !== IDBDatabase.prototype.transaction || 'objectStoreNames' in IDBTransaction.prototype
+            ? (N || (N = [IDBCursor.prototype.advance, IDBCursor.prototype.continue, IDBCursor.prototype.continuePrimaryKey])).includes(e)
+                ? function (...t) {
+                      return (e.apply(B(this), t), j(T.get(this)));
+                  }
+                : function (...t) {
+                      return j(e.apply(B(this), t));
+                  }
+            : function (t, ...s) {
+                  const n = e.call(B(this), t, ...s);
+                  return (M.set(n, t.sort ? t.sort() : [t]), j(n));
+              };
+    }
+    function $(e) {
+        return 'function' == typeof e
+            ? P(e)
+            : (e instanceof IDBTransaction &&
+                  (function (e) {
+                      if (O.has(e)) return;
+                      const t = new Promise((t, s) => {
+                          const n = () => {
+                                  (e.removeEventListener('complete', a), e.removeEventListener('error', r), e.removeEventListener('abort', r));
+                              },
+                              a = () => {
+                                  (t(), n());
+                              },
+                              r = () => {
+                                  (s(e.error || new DOMException('AbortError', 'AbortError')), n());
+                              };
+                          (e.addEventListener('complete', a), e.addEventListener('error', r), e.addEventListener('abort', r));
+                      });
+                      O.set(e, t);
+                  })(e),
+              (t = e),
+              (R || (R = [IDBDatabase, IDBObjectStore, IDBIndex, IDBCursor, IDBTransaction])).some((e) => t instanceof e) ? new Proxy(e, L) : e);
+        var t;
+    }
+    function j(e) {
+        if (e instanceof IDBRequest)
+            return (function (e) {
+                const t = new Promise((t, s) => {
+                    const n = () => {
+                            (e.removeEventListener('success', a), e.removeEventListener('error', r));
+                        },
+                        a = () => {
+                            (t(j(e.result)), n());
+                        },
+                        r = () => {
+                            (s(e.error), n());
+                        };
+                    (e.addEventListener('success', a), e.addEventListener('error', r));
+                });
+                return (
+                    t
+                        .then((t) => {
+                            t instanceof IDBCursor && T.set(t, e);
+                        })
+                        .catch(() => {}),
+                    I.set(t, e),
+                    t
+                );
+            })(e);
+        if (A.has(e)) return A.get(e);
+        const t = $(e);
+        return (t !== e && (A.set(e, t), I.set(t, e)), t);
+    }
+    const B = (e) => I.get(e);
+    const U = ['get', 'getKey', 'getAll', 'getAllKeys', 'count'],
+        W = ['put', 'add', 'delete', 'clear'],
+        H = new Map();
+    function F(e, t) {
+        if (!(e instanceof IDBDatabase) || t in e || 'string' != typeof t) return;
+        if (H.get(t)) return H.get(t);
+        const s = t.replace(/FromIndex$/, ''),
+            n = t !== s,
+            a = W.includes(s);
+        if (!(s in (n ? IDBIndex : IDBObjectStore).prototype) || (!a && !U.includes(s))) return;
+        const r = async function (e, ...t) {
+            const r = this.transaction(e, a ? 'readwrite' : 'readonly');
+            let i = r.store;
+            return (n && (i = i.index(t.shift())), (await Promise.all([i[s](...t), a && r.done]))[0]);
+        };
+        return (H.set(t, r), r);
+    }
+    L = ((e) => ({ ...e, get: (t, s, n) => F(t, s) || e.get(t, s, n), has: (t, s) => !!F(t, s) || e.has(t, s) }))(L);
+    try {
+        self['workbox:expiration:7.4.0'] && _();
+    } catch (e) {}
+    const K = 'cache-entries',
+        G = (e) => {
+            const t = new URL(e, location.href);
+            return ((t.hash = ''), t.href);
+        };
+    class V {
+        constructor(e) {
+            ((this._db = null), (this._cacheName = e));
+        }
+        _upgradeDb(e) {
+            const t = e.createObjectStore(K, { keyPath: 'id' });
+            (t.createIndex('cacheName', 'cacheName', { unique: !1 }), t.createIndex('timestamp', 'timestamp', { unique: !1 }));
+        }
+        _upgradeDbAndDeleteOldDbs(e) {
+            (this._upgradeDb(e),
+                this._cacheName &&
+                    (function (e, { blocked: t } = {}) {
+                        const s = indexedDB.deleteDatabase(e);
+                        (t && s.addEventListener('blocked', (e) => t(e.oldVersion, e)), j(s).then(() => {}));
+                    })(this._cacheName));
+        }
+        async setTimestamp(e, t) {
+            const s = { url: (e = G(e)), timestamp: t, cacheName: this._cacheName, id: this._getId(e) },
+                n = (await this.getDb()).transaction(K, 'readwrite', { durability: 'relaxed' });
+            (await n.store.put(s), await n.done);
+        }
+        async getTimestamp(e) {
+            const t = await this.getDb(),
+                s = await t.get(K, this._getId(e));
+            return null == s ? void 0 : s.timestamp;
+        }
+        async expireEntries(e, t) {
+            const s = await this.getDb();
+            let n = await s.transaction(K).store.index('timestamp').openCursor(null, 'prev');
+            const a = [];
+            let r = 0;
+            for (; n;) {
+                const s = n.value;
+                (s.cacheName === this._cacheName && ((e && s.timestamp < e) || (t && r >= t) ? a.push(n.value) : r++), (n = await n.continue()));
+            }
+            const i = [];
+            for (const e of a) (await s.delete(K, e.id), i.push(e.url));
+            return i;
+        }
+        _getId(e) {
+            return this._cacheName + '|' + G(e);
+        }
+        async getDb() {
+            return (
+                this._db ||
+                    (this._db = await (function (e, t, { blocked: s, upgrade: n, blocking: a, terminated: r } = {}) {
+                        const i = indexedDB.open(e, t),
+                            o = j(i);
+                        return (
+                            n &&
+                                i.addEventListener('upgradeneeded', (e) => {
+                                    n(j(i.result), e.oldVersion, e.newVersion, j(i.transaction), e);
+                                }),
+                            s && i.addEventListener('blocked', (e) => s(e.oldVersion, e.newVersion, e)),
+                            o
+                                .then((e) => {
+                                    (r && e.addEventListener('close', () => r()), a && e.addEventListener('versionchange', (e) => a(e.oldVersion, e.newVersion, e)));
+                                })
+                                .catch(() => {}),
+                            o
+                        );
+                    })('workbox-expiration', 1, { upgrade: this._upgradeDbAndDeleteOldDbs.bind(this) })),
+                this._db
+            );
+        }
+    }
+    class Q {
+        constructor(e, t = {}) {
+            ((this._isRunning = !1),
+                (this._rerunRequested = !1),
+                (this._maxEntries = t.maxEntries),
+                (this._maxAgeSeconds = t.maxAgeSeconds),
+                (this._matchOptions = t.matchOptions),
+                (this._cacheName = e),
+                (this._timestampModel = new V(e)));
+        }
+        async expireEntries() {
+            if (this._isRunning) return void (this._rerunRequested = !0);
+            this._isRunning = !0;
+            const e = this._maxAgeSeconds ? Date.now() - 1e3 * this._maxAgeSeconds : 0,
+                t = await this._timestampModel.expireEntries(e, this._maxEntries),
+                s = await self.caches.open(this._cacheName);
+            for (const e of t) await s.delete(e, this._matchOptions);
+            ((this._isRunning = !1), this._rerunRequested && ((this._rerunRequested = !1), o(this.expireEntries())));
+        }
+        async updateTimestamp(e) {
+            await this._timestampModel.setTimestamp(e, Date.now());
+        }
+        async isURLExpired(e) {
+            if (this._maxAgeSeconds) {
+                const t = await this._timestampModel.getTimestamp(e),
+                    s = Date.now() - 1e3 * this._maxAgeSeconds;
+                return void 0 === t || t < s;
+            }
+            return !1;
+        }
+        async delete() {
+            ((this._rerunRequested = !1), await this._timestampModel.expireEntries(1 / 0));
+        }
+    }
+    class z {
+        constructor(e = {}) {
+            ((this.cachedResponseWillBeUsed = async ({ event: e, request: t, cacheName: s, cachedResponse: n }) => {
+                if (!n) return null;
+                const a = this._isResponseDateFresh(n),
+                    r = this._getCacheExpiration(s);
+                o(r.expireEntries());
+                const i = r.updateTimestamp(t.url);
+                if (e)
+                    try {
+                        e.waitUntil(i);
+                    } catch (e) {}
+                return a ? n : null;
+            }),
+                (this.cacheDidUpdate = async ({ cacheName: e, request: t }) => {
+                    const s = this._getCacheExpiration(e);
+                    (await s.updateTimestamp(t.url), await s.expireEntries());
+                }),
+                (this._config = e),
+                (this._maxAgeSeconds = e.maxAgeSeconds),
+                (this._cacheExpirations = new Map()),
+                e.purgeOnQuotaError &&
+                    (function (e) {
+                        s.add(e);
+                    })(() => this.deleteCacheAndMetadata()));
+        }
+        _getCacheExpiration(e) {
+            if (e === r()) throw new t('expire-custom-caches-only');
+            let s = this._cacheExpirations.get(e);
+            return (s || ((s = new Q(e, this._config)), this._cacheExpirations.set(e, s)), s);
+        }
+        _isResponseDateFresh(e) {
+            if (!this._maxAgeSeconds) return !0;
+            const t = this._getDateHeaderTimestamp(e);
+            if (null === t) return !0;
+            return t >= Date.now() - 1e3 * this._maxAgeSeconds;
+        }
+        _getDateHeaderTimestamp(e) {
+            if (!e.headers.has('date')) return null;
+            const t = e.headers.get('date'),
+                s = new Date(t).getTime();
+            return isNaN(s) ? null : s;
+        }
+        async deleteCacheAndMetadata() {
+            for (const [e, t] of this._cacheExpirations) (await self.caches.delete(e), await t.delete());
+            this._cacheExpirations = new Map();
+        }
+    }
+    const J = new WeakMap();
+    function X(e, t, s = !1) {
+        const n = e.cacheName(t);
+        let a = J.get(e);
+        a || ((a = new Map()), J.set(e, a));
+        let r = a.get(n);
+        if (!r) {
+            const s = (function (e, t) {
+                const s = e.cacheName(t),
+                    n = [];
+                switch ((e.cacheable && n.push(new q(e.cacheable)), e.expiration && n.push(new z(e.expiration)), n.push(...(e.plugins?.(t) ?? [])), e.strategy)) {
+                    case 'network-first':
+                        return new k({ ...e.options, cacheName: s, plugins: n });
+                    case 'cache-first':
+                        return new v({ cacheName: s, plugins: n });
+                }
+            })(e, t);
+            ((r = { default: s, cacheFirst: new v({ cacheName: n, plugins: s.plugins, matchOptions: s.matchOptions }) }), a.set(n, r));
+        }
+        return s ? r.cacheFirst : r.default;
+    }
+    function Y(e, { useStoredPuid: t = !1, useStoredEnabled: s = !1 } = {}) {
+        if (void 0 === e) return { puid: void 0, enabled: !1 };
+        let n = e.puid;
+        void 0 === e.puid && t && (n = e.storedPuid);
+        let a = e.enabled;
+        return (void 0 !== e.storedEnabled && s && (a = e.storedEnabled), { puid: n, enabled: a });
+    }
+    const Z = '{tld}',
+        ee = [`https://api.music.yandex.${Z}`, `https://api.music.qa.yandex.${Z}`].map((e) =>
+            e
+                .split(Z)
+                .map((e) => e.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+                .join('[a-z]+'),
+        ),
+        te = new RegExp(`^(?:${ee.join('|')})$`);
+    function se(e, t) {
+        const s = e.matcher();
+        g(
+            (e) => {
+                const t = e.request.headers.get('cache-control'),
+                    n = t?.split(',').some((e) => 'no-cache' === e.trim().toLowerCase());
+                return Boolean(n) && s(e);
+            },
+            new E({ fetchOptions: { cache: 'no-cache' } }),
+            e.method,
+        );
+        const n = g(
+                s,
+                async function (s) {
+                    const { clientId: n } = s.event,
+                        a = D(n),
+                        { puid: r } = Y(a, t),
+                        i = a?.cacheFirstEndpointNames?.includes(e.endpointName);
+                    return X(e, r, i).handle(s);
                 },
                 e.method,
             ),
-            n = s.match.bind(s);
+            a = n.match.bind(n);
         return (
-            (s.match = (e) => {
-                const t = n(e);
-                if (!t) return !1;
-                const { clientId: s } = e.event;
+            (n.match = (e) => {
+                const s = a(e);
                 if (!s) return !1;
-                const a = p(s);
-                return a
-                    ? !(!a.enabled || void 0 === a.puid) && t
-                    : (e.event.waitUntil(
-                          (async function (e) {
-                              const t = await self.clients.get(e),
-                                  s = { type: 'GET_CACHE_CONFIG' };
-                              t?.postMessage(s);
-                          })(s).catch((e) => {
-                              console.error('[Service worker cache] Config request error', e);
-                          }),
-                      ),
-                      !1);
+                const { clientId: n } = e.event;
+                if (!n) return !1;
+                const r = D(n);
+                if (!r)
+                    return (
+                        e.event.waitUntil(
+                            (async function (e) {
+                                const t = await self.clients.get(e),
+                                    s = { type: 'GET_CACHE_CONFIG' };
+                                t?.postMessage(s);
+                            })(n).catch((e) => {
+                                console.error('[Service worker cache] Config request error', e);
+                            }),
+                        ),
+                        !1
+                    );
+                const { puid: i, enabled: o } = Y(r, t);
+                return !(!o || void 0 === i) && s;
             }),
-            s
+            n
         );
     }
-    const Y = {
+    const ne = 'music-landing-blocks',
+        ae = 'music-landing-skeletons',
+        re = 'music-images',
+        ie = 'music-account-about',
+        oe = 'music-account-experiments';
+    async function ce(e, t, s) {
+        if (!(e && t instanceof FetchEvent && t.clientId)) return !1;
+        try {
+            const n = await e.clone().json();
+            if ('object' != typeof n || null === n || !('uid' in n) || !('login' in n)) return !1;
+            const a = D(t.clientId);
+            return n.uid === s && Boolean(a?.yandexLogin) && n.login === a?.yandexLogin;
+        } catch {
+            return !1;
+        }
+    }
+    const he = (e) => ({
+            cachedResponseWillBeUsed: async ({ cachedResponse: t, event: s }) => ((await ce(t, s, e)) ? t : void 0),
+            cacheWillUpdate: async ({ response: t, event: s }) => ((await ce(t, s, e)) ? t : null),
+        }),
+        le = {
+            endpointName: ie,
+            matcher:
+                () =>
+                ({ url: e }) =>
+                    te.test(e.origin) && '/account/about' === e.pathname,
+            cacheName: (e) => `${ie}-${e}`,
+            method: 'GET',
+            strategy: 'network-first',
+            options: { networkTimeoutSeconds: 3 },
+            cacheable: { statuses: [200] },
+            expiration: { maxAgeSeconds: 86400, maxEntries: 1, purgeOnQuotaError: !0 },
+            plugins: (e) => [he(e)],
+        },
+        ue = {
+            endpointName: oe,
+            matcher:
+                () =>
+                ({ url: e }) =>
+                    te.test(e.origin) && '/account/experiments/details' === e.pathname,
+            cacheName: (e) => `${oe}-${e}`,
+            method: 'GET',
+            strategy: 'network-first',
+            options: { networkTimeoutSeconds: 3 },
+            cacheable: { statuses: [200] },
+            expiration: { maxAgeSeconds: 86400, maxEntries: 1, purgeOnQuotaError: !0 },
+        };
+    const de = {
         skeletonTabs: /^\/landing\/skeleton\/[^/?#]+\/tabs$/,
         landingBlock: /^\/landing\/block\/[^/?#]+(?:\/[^/?#]+)*$/,
         landingBlocks: /^\/landing-blocks\/[^/?#]+(?:\/[^/?#]+)*$/,
@@ -762,44 +857,47 @@
         dynamicPage: /^\/dynamic-pages\/div-screens\/[^/?#]+$/,
         waveRooms: /^\/wave\/rooms$/,
     };
-    const Z = {
+    const pe = {
         landingSkeleton: /^\/landing\/skeleton\/[^/?#]+$/,
         artistSkeleton: /^\/artists\/[^/?#]+\/skeletons\/[^/?#]+$/,
         concertSkeleton: /^\/concerts\/[^/?#]+\/skeletons\/[^/?#]+$/,
     };
-    const ee = {
+    const me = {
+            endpointName: ne,
             matcher: function () {
-                return ({ url: e }) => u.test(e.origin) && Object.values(Y).some((t) => t.test(e.pathname));
+                return ({ url: e }) => te.test(e.origin) && Object.values(de).some((t) => t.test(e.pathname));
             },
-            cacheName: (e) => `music-landing-blocks-${e}`,
+            cacheName: (e) => `${ne}-${e}`,
             method: 'GET',
             strategy: 'network-first',
             options: { networkTimeoutSeconds: 3 },
             cacheable: { statuses: [200] },
             expiration: { maxAgeSeconds: 86400, purgeOnQuotaError: !0, maxEntries: 200 },
         },
-        te = {
+        fe = {
+            endpointName: ae,
             matcher: function () {
                 return ({ url: e }) =>
-                    u.test(e.origin) &&
-                    ((Z.landingSkeleton.test(e.pathname) && 'false' === e.searchParams.get('showWizard')) ||
-                        Z.artistSkeleton.test(e.pathname) ||
-                        Z.concertSkeleton.test(e.pathname));
+                    te.test(e.origin) &&
+                    ((pe.landingSkeleton.test(e.pathname) && 'false' === e.searchParams.get('showWizard')) ||
+                        pe.artistSkeleton.test(e.pathname) ||
+                        pe.concertSkeleton.test(e.pathname));
             },
-            cacheName: (e) => `music-landing-skeletons-${e}`,
+            cacheName: (e) => `${ae}-${e}`,
             method: 'GET',
             strategy: 'network-first',
             options: { networkTimeoutSeconds: 3 },
             cacheable: { statuses: [200] },
             expiration: { maxAgeSeconds: 86400, purgeOnQuotaError: !0, maxEntries: 200 },
         };
-    const se = { musicImages: /^\/get-music-/ };
-    const ne = {
+    const ge = { musicImages: /^\/get-music-/ };
+    const we = {
+        endpointName: re,
         matcher: function () {
             return ({ url: e, request: t }) =>
-                'image' === t.destination && 'https://avatars.yandex.net' === e.origin && Object.values(se).some((t) => t.test(e.pathname));
+                'image' === t.destination && 'https://avatars.yandex.net' === e.origin && Object.values(ge).some((t) => t.test(e.pathname));
         },
-        cacheName: () => 'music-images',
+        cacheName: () => re,
         method: 'GET',
         strategy: 'cache-first',
         cacheable: { statuses: [0, 200] },
@@ -811,25 +909,27 @@
             const { source: t, data: s } = e;
             if ('SET_CACHE_CONFIG' !== s?.type) return;
             if (!t || !('id' in t) || 'window' !== t.type) return;
-            const n = !p(t.id);
+            const n = !D(t.id);
             var a, r;
             ((a = t.id),
                 (r = s.payload),
-                d.set(a, { ...r }),
+                S.set(a, { ...r }),
                 n &&
                     e.waitUntil(
                         (async function (e) {
-                            const t = new Map(d),
+                            const t = new Map(S),
                                 s = await self.clients.matchAll({ type: 'window', includeUncontrolled: !0 }),
                                 n = new Set(s.map((e) => e.id));
                             n.add(e);
-                            for (const [e, s] of t) n.has(e) || d.get(e) !== s || d.delete(e);
+                            for (const [e, s] of t) n.has(e) || S.get(e) !== s || S.delete(e);
                         })(t.id).catch((e) => {
                             console.error('[Service worker cache] Config cleanup error', e);
                         }),
                     ));
         }),
-        X(ee),
-        X(te),
-        X(ne));
+        se(le, { useStoredPuid: !0, useStoredEnabled: !0 }),
+        se(ue, { useStoredEnabled: !0 }),
+        se(me),
+        se(fe),
+        se(we));
 })();

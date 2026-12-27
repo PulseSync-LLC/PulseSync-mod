@@ -1,0 +1,26 @@
+.NdaLabel_root__WeDgT {
+    align-items: center;
+    background-color: color-mix(in srgb, var(--ym-controls-color-primary-on_outline-enabled) 10%, transparent);
+    border-radius: var(--ym-radius-size-xxxl);
+    display: inline-flex;
+    flex-shrink: 0;
+    justify-content: center;
+    padding-block-end: var(--ym-spacer-size-xxxs);
+    padding-block-start: var(--ym-spacer-size-xxxs);
+    padding-inline-end: var(--ym-spacer-size-m);
+    padding-inline-start: var(--ym-spacer-size-m);
+}
+.NdaLabel_root_small__1vy_B {
+    padding-block-end: 0;
+    padding-block-start: 0;
+    padding-inline-end: var(--ym-spacer-size-xxs);
+    padding-inline-start: var(--ym-spacer-size-xxs);
+}
+.NdaLabel_text__sfQ_Y {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    white-space: nowrap;
+}
+.NdaLabel_root_small__1vy_B .NdaLabel_text__sfQ_Y {
+    letter-spacing: 0.0625rem;
+    line-height: var(--ym-font-line-height-label-m);
+}
