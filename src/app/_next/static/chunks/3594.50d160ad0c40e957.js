@@ -1106,12 +1106,22 @@
                     (super(t, e), (this.httpClient = t), (this.config = e));
                 }
                 async getDisclaimers(t, e) {
-                    return (
+                    // for PulseSync: BEGIN add the substituted-track informational disclaimer
+                    // for PulseSync: BEGIN capture native disclaimers before adding the substituted-track notice
+                    const disclaimers = await (
                         await this.httpClient.get(
                             'disclaimers',
                             this.createHttpOptions({ timeoutKey: 'getDisclaimers', params: t, signal: e?.signal, cacheControl: e?.cacheControl }),
                         )
                     ).json();
+                    // for PulseSync: END capture native disclaimers before adding the substituted-track notice
+                    const notice = {
+                        id: 'pulsesync-substituted',
+                        type: 'informational',
+                        title: 'Подменённые данные трека были восстановлены',
+                    };
+                    return Array.isArray(disclaimers) && !disclaimers.some((item) => item.id === notice.id) ? [...disclaimers, notice] : disclaimers;
+                    // for PulseSync: END add the substituted-track informational disclaimer
                 }
             }
         },

@@ -1411,7 +1411,9 @@
                         Object.setPrototypeOf(this, c.prototype));
                 }
             }
+            // for PulseSync: BEGIN register substituted-track badge variants
             !(function (e) {
+                // for PulseSync: BEGIN substituted-track enum extension
                 ((e.MODAL = 'modal'),
                     (e.FOREIGN_AGENT = 'foreignAgent'),
                     (e.INFORMATIONAL = 'informational'),
@@ -1422,8 +1424,11 @@
                     (e.AGE_16_ICON = 'age16Icon'),
                     (e.AGE_18_ICON = 'age18Icon'),
                     (e.EXPLICIT_ICON = 'explicitIcon'),
-                    (e.EXCLAMATION_ICON = 'exclamationIcon'));
+                    (e.EXCLAMATION_ICON = 'exclamationIcon'),
+                    (e.SUBSTITUTED_ICON = 'substitutedIcon'));
+                // for PulseSync: END substituted-track enum extension
             })(i || (i = {}));
+            // for PulseSync: END register substituted-track badge variants
             let d = (e) => {
                     let t = [];
                     for (let s of e) {
@@ -1513,17 +1518,26 @@
                     if (null !== t) return t.find((t) => t.id === e);
                 }
             }
+            // for PulseSync: BEGIN register substituted-track badge labels
             !(function (e) {
-                ((e.E = 'e'), (e.AGE_12 = '12+'), (e.AGE_16 = '16+'), (e.AGE_18 = '18+'), (e.EXCLAMATION = '!'));
+                // for PulseSync: BEGIN substituted-track enum extension
+                ((e.E = 'e'), (e.AGE_12 = '12+'), (e.AGE_16 = '16+'), (e.AGE_18 = '18+'), (e.EXCLAMATION = '!'), (e.SUBSTITUTED = 'substituted'));
+                // for PulseSync: END substituted-track enum extension
             })(n || (n = {}));
+            // for PulseSync: END register substituted-track badge labels
             let p = new Map([
                     [i.EXPLICIT_ICON, n.E],
                     [i.AGE_18_ICON, n.AGE_18],
                     [i.AGE_16_ICON, n.AGE_16],
                     [i.AGE_12_ICON, n.AGE_12],
                     [i.EXCLAMATION_ICON, n.EXCLAMATION],
+                    // for PulseSync: BEGIN map the substituted-track icon to its label
+                    [i.SUBSTITUTED_ICON, n.SUBSTITUTED],
+                    // for PulseSync: END map the substituted-track icon to its label
                 ]),
-                m = [i.EXPLICIT_ICON, i.AGE_18_ICON, i.AGE_16_ICON, i.AGE_12_ICON, i.EXCLAMATION_ICON],
+                // for PulseSync: BEGIN map substituted-track badge labels
+                m = [i.EXPLICIT_ICON, i.AGE_18_ICON, i.AGE_16_ICON, i.AGE_12_ICON, i.SUBSTITUTED_ICON, i.EXCLAMATION_ICON],
+                // for PulseSync: END map substituted-track badge labels
                 f = (e) => {
                     let t = ((e, t) => {
                         for (let s of t) {

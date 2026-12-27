@@ -1419,7 +1419,14 @@
                 m = r(17332),
                 h = r.n(m);
             let _ = (0, n.PA)((e) => {
-                let { className: t, getDescriptionTexts: r, trackId: n, containerClassName: m, variant: _, size: g = 'xxxs', ...v } = e,
+                let {
+                    className: t, getDescriptionTexts: r, trackId: n, containerClassName: m, variant: _,
+                    // for PulseSync: BEGIN accept custom native disclaimer icons
+                    iconVariant: iconOverride,
+                    // for PulseSync: END accept custom native disclaimer icons
+                    size: g = 'xxxs',
+                    ...v
+                } = e,
                     { formatMessage: x } = (0, l.A)(),
                     {
                         settings: { isMobile: f },
@@ -1454,20 +1461,52 @@
                         ariaLabel: n.length > 0 ? n : t({ id: 'extra-explicit.explicit-mark' }),
                     };
                 })({ variant: _, descriptionTexts: b, isMobile: f }, x);
+                // for PulseSync: BEGIN resolve native disclaimer icon overrides
+                const substituted = _ === d.JU.SUBSTITUTED;
+                const resolvedIcon = iconOverride && !substituted ? c.resolveIcon(iconOverride) : undefined;
+                const iconStyle = substituted || iconOverride ? { width: `var(--ym-icon-size-${g})`, height: `var(--ym-icon-size-${g})` } : undefined;
+                // for PulseSync: END resolve native disclaimer icon overrides
                 return (0, i.jsx)(p.k, {
                     description: k,
                     placement: 'bottom-start',
                     enabled: N,
                     children: (0, i.jsx)('span', {
                         className: m,
-                        children: (0, i.jsx)(c.t, {
-                            className: (0, s.$)(h().explicitMark, t),
-                            'aria-label': I,
-                            variant: A,
-                            size: g,
-                            ...v,
-                            'data-test-id': o.S7.EXPLICIT_MARK_ICON,
-                        }),
+                        children:
+                            // for PulseSync: BEGIN render substituted-track badges and custom native disclaimer icons
+                            substituted
+                                ? (0, i.jsxs)('svg', {
+                                      className: (0, s.$)(h().explicitMark, t),
+                                      viewBox: '0 0 16 16',
+                                      role: 'img',
+                                      'aria-label': I,
+                                      style: iconStyle,
+                                      ...v,
+                                      'data-test-id': o.S7.EXPLICIT_MARK_ICON,
+                                      children: [
+                                          (0, i.jsx)('circle', { cx: '8', cy: '8', r: '5.5', fill: 'none', stroke: 'currentColor', strokeWidth: '1.5' }),
+                                          (0, i.jsx)('text', {
+                                              x: '8',
+                                              y: '9',
+                                              fill: 'currentColor',
+                                              fontSize: '7',
+                                              fontWeight: '700',
+                                              textAnchor: 'middle',
+                                              dominantBaseline: 'middle',
+                                              children: 'S',
+                                          }),
+                                      ],
+                                  })
+                                : (0, i.jsx)(c.t, {
+                                      className: (0, s.$)(h().explicitMark, t),
+                                      'aria-label': I,
+                                      variant: iconOverride ? (resolvedIcon?.variant ?? 'exclamation') : A,
+                                      size: resolvedIcon ? resolvedIcon.size : g,
+                                      style: iconStyle,
+                                      ...v,
+                                      'data-test-id': o.S7.EXPLICIT_MARK_ICON,
+                                  }),
+                            // for PulseSync: END render substituted-track badges and custom native disclaimer icons
                     }),
                 });
             });
