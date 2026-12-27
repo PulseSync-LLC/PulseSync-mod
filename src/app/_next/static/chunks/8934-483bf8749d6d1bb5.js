@@ -768,6 +768,9 @@
         },
         19696: (e, t, r) => {
             r.d(t, { t: () => c });
+            // for PulseSync: BEGIN export native notification icon lookup for addons
+            r.d(t, { resolveIcon: () => resolveIcon });
+            // for PulseSync: END export native notification icon lookup for addons
             var o = r(12540),
                 n = r(53548),
                 s = r(88800),
@@ -935,6 +938,9 @@
                     rewindForward_xs: '/icons/sprite.svg#rewindForward_xs',
                     search_xs: '/icons/sprite.svg#search_xs',
                     settings_xs: '/icons/sprite.svg#settings_xs',
+                    // for PulseSync: BEGIN register the settings gear icon
+                    settingsGear_xs: '/icons/sprite.svg#settingsGear_xs',
+                    // for PulseSync: END register the settings gear icon
                     shuffle_xs: '/icons/sprite.svg#shuffle_xs',
                     site_xs: '/icons/sprite.svg#site_xs',
                     speed_1_25x_centered_xs: '/icons/sprite.svg#speed_1_25x_centered_xs',
@@ -1143,6 +1149,28 @@
                     return 'string' == typeof d ? (0, n.createElement)('svg', p, (0, s.jsx)('use', { xlinkHref: d })) : (0, s.jsx)(d, { ...p });
                 },
                 c = (0, n.forwardRef)((e, t) => (0, s.jsx)(l, { forwardRef: t, ...e }));
+            // for PulseSync: BEGIN resolve addon notification icons from the native icon collection
+            function resolveIcon(name) {
+                const collection = a;
+                for (const size of ['xs', 'xxs', 's', 'm', 'l', 'xl', 'xxl', 'xxxl', 'xxxs']) {
+                    if (Object.hasOwn(collection, `${name}_${size}`))
+                        return {
+                            variant: name,
+                            size,
+                        };
+                }
+                if (!Object.hasOwn(collection, name)) return;
+                const sized = /^(.*)_(xxxs|xxs|xs|s|m|l|xl|xxl|xxxl)$/.exec(name);
+                return sized
+                    ? {
+                          variant: sized[1],
+                          size: sized[2],
+                      }
+                    : {
+                          variant: name,
+                      };
+            }
+            // for PulseSync: END resolve addon notification icons from the native icon collection
         },
         20498: (e, t) => {
             (Object.defineProperty(t, '__esModule', { value: !0 }),

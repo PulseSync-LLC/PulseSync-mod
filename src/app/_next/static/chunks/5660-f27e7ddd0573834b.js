@@ -1308,5 +1308,351 @@
             (r.r(t), r.d(t, { withUserID: () => n.B }));
             var n = r(85720);
         },
+        // for PulseSync: BEGIN native addon modal host and form fields
+        9958931: (e, t, r) => {
+            'use strict';
+            r.d(t, { AddonModalHost: () => AddonModalHost, NativeField: () => NativeField });
+            const React = r(53548);
+            const pulseSyncNativeModalStyles = {
+                root: 'EditContentModal_root__spGT4',
+                modalContent: 'EditContentModal_modalContent__uk5Di',
+                header: 'EditContentModal_header__F6BJQ',
+                title: 'EditContentModal_title__OFu19',
+                content: 'EditContentModal_content__6yEGM',
+                field: 'EditContentModal_field__rexIL',
+                label: 'EditContentModal_label__Cf3Kp',
+                input: 'EditContentModal_input__8O8GH',
+                input_error: 'EditContentModal_input_error__fxTOr',
+                buttons: 'EditContentModal_buttons__bHzfS',
+                button: 'EditContentModal_button__usS1Z',
+            };
+            function NativeField({ field, value, onChange, id, error }) {
+                const css = pulseSyncNativeModalStyles,
+                    Caption = r(24767).t;
+                const common = {
+                    id,
+                    disabled: field.disabled,
+                    'aria-labelledby': `${id}-label`,
+                    'aria-describedby': error ? `${id}-error` : undefined,
+                    'aria-invalid': Boolean(error),
+                    'aria-required': field.required,
+                };
+                let control;
+                if (field.type === 'text') {
+                    control = React.createElement(r(88623).t, {
+                        ...common,
+                        type: 'text',
+                        name: field.name,
+                        value,
+                        placeholder: field.placeholder,
+                        required: field.required,
+                        minLength: field.minLength,
+                        maxLength: field.maxLength,
+                        containerClassName: [css.input, error && css.input_error].filter(Boolean).join(' '),
+                        onChange: (event) => onChange(event.target.value),
+                    });
+                } else if (field.type === 'switch') {
+                    control = React.createElement(r(3583).l, {
+                        ...common,
+                        type: 'button',
+                        isChecked: value,
+                        onChange,
+                    });
+                } else if (field.type === 'slider') {
+                    const min = field.min ?? 0,
+                        max = field.max ?? 100;
+                    control = React.createElement(r(41994).A, {
+                        ...common,
+                        name: field.name,
+                        min: 0,
+                        maxValue: max - min,
+                        step: field.step ?? 1,
+                        value: value - min,
+                        secondaryValue: max - min,
+                        showThumbVariant: 'always',
+                        thumbSize: 'm',
+                        'aria-valuemin': min,
+                        'aria-valuemax': max,
+                        'aria-valuenow': value,
+                        'aria-valuetext': String(value),
+                        onChange: (next) => onChange(Math.min(max, Math.max(min, next + min))),
+                    });
+                } else if (field.type === 'select') {
+                    const dropdown = r(36070),
+                        selected = field.options.findIndex((option) => option.value === value);
+                    control = React.createElement(dropdown.m, {
+                        isDisabled: field.disabled,
+                        defaultValue: selected < 0 ? undefined : `${id}-option-${selected}`,
+                        onSelect: (option) => onChange(option.value),
+                        reference: React.createElement(
+                            r(31006).t,
+                            {
+                                ...common,
+                                type: 'button',
+                                size: 'm',
+                                radius: 'm',
+                            },
+                            selected < 0 ? 'Выбрать' : field.options[selected].label,
+                        ),
+                        children: field.options.map((option, index) =>
+                            React.createElement(dropdown.c, {
+                                key: option.value,
+                                id: `${id}-option-${index}`,
+                                value: option.value,
+                                label: option.label,
+                                type: 'button',
+                            }),
+                        ),
+                    });
+                }
+                const isSwitch = field.type === 'switch',
+                    isSlider = field.type === 'slider';
+                const label = React.createElement(
+                    Caption,
+                    {
+                        id: `${id}-label`,
+                        variant: isSwitch ? 'div' : 'label',
+                        htmlFor: isSwitch ? undefined : id,
+                        size: 'm',
+                        className: css.label,
+                        style:
+                            isSwitch || isSlider
+                                ? {
+                                      marginBlockEnd: 0,
+                                      overflowWrap: 'anywhere',
+                                      minWidth: 0,
+                                  }
+                                : undefined,
+                    },
+                    field.label,
+                );
+                const heading = isSlider
+                    ? React.createElement(
+                          'div',
+                          {
+                              style: {
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 'var(--ym-spacer-size-m)',
+                              },
+                          },
+                          label,
+                          React.createElement(
+                              Caption,
+                              {
+                                  variant: 'span',
+                                  size: 'm',
+                                  className: css.title,
+                                  style: {
+                                      flexShrink: 0,
+                                      fontVariantNumeric: 'tabular-nums',
+                                  },
+                              },
+                              Number(value.toPrecision(12)),
+                          ),
+                      )
+                    : label;
+                return React.createElement(
+                    'div',
+                    {
+                        className: css.field,
+                        style: isSwitch
+                            ? {
+                                  display: 'grid',
+                                  gridTemplateColumns: 'minmax(0, 1fr) auto',
+                                  alignItems: 'center',
+                                  columnGap: 'var(--ym-spacer-size-m)',
+                                  rowGap: 'var(--ym-spacer-size-xs)',
+                              }
+                            : isSlider
+                              ? {
+                                    display: 'grid',
+                                    gap: 'var(--ym-spacer-size-m)',
+                                }
+                              : undefined,
+                    },
+                    heading,
+                    control,
+                    error &&
+                        React.createElement(
+                            Caption,
+                            {
+                                id: `${id}-error`,
+                                variant: 'div',
+                                size: 's',
+                                role: 'alert',
+                                style: isSwitch
+                                    ? {
+                                          gridColumn: '1 / -1',
+                                      }
+                                    : undefined,
+                            },
+                            error,
+                        ),
+                );
+            }
+            function NativeModalTrack({ item }) {
+                const Image = r(74402)._,
+                    Caption = r(24767).t;
+                return React.createElement(
+                    'div',
+                    {
+                        id: `${item.id}-message`,
+                        style: {
+                            display: 'grid',
+                            gridTemplateColumns: '48px minmax(0, 1fr)',
+                            alignItems: 'center',
+                            gap: 'var(--ym-spacer-size-m)',
+                        },
+                    },
+                    React.createElement(
+                        'div',
+                        {
+                            'aria-hidden': true,
+                            style: { inlineSize: 48, blockSize: 48, overflow: 'hidden', borderRadius: 'var(--ym-radius-size-s)' },
+                        },
+                        React.createElement(Image, {
+                            src: item.track.coverUri,
+                            size: 100,
+                            fit: 'cover',
+                            withAvatarReplace: true,
+                            fallbackIconSize: 's',
+                        }),
+                    ),
+                    React.createElement(
+                        'div',
+                        { style: { minWidth: 0, overflowWrap: 'anywhere' } },
+                        React.createElement(Caption, { variant: 'div', type: 'text', size: 'm', weight: 'medium', lineClamp: 2 }, item.message),
+                        item.track.artists &&
+                            React.createElement(
+                                Caption,
+                                {
+                                    variant: 'div',
+                                    type: 'text',
+                                    size: 's',
+                                    lineClamp: 2,
+                                    style: { color: 'var(--ym-controls-color-secondary-text-enabled)' },
+                                },
+                                item.track.artists,
+                            ),
+                    ),
+                );
+            }
+            function AddonModalHost({ modal }) {
+                const previous = React.useRef();
+                if (modal) previous.current = modal;
+                const item = modal ?? previous.current;
+                if (!item) return null;
+                const css = pulseSyncNativeModalStyles,
+                    Button = r(31006).t,
+                    Caption = r(24767).t;
+                const close = () => item.respond(false);
+                return React.createElement(r(85873).a, {
+                    open: Boolean(modal),
+                    onOpenChange: (open) => {
+                        if (!open) close();
+                    },
+                    onClose: close,
+                    header: React.createElement(
+                        r(97674).t,
+                        {
+                            id: `${item.id}-title`,
+                            variant: 'h3',
+                            size: 'm',
+                            style: { overflowWrap: 'anywhere' },
+                        },
+                        item.title,
+                    ),
+                    labelClose: 'Закрыть',
+                    className: css.root,
+                    headerClassName: css.header,
+                    contentClassName: css.modalContent,
+                    size: 'fitContent',
+                    placement: 'center',
+                    overlayColor: 'full',
+                    containerProps: {
+                        'aria-labelledby': `${item.id}-title`,
+                        'aria-describedby': `${item.id}-message`,
+                        'data-pulsesync-addon-modal': '',
+                    },
+                    children: React.createElement(
+                        item.kind === 'form' ? 'form' : 'div',
+                        {
+                            className: css.content,
+                            ...(item.kind === 'form'
+                                ? {
+                                      noValidate: true,
+                                      onSubmit: (event) => {
+                                          event.preventDefault();
+                                          item.respond(true);
+                                      },
+                                  }
+                                : {}),
+                        },
+                        item.track
+                            ? React.createElement(NativeModalTrack, { item })
+                            : React.createElement(
+                                  Caption,
+                                  {
+                                      id: `${item.id}-message`,
+                                      className: css.field,
+                                      variant: 'div',
+                                      type: 'text',
+                                      size: 'm',
+                                      weight: 'normal',
+                                      style: {
+                                          whiteSpace: 'pre-wrap',
+                                          overflowWrap: 'anywhere',
+                                      },
+                                  },
+                                  item.message,
+                              ),
+                        item.fields?.map((field) =>
+                            React.createElement(NativeField, {
+                                key: field.name,
+                                field,
+                                id: `${item.id}-${field.name}`,
+                                value: item.values[field.name],
+                                error: item.errors?.[field.name],
+                                onChange: (value) => item.change(field.name, value),
+                            }),
+                        ),
+                        React.createElement(
+                            'div',
+                            {
+                                className: css.buttons,
+                            },
+                            item.kind !== 'alert' &&
+                                React.createElement(
+                                    Button,
+                                    {
+                                        type: 'button',
+                                        radius: 'xxxl',
+                                        color: 'secondary',
+                                        size: 'm',
+                                        className: css.button,
+                                        onClick: close,
+                                    },
+                                    item.cancelLabel,
+                                ),
+                            React.createElement(
+                                Button,
+                                {
+                                    type: item.kind === 'form' ? 'submit' : 'button',
+                                    radius: 'xxxl',
+                                    color: 'primary',
+                                    size: 'm',
+                                    className: css.button,
+                                    onClick: item.kind === 'form' ? undefined : () => item.respond(true),
+                                },
+                                item.confirmLabel,
+                            ),
+                        ),
+                    ),
+                });
+            }
+        },
+        // for PulseSync: END native addon modal host and form fields
     },
 ]);
