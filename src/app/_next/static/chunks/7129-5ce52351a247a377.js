@@ -348,23 +348,23 @@
         .filter(Boolean)
         .join('')}
   }
-  
+
   .${u} {
     right: ${s}px ${o};
   }
-  
+
   .${c} {
     margin-right: ${s}px ${o};
   }
-  
+
   .${u} .${u} {
     right: 0 ${o};
   }
-  
+
   .${c} .${c} {
     margin-right: 0 ${o};
   }
-  
+
   body[${O}] {
     --removed-body-scroll-bar-size: ${s}px;
   }
