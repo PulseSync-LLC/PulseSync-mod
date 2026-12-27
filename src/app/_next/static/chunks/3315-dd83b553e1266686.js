@@ -1836,7 +1836,24 @@
                 tw = a.n(tD),
                 tO = a(32144),
                 tU = a(32947);
+            // for PulseSync: BEGIN subscribe to native playlist slot changes
+            function usePulseSyncPlaylistSlot(slotName) {
+                const [, setRevision] = (0, s.useState)(0);
+                (0, s.useEffect)(() => {
+                    const refresh = () => setRevision((revision) => revision + 1);
+                    const onNativeSlotChange = (event) => {
+                        if (event.detail === slotName) refresh();
+                    };
+                    document.addEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                    refresh();
+                    return () => document.removeEventListener('pulsesync:native-slot-change', onNativeSlotChange);
+                }, [slotName]);
+            }
+            // for PulseSync: END subscribe to native playlist slot changes
             let tB = (0, r.PA)((e) => {
+                    // for PulseSync: BEGIN refresh header metadata when native addon slots change
+                    usePulseSyncPlaylistSlot('headerInfoItems');
+                    // for PulseSync: END refresh header metadata when native addon slots change
                     let { playlist: t, className: a } = e,
                         { formatMessage: l } = (0, n.A)(),
                         r = (0, s.useCallback)(
@@ -1908,6 +1925,34 @@
                                         gender: (null == (a = t.owner) ? void 0 : a.sex) === tO.U.FEMALE ? 'female' : 'male',
                                     });
                         }, [t, r, o]);
+                    // for PulseSync: BEGIN render native addon items in playlist header metadata
+                    const headerItems = window.pulsesyncApi?.injectNativeSlotItems?.('headerInfoItems', [c], {
+                        eventDetail: null,
+                        renderItem: ({ key, payload, position, positionIndex }) => {
+                            const text = String(payload?.text ?? '').trim(),
+                                icon = String(payload?.icon ?? '').trim(),
+                                label = String(payload?.label ?? text).trim();
+                            if (!text && !icon) return null;
+                            return (0, i.jsxs)(
+                                ex.t,
+                                {
+                                    variant: 'span',
+                                    type: 'text',
+                                    size: 'm',
+                                    weight: 'medium',
+                                    'aria-label': label || void 0,
+                                    'data-pulsesync-addon-header-item': 'meta',
+                                    children: [
+                                        (position > 0 || positionIndex > 0) && '\u00a0•\u00a0',
+                                        icon && (0, i.jsx)(e$.t, { variant: icon, size: 'xxxs' }),
+                                        text,
+                                    ],
+                                },
+                                key,
+                            );
+                        },
+                    }) ?? [c];
+                    // for PulseSync: END render native addon items in playlist header metadata
                     return (0, i.jsx)(ex.t, {
                         variant: 'span',
                         className: a,
@@ -1916,7 +1961,9 @@
                         weight: 'medium',
                         lineClamp: 1,
                         'data-test-id': p.e8.pageHeader.PLAYLIST_HEADER_UPDATED_TEXT,
-                        children: c,
+                        // for PulseSync: BEGIN inject native addon items into playlist header metadata
+                        children: headerItems,
+                        // for PulseSync: END inject native addon items into playlist header metadata
                     });
                 }),
                 tM = (0, r.PA)((e) => {
@@ -2080,41 +2127,445 @@
             });
             var tz = a(43856),
                 tW = a.n(tz);
+            // for PulseSync: BEGIN native pulseSyncImportModalStyles helper
+            const pulseSyncImportModalStyles = {
+                root: 'EditContentModal_root__spGT4',
+                header: 'EditContentModal_header__F6BJQ',
+                title: 'EditContentModal_title__OFu19',
+                content: 'EditContentModal_content__6yEGM',
+                field: 'EditContentModal_field__rexIL',
+                label: 'EditContentModal_label__Cf3Kp',
+                input: 'EditContentModal_input__8O8GH',
+                input_error: 'EditContentModal_input_error__fxTOr',
+                buttons: 'EditContentModal_buttons__bHzfS',
+                button: 'EditContentModal_button__usS1Z',
+            };
+            // for PulseSync: END native pulseSyncImportModalStyles helper
+            // for PulseSync: BEGIN playlist link import dialog
             let tK = (0, r.PA)((e) => {
-                let { playlist: t } = e,
-                    a = (0, s.useRef)(null),
-                    { ugcUploadCenter: l } = (0, C.g)(),
-                    { formatMessage: r } = (0, n.A)(),
-                    o = (0, s.useCallback)(() => {
-                        var e;
-                        null == a || null == (e = a.current) || e.click();
-                    }, [a]),
-                    c = (0, s.useCallback)(
-                        (e) => {
-                            let a = e.target.files;
-                            (a && a.length > 0 && l.appendFiles([...a], t), (e.target.value = ''));
-                        },
-                        [t, l],
-                    );
+                // for PulseSync: BEGIN playlist link validation and import state
+                const { playlist: target } = e,
+                    {
+                        ugcUploadCenter,
+                        playlist,
+                        fullscreenPlayer,
+                        settings: { isMobile },
+                    } = (0, C.g)(),
+                    { notify } = (0, en.l)(),
+                    { formatMessage } = (0, n.A)(),
+                    [open, setOpen] = (0, s.useState)(!1),
+                    [link, setLink] = (0, s.useState)(''),
+                    [preview, setPreview] = (0, s.useState)(null),
+                    [busy, setBusy] = (0, s.useState)(!1),
+                    fileInput = (0, s.useRef)(null),
+                    previewRevision = (0, s.useRef)(0),
+                    previewTimer = (0, s.useRef)(null),
+                    activeImport = (0, s.useRef)(null),
+                    url = link.trim(),
+                    playlistKind = target.kind,
+                    playlistUid = String(target.uid),
+                    isCurrentPlaylist = () => playlist.meta?.kind === playlistKind && String(playlist.meta?.uid) === playlistUid,
+                    canImport = () => !activeImport.current && isCurrentPlaylist() && target.canUserChange && ugcUploadCenter.isAvailable;
+                let hostname = '';
+                if (/^https?:\/\//i.test(url)) {
+                    try {
+                        hostname = new URL(url).hostname.toLowerCase();
+                    } catch {}
+                }
+                const invalid = !!url && !hostname,
+                    isYouTube = hostname === 'youtu.be' || hostname === 'youtube.com' || hostname.endsWith('.youtube.com'),
+                    ready = !invalid && preview?.status === 'ready' && preview.url === url;
+                // for PulseSync: END playlist link validation and import state
+                // for PulseSync: BEGIN open and reset the playlist link import dialog
+                const clearPreview = (0, s.useCallback)(() => {
+                        previewRevision.current += 1;
+                        clearTimeout(previewTimer.current);
+                        previewTimer.current = null;
+                    }, []),
+                    clearPending = (0, s.useCallback)(() => {
+                        clearPreview();
+                        const attempt = activeImport.current;
+                        activeImport.current = null;
+                        attempt?.unsubscribe?.();
+                    }, [clearPreview]),
+                    closeDialog = (0, s.useCallback)(() => {
+                        clearPending();
+                        setOpen(!1);
+                        setLink('');
+                        setPreview(null);
+                        setBusy(!1);
+                    }, [clearPending]);
+                (0, s.useLayoutEffect)(() => {
+                    closeDialog();
+                    return clearPending;
+                }, [playlistKind, playlistUid, closeDialog, clearPending]);
+                // for PulseSync: END open and reset the playlist link import dialog
+                // for PulseSync: BEGIN upload selected files and start playlist link import with error reporting
+                const selectFiles = (0, eX.c)((event) => {
+                        const files = [...(event.target.files ?? [])];
+                        event.target.value = '';
+                        if (!files.length || !canImport()) return;
+                        ugcUploadCenter.appendFiles(files, target);
+                        closeDialog();
+                    }),
+                    reportError = (error) =>
+                        notify((0, i.jsx)(eo.h, { error }), {
+                            containerId: fullscreenPlayer.isOpened ? es.u.FULLSCREEN_ERROR : es.u.ERROR,
+                        }),
+                    // for PulseSync: BEGIN observe main-process uploads and refresh the target playlist
+                    importLink = (0, eX.c)(async () => {
+                        if (!ready || !canImport()) return;
+                        const importer = window.playlistLinkImporter,
+                            attempt = { importID: `playlist-link-import|${Date.now()}|${Math.random().toString(36).slice(2)}`, unsubscribe: null };
+                        activeImport.current = attempt;
+                        setBusy(!0);
+                        try {
+                            if (!importer?.importTrack || !importer.onProgress) throw new Error('Импорт по ссылке недоступен');
+                            attempt.unsubscribe = importer.onProgress((progress) => {
+                                if (
+                                    activeImport.current !== attempt ||
+                                    progress?.importID !== attempt.importID ||
+                                    progress.playlistKind !== playlistKind ||
+                                    String(progress.uid) !== playlistUid ||
+                                    !isCurrentPlaylist()
+                                )
+                                    return;
+                                if (progress.status === 'ready' && progress.trackId) {
+                                    playlist.refreshImportedTrack(progress.trackId, progress.uploadTrackId);
+                                } else if (['processing', 'unconfirmed'].includes(progress.status)) {
+                                    playlist.refreshTracks();
+                                }
+                            });
+                            const result = await importer.importTrack(url, attempt.importID, playlistKind, playlistUid);
+                            if (activeImport.current !== attempt || result?.importID !== attempt.importID || !isCurrentPlaylist()) return;
+                            playlist.refreshTracks();
+                            const importedCount = Math.max(0, Number(result.importedCount) || 0),
+                                failedCount = Math.max(0, Number(result.failedCount) || 0),
+                                unconfirmedCount = Math.max(0, Number(result.unconfirmedCount) || 0);
+                            if (failedCount > 0 || unconfirmedCount > 0) {
+                                const errors = Array.isArray(result.errors) ? result.errors.filter(Boolean) : [],
+                                    details = errors.slice(0, 3).map((error, index) => `${index + 1}. ${error}`);
+                                if (failedCount > details.length) details.push(`Еще пропущено: ${failedCount - details.length}`);
+                                const messages = [];
+                                if (failedCount > 0) messages.push(`Не удалось импортировать ${failedCount} трек(ов)`, ...details);
+                                if (unconfirmedCount > 0) {
+                                    messages.push(
+                                        `Не удалось подтвердить загрузку ${unconfirmedCount} трек(ов). Проверьте плейлист: повторная отправка не выполнялась, чтобы не создавать дубликаты.`,
+                                    );
+                                }
+                                reportError(messages.join('\n'));
+                            }
+                            if (importedCount > 0 || unconfirmedCount > 0) closeDialog();
+                        } catch (error) {
+                            if (activeImport.current === attempt && isCurrentPlaylist()) {
+                                reportError(error instanceof Error ? error.message : 'Не удалось импортировать треки по ссылке');
+                            }
+                        } finally {
+                            if (activeImport.current === attempt) {
+                                clearPending();
+                                setBusy(!1);
+                            }
+                        }
+                    });
+                // for PulseSync: END observe main-process uploads and refresh the target playlist
+                // for PulseSync: END upload selected files and start playlist link import with error reporting
+                // for PulseSync: BEGIN prefetch playlist link metadata
+                (0, s.useEffect)(() => {
+                    if (!open || !url || invalid) {
+                        setPreview(null);
+                        return;
+                    }
+                    const importer = window.playlistLinkImporter;
+                    if (!importer?.prefetchTrack) {
+                        setPreview({ status: 'error', message: 'Проверка ссылки недоступна' });
+                        return;
+                    }
+                    const revision = ++previewRevision.current;
+                    setPreview({ status: 'loading', message: 'Проверка ссылки...' });
+                    previewTimer.current = setTimeout(async () => {
+                        try {
+                            const result = await importer.prefetchTrack(url);
+                            if (previewRevision.current !== revision) return;
+                            if (!result?.isAvailable) {
+                                setPreview({ status: 'error', message: result?.message || 'Загрузка по этой ссылке недоступна' });
+                                return;
+                            }
+                            const trackCount = Math.max(1, Number(result.trackCount) || 1),
+                                artist = typeof result.artist === 'string' ? result.artist.trim() : '',
+                                title = typeof result.title === 'string' ? result.title.trim() : '',
+                                track = artist && title ? `Будет загружен трек ${artist} - ${title}` : '',
+                                playlistMessage = track ? `${trackCount} треков | ${track}` : `Будет загружено треков: ${trackCount}`,
+                                message = result.isPlaylist ? playlistMessage : track || 'Будет загружен 1 трек';
+                            setPreview({ status: 'ready', url, trackCount, message });
+                        } catch (error) {
+                            if (previewRevision.current === revision) {
+                                setPreview({ status: 'error', message: error instanceof Error ? error.message : 'Не удалось проверить ссылку' });
+                            }
+                        } finally {
+                            if (previewRevision.current === revision) previewTimer.current = null;
+                        }
+                    }, 400);
+                    return clearPreview;
+                }, [open, url, invalid, clearPreview]);
+                // for PulseSync: END prefetch playlist link metadata
                 return (0, i.jsxs)(i.Fragment, {
                     children: [
+                        // for PulseSync: BEGIN render the playlist link import dialog trigger
                         (0, i.jsx)(ti.t, {
                             size: 's',
                             radius: 'xxxl',
-                            'aria-label': r({ id: 'ugc.upload-track' }),
+                            'aria-label': formatMessage({
+                                id: 'ugc.upload-track',
+                            }),
                             className: tW().button,
-                            onClick: o,
+                            // for PulseSync: BEGIN open the import dialog from the playlist upload button
+                            onClick: () => setOpen(!0),
                             'data-test-id': p.e8.pageHeader.PLAYLIST_HEADER_UPLOAD_UGC_BUTTON,
-                            children: r({ id: 'ugc.upload-track' }),
+                            children: formatMessage({
+                                id: 'ugc.upload-track',
+                            }),
+                            // for PulseSync: END open the import dialog from the playlist upload button
                         }),
+                        // for PulseSync: END render the playlist link import dialog trigger
+                        // for PulseSync: BEGIN file-upload form inside the playlist link import dialog
                         (0, i.jsx)('form', {
                             className: tW().form,
                             encType: 'multipart/form-data',
-                            children: (0, i.jsx)('input', { ref: a, type: 'file', accept: 'audio/*', onChange: c, multiple: !0 }),
+                            children: (0, i.jsx)('input', {
+                                ref: fileInput,
+                                type: 'file',
+                                accept: 'audio/*',
+                                onChange: selectFiles,
+                                multiple: !0,
+                            }),
                         }),
+                        // for PulseSync: END file-upload form inside the playlist link import dialog
+                        // for PulseSync: BEGIN native playlist link import dialog, fields and status display
+                        open
+                            ? (0, i.jsx)('div', {
+                                  role: 'presentation',
+                                  style: {
+                                      position: 'fixed',
+                                      inset: 0,
+                                      zIndex: 1e3,
+                                      display: 'flex',
+                                      alignItems: isMobile ? 'flex-end' : 'center',
+                                      justifyContent: 'center',
+                                      padding: isMobile ? 0 : 'var(--ym-spacer-size-l)',
+                                      background: 'rgba(0, 0, 0, 0.72)',
+                                  },
+                                  children: (0, i.jsxs)('div', {
+                                      role: 'dialog',
+                                      'aria-modal': !0,
+                                      'aria-label': 'Импорт треков',
+                                      'data-test-id': p.e8.ugc.UGC_EDIT_MODAL,
+                                      className: pulseSyncImportModalStyles.root,
+                                      style: {
+                                          position: 'relative',
+                                          inset: 'auto',
+                                          width: '100%',
+                                          maxWidth: isMobile ? '100%' : '26.875rem',
+                                          maxHeight: isMobile ? '100%' : 'calc(100% - var(--ym-spacer-size-l) * 2)',
+                                          overflowY: 'auto',
+                                          borderRadius: isMobile ? 'var(--ym-radius-size-l) var(--ym-radius-size-l) 0 0' : 'var(--ym-radius-size-l)',
+                                          boxShadow: '0 1rem 4rem rgba(0, 0, 0, 0.45)',
+                                      },
+                                      children: [
+                                          (0, i.jsxs)('div', {
+                                              className: pulseSyncImportModalStyles.header,
+                                              children: [
+                                                  (0, i.jsx)(aN.t, {
+                                                      variant: 'h4',
+                                                      size: 'm',
+                                                      weight: 'bold',
+                                                      className: pulseSyncImportModalStyles.title,
+                                                      children: 'Импорт треков',
+                                                  }),
+                                                  (0, i.jsx)(ti.t, {
+                                                      radius: 'round',
+                                                      color: 'secondary',
+                                                      size: 'xxs',
+                                                      icon: (0, i.jsx)(e$.t, {
+                                                          variant: 'close',
+                                                          size: 'xxs',
+                                                      }),
+                                                      onClick: closeDialog,
+                                                      disabled: busy,
+                                                      'aria-label': formatMessage({
+                                                          id: 'ugc.close-edit-popup',
+                                                      }),
+                                                      'data-test-id': p.e8.ugc.UGC_EDIT_MODAL_CLOSE_BUTTON,
+                                                  }),
+                                              ],
+                                          }),
+                                          (0, i.jsxs)('div', {
+                                              className: pulseSyncImportModalStyles.content,
+                                              children: [
+                                                  (0, i.jsxs)('div', {
+                                                      className: pulseSyncImportModalStyles.field,
+                                                      style: {
+                                                          display: 'flex',
+                                                          alignItems: 'center',
+                                                          justifyContent: 'space-between',
+                                                          gap: 'var(--ym-spacer-size-m)',
+                                                          flexWrap: 'wrap',
+                                                      },
+                                                      children: [
+                                                          (0, i.jsx)(ex.t, {
+                                                              variant: 'div',
+                                                              size: 'm',
+                                                              className: pulseSyncImportModalStyles.label,
+                                                              style: {
+                                                                  marginBlockEnd: 0,
+                                                              },
+                                                              children: 'Локальные треки',
+                                                          }),
+                                                          (0, i.jsx)(ti.t, {
+                                                              radius: 'xxxl',
+                                                              color: 'secondary',
+                                                              size: isMobile ? 'l' : 'm',
+                                                              className: pulseSyncImportModalStyles.button,
+                                                              onClick: () => fileInput.current?.click(),
+                                                              disabled: busy,
+                                                              children: 'Выбрать файлы',
+                                                          }),
+                                                      ],
+                                                  }),
+                                                  (0, i.jsxs)('div', {
+                                                      className: pulseSyncImportModalStyles.field,
+                                                      style: {
+                                                          display: 'flex',
+                                                          alignItems: 'center',
+                                                          gap: 'var(--ym-spacer-size-s)',
+                                                      },
+                                                      children: [
+                                                          (0, i.jsx)('div', {
+                                                              style: {
+                                                                  flex: 1,
+                                                                  height: '1px',
+                                                                  background: 'var(--ym-controls-color-secondary-default-enabled)',
+                                                              },
+                                                          }),
+                                                          (0, i.jsx)(ex.t, {
+                                                              variant: 'div',
+                                                              size: 's',
+                                                              style: {
+                                                                  color: 'var(--ym-controls-color-secondary-text-enabled)',
+                                                                  whiteSpace: 'nowrap',
+                                                              },
+                                                              children: 'или',
+                                                          }),
+                                                          (0, i.jsx)('div', {
+                                                              style: {
+                                                                  flex: 1,
+                                                                  height: '1px',
+                                                                  background: 'var(--ym-controls-color-secondary-default-enabled)',
+                                                              },
+                                                          }),
+                                                      ],
+                                                  }),
+                                                  (0, i.jsxs)('div', {
+                                                      className: pulseSyncImportModalStyles.field,
+                                                      children: [
+                                                          (0, i.jsx)(ex.t, {
+                                                              variant: 'div',
+                                                              size: 'm',
+                                                              className: pulseSyncImportModalStyles.label,
+                                                              children: 'Ссылка',
+                                                          }),
+                                                          (0, i.jsx)('input', {
+                                                              value: link,
+                                                              type: 'url',
+                                                              'aria-label': 'Ссылка',
+                                                              inputMode: 'url',
+                                                              autoCapitalize: 'none',
+                                                              autoCorrect: 'off',
+                                                              spellCheck: !1,
+                                                              disabled: busy,
+                                                              'aria-invalid': invalid || preview?.status === 'error',
+                                                              className:
+                                                                  invalid || preview?.status === 'error'
+                                                                      ? ''.concat(pulseSyncImportModalStyles.input, ' ').concat(pulseSyncImportModalStyles.input_error)
+                                                                      : pulseSyncImportModalStyles.input,
+                                                              style: {
+                                                                  boxSizing: 'border-box',
+                                                                  width: '100%',
+                                                                  minHeight: '2.75rem',
+                                                                  padding: '0 var(--ym-spacer-size-m)',
+                                                                  border: 0,
+                                                                  outline: 0,
+                                                                  color: 'var(--ym-controls-color-primary-text-enabled)',
+                                                                  font: 'inherit',
+                                                              },
+                                                              placeholder: 'https://...',
+                                                              onChange: (event) => setLink(event.target.value),
+                                                              minLength: 1,
+                                                              maxLength: 2048,
+                                                          }),
+                                                          url && (invalid || preview) &&
+                                                              (0, i.jsx)(ex.t, {
+                                                                  variant: 'div',
+                                                                  size: 's',
+                                                                  style: {
+                                                                      color:
+                                                                          invalid || preview?.status === 'error'
+                                                                              ? 'var(--ym-message-color-error-text-enabled)'
+                                                                              : 'var(--ym-controls-color-primary-text-enabled)',
+                                                                      marginBlockStart: 'var(--ym-spacer-size-xs)',
+                                                                  },
+                                                                  children: invalid ? 'Введите корректную http(s) ссылку' : preview.message,
+                                                              }),
+                                                      ],
+                                                  }),
+                                                  // for PulseSync: BEGIN YouTube import hint and playlist link import dialog actions
+                                                  isYouTube &&
+                                                      (0, i.jsx)(ex.t, {
+                                                          variant: 'div',
+                                                          size: 's',
+                                                          style: {
+                                                              color: 'var(--ym-controls-color-secondary-text-enabled)',
+                                                              marginBlockStart: 'calc(var(--ym-spacer-size-s) * -1)',
+                                                              marginBlockEnd: 'var(--ym-spacer-size-m)',
+                                                          },
+                                                          children: 'Не забудьте добавить в proxy/VPN процесс yt-dlp.exe',
+                                                      }),
+                                                  (0, i.jsxs)('div', {
+                                                      className: pulseSyncImportModalStyles.buttons,
+                                                      children: [
+                                                          (0, i.jsx)(ti.t, {
+                                                              radius: 'xxxl',
+                                                              color: 'secondary',
+                                                              size: isMobile ? 'l' : 'm',
+                                                              className: pulseSyncImportModalStyles.button,
+                                                              onClick: closeDialog,
+                                                              disabled: busy,
+                                                              children: (0, i.jsx)(eK.A, {
+                                                                  id: 'interface-actions.cancel',
+                                                              }),
+                                                          }),
+                                                          (0, i.jsx)(ti.t, {
+                                                              radius: 'xxxl',
+                                                              color: 'primary',
+                                                              size: isMobile ? 'l' : 'm',
+                                                              className: pulseSyncImportModalStyles.button,
+                                                              onClick: importLink,
+                                                              disabled: !ready || busy,
+                                                              children: busy ? 'Импортируем...' : 'Импортировать по ссылке',
+                                                          }),
+                                                      ],
+                                                  }),
+                                                  // for PulseSync: END YouTube import hint and playlist link import dialog actions
+                                              ],
+                                          }),
+                                      ],
+                                  }),
+                              })
+                            : null,
+                        // for PulseSync: END native playlist link import dialog, fields and status display
                     ],
                 });
             });
+            // for PulseSync: END playlist link import dialog
             var tV = a(40700),
                 tG = a(98158),
                 tX = a(48749),
@@ -2400,6 +2851,9 @@
                     return (0, i.jsx)(aT.C, { disabled: t, onClick: d, variant: aA.I.PLAYLIST });
                 }),
                 ak = (0, r.PA)((e) => {
+                    // for PulseSync: BEGIN refresh the playlist menu when native addon slots change
+                    usePulseSyncPlaylistSlot('playlistContextMenu');
+                    // for PulseSync: END refresh the playlist menu when native addon slots change
                     var t, a, l;
                     let { playlist: r, onOpenChange: s, open: d, wrapperClassName: u, ...m } = e,
                         {
@@ -2407,6 +2861,9 @@
                             playlist: {
                                 filters: { activeFilter: y },
                                 items: g,
+                                // for PulseSync: BEGIN access playlist track IDs for download-to-file actions
+                                trackIds: playlistTrackIds,
+                                // for PulseSync: END access playlist track IDs for download-to-file actions
                             },
                             user: h,
                             experiments: v,
@@ -2460,6 +2917,35 @@
                             playlistOwnerName: null == (t = r.owner) ? void 0 : t.name,
                             playlistOwnerUid: r.uid,
                         };
+                    // for PulseSync: BEGIN playlist context and native addon menu item rendering
+                    const injectPlaylistMenuItems = (items) =>
+                        window.pulsesyncApi?.injectNativeSlotItems?.('playlistContextMenu', items, {
+                            eventDetail: {
+                                id: String(r.kind ?? r.id),
+                                uuid: String(r.uuid ?? ''),
+                                url: F,
+                                ...(r.title ? { title: String(r.title) } : {}),
+                            },
+                            renderItem: ({ key, payload, activate }) => {
+                                const label = String(payload?.label ?? '').trim(),
+                                    icon = String(payload?.icon ?? '').trim();
+                                if (!label || !icon) return null;
+                                return (0, i.jsx)(
+                                    tl.Dr,
+                                    {
+                                        icon: (0, i.jsx)(e$.t, { variant: icon, size: 'xxs' }),
+                                        onClick: () => {
+                                            activate();
+                                            s(!1);
+                                        },
+                                        children: label,
+                                        'data-pulsesync-addon-menu-item': '',
+                                    },
+                                    key,
+                                );
+                            },
+                        }) ?? items;
+                    // for PulseSync: END playlist context and native addon menu item rendering
                     return (0, i.jsxs)(tl.W1, {
                         isMobile: _,
                         offsetOptions: 10,
@@ -2469,11 +2955,20 @@
                         wrapperClassName: u,
                         ...m,
                         containerDataTestId: p.Kq.playlist.PLAYLIST_CONTEXT_MENU,
-                        children: [
+                        // for PulseSync: BEGIN inject native addon items into the playlist context menu
+                        children: injectPlaylistMenuItems([
                             T && (0, i.jsx)(t$.d, { entityVariant: am.D.PLAYLIST, adminUrl: r.isFavouritePlaylist ? void 0 : Y, withPlaylistPageFeatures: !0 }),
                             (0, i.jsx)(at, { sourcePlaylistUuid: r.uuid }),
                             !_ && (0, i.jsx)(ah.L, { onClick: b, isPinned: r.isPinned }),
                             !r.isFavouritePlaylist && (0, i.jsx)(ag.T, { onClick: x, isLiked: r.isLiked, disabled: !h.isAuthorized }),
+                            // for PulseSync: BEGIN download-to-file action in the playlist page menu
+                            playlistTrackIds.length > 0 &&
+                                (0, i.jsx)(tl.Dr, {
+                                    onClick: () => window.musicDesktop?.pulsesync?.downloads?.tracks?.(playlistTrackIds, 'playlist', r.title || ''),
+                                    icon: (0, i.jsx)(e$.t, { variant: 'download', size: 'xxs' }),
+                                    children: 'Скачать в файл',
+                                }),
+                            // for PulseSync: END download-to-file action in the playlist page menu
                             (null == (a = r.trailer) ? void 0 : a.isAvailable) &&
                                 (0, i.jsx)(ec.F, {
                                     blockType: c.EntityTypes.Menu,
@@ -2521,7 +3016,8 @@
                                     children: (0, i.jsx)(eK.A, { id: 'playlist-actions.remove-playlist' }),
                                 }),
                             (S || I) && (0, i.jsx)(ar, { playlist: r }),
-                        ],
+                        ]),
+                        // for PulseSync: END inject native addon items into the playlist context menu
                     });
                 }),
                 aC = (0, r.PA)((e) => {
@@ -2716,7 +3212,9 @@
                                           children: eg,
                                       });
                         }),
-                        ek = j.hasPlus && !x && r.isFavouritePlaylist && r.isOwnPlaylist,
+                        // for PulseSync: BEGIN allow track downloads outside owned or favorite playlists
+                        ek = j.hasPlus && !x,
+                        // for PulseSync: END allow track downloads outside owned or favorite playlists
                         eC = (0, s.useMemo)(
                             () =>
                                 (0, i.jsxs)('div', {

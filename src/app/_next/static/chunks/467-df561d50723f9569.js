@@ -170,8 +170,16 @@
                 return (0, s.c)(async (e) => {
                     var t;
                     let { playlist: i, track: a, withSuccessNotification: s = !0, withFailNotification: o = !0, withPageRefresh: u = !0 } = e,
+                        // for PulseSync: BEGIN choose the playlist insertion position from the append-to-end preference
+                        append = typeof window !== 'undefined' && window.nativeSettings?.get('modSettings.playlist.addTracksToEndFromContextMenu') === !0,
+                        position = append
+                            ? Number(i.tracksCount ?? i.trackCount ?? i.meta?.tracksCount ?? i.meta?.trackCount ?? (Array.isArray(i.tracks) ? i.tracks.length : 0)) || 0
+                            : 0,
+                        // for PulseSync: END choose the playlist insertion position from the append-to-end preference
                         m = await i.changePlaylist(
-                            (0, n.M)({ operation: r.y.INSERT, position: 0, tracks: [{ id: a.id, albumId: null == (t = a.mainAlbum) ? void 0 : t.id }] }),
+                            // for PulseSync: BEGIN insert the track at the configured playlist position
+                            (0, n.M)({ operation: r.y.INSERT, position, tracks: [{ id: a.id, albumId: null == (t = a.mainAlbum) ? void 0 : t.id }] }),
+                            // for PulseSync: END insert the track at the configured playlist position
                         );
                     return (m === l.Y.OK ? c({ withSuccessNotification: s, withPageRefresh: u, playlist: i, track: a }) : d({ withFailNotification: o }), m);
                 });
