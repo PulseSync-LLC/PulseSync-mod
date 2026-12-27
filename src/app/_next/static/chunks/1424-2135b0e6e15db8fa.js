@@ -1734,7 +1734,12 @@
                         await this.corePlay({ source, positionSec });
                     } else {
                         this.isActiveSourceReady = status === o.PAUSED;
+                        // for PulseSync: BEGIN retire a paused source only after setSrc replaces it
+                        const previousSrc = status === o.PAUSED && this.currentAudioElement.value.src;
                         this.core.setSrc({ source, positionSec });
+                        if (previousSrc && previousSrc !== this.currentAudioElement.value.src)
+                            this.hooks.pulseSyncAfterPausedSourceChange.call(previousSrc, this);
+                        // for PulseSync: END retire a paused source only after setSrc replaces it
                         this.state.status.value = status;
                     }
                     if (requestId !== this.playRequestId) return;
@@ -1749,33 +1754,40 @@
                 }
                 // for PulseSync: END retain the latest seek while the replacement source loads
                 // for PulseSync: END invalidate stale play, pause and reload requests across async hooks
+                // for PulseSync: BEGIN report the exact source submitted to the audio preload
                 preloadSrc(e) {
-                    let { entity: t, bufferGoal: r = 2, positionSec: i } = e;
-                    return (
-                        (this.state.preloadingStatus.value = l.PRELOADING_MEDIA_SOURCE_URL),
-                        this.mediaProvider.getMediaSource({ entity: t, disableCache: !1 }).then((e) =>
-                            this.hooks.beforeMediaSourceContentPreload
-                                .promise(t)
-                                .catch((e) => {
-                                    this.hooks.afterError.promise(e);
+                    const { entity, bufferGoal = 2, positionSec, signal, onPreloadSource } = e;
+                    if (signal?.aborted) return Promise.resolve();
+                    this.currentPreload = e;
+                    this.state.preloadingStatus.value = l.PRELOADING_MEDIA_SOURCE_URL;
+                    return this.mediaProvider
+                        .getMediaSource({ entity, disableCache: !1, signal })
+                        .then((source) => {
+                            if (signal?.aborted) return;
+                            return this.hooks.beforeMediaSourceContentPreload
+                                .promise(entity)
+                                .catch((error) => {
+                                    this.hooks.afterError.promise(error);
                                 })
-                                .finally(() =>
-                                    new Promise((t, a) => {
-                                        ((this.state.preloadingStatus.value = l.PRELOADING_MEDIA_SOURCE_CONTENT),
-                                            this.core.preloadSrc({ source: e, bufferGoal: r, positionSec: i }).then(t).catch(a));
-                                    })
-                                        .then(() => {
-                                            this.hooks.afterMediaSourceContentPreload.promise(t).catch((e) => {
-                                                this.hooks.afterError.promise(e);
-                                            });
-                                        })
-                                        .finally(() => {
-                                            this.state.preloadingStatus.value = l.IDLE;
-                                        }),
-                                ),
-                        )
-                    );
+                                .finally(() => {
+                                    if (signal?.aborted) return;
+                                    if (this.currentPreload === e) this.state.preloadingStatus.value = l.PRELOADING_MEDIA_SOURCE_CONTENT;
+                                    const pending = this.core.preloadSrc({ source, bufferGoal, positionSec });
+                                    onPreloadSource?.(source, this);
+                                    return pending.then(() => {
+                                        this.hooks.afterMediaSourceContentPreload.promise(entity).catch((error) => {
+                                            this.hooks.afterError.promise(error);
+                                        });
+                                    });
+                                });
+                        })
+                        .finally(() => {
+                            if (this.currentPreload !== e) return;
+                            this.currentPreload = null;
+                            this.state.preloadingStatus.value = l.IDLE;
+                        });
                 }
+                // for PulseSync: END report the exact source submitted to the audio preload
                 releaseSrc(e) {
                     return this.core.releaseSrc({ source: e });
                 }
@@ -2008,7 +2020,9 @@
                     const signal = prepared.controller.signal;
                     const work = async () => {
                         const sourceStarted = performance.now();
-                        const source = await player.mediaProvider.getMediaSource({ entity: pair.entity, diagnostic });
+                        // for PulseSync: BEGIN prevent cancelled standby requests from publishing stale sources
+                        const source = await player.mediaProvider.getMediaSource({ entity: pair.entity, diagnostic, signal });
+                        // for PulseSync: END prevent cancelled standby requests from publishing stale sources
                         diagnostic.timings.mediaSourceMs = performance.now() - sourceStarted;
                         if (signal.aborted || this.preparedPlayback !== prepared) return null;
                         if (source.data?.pulseSyncReplacement || !this.isGaplessEnabled()) return null;
@@ -2288,7 +2302,7 @@
                     // for PulseSync: BEGIN prepare standby playback at the planned crossfade position
                     const requestId = this.gaplessPlayId;
                     return this.currentMediaPlayer.preloadSrc(e).then(async () => {
-                        if (requestId !== this.gaplessPlayId || !this.currentContextEntityPair || this.pausedGaplessPlay) return;
+                        if (e.signal?.aborted || requestId !== this.gaplessPlayId || !this.currentContextEntityPair || this.pausedGaplessPlay) return;
                         const next = this.nextContextEntityPair;
                         if (!next || next.entity !== e.entity || !this.isGaplessEnabled() || this.isCrossfadeActive() || this.pendingGaplessPlay) return;
                         const canCross =
@@ -2920,7 +2934,12 @@
                               .catch((e) => {
                                   this.hooks.afterError.promise(e);
                               })
-                              .finally(() => a.preloadSrc({ entity: t, bufferGoal: r, positionSec: i }))
+                              // for PulseSync: BEGIN forward preload cancellation and source ownership through the entity hook
+                              .finally(() => {
+                                  if (!e.signal?.aborted)
+                                      return a.preloadSrc({ entity: t, bufferGoal: r, positionSec: i, signal: e.signal, onPreloadSource: e.onPreloadSource });
+                              })
+                              // for PulseSync: END forward preload cancellation and source ownership through the entity hook
                         : Promise.resolve();
                 }
                 applyInitialProgress(e) {
@@ -2928,9 +2947,12 @@
                     let t = this.queueState.currentEntity.value;
                     ((t.positionSec = e.position), (t.lastSeekPosition = e.position), (this.state.progress.value = { ...this.state.progress.value, ...e }));
                 }
-                releaseSrc(e) {
-                    return et(this.currentMediaPlayer.value) ? this.currentMediaPlayer.value.releaseSrc(e) : Promise.resolve();
+                // for PulseSync: BEGIN release preloads on their original player after a media type switch
+                async releaseSrc(e) {
+                    const owner = e?.pulseSyncPreloadOwner ?? this.currentMediaPlayer.value;
+                    if (et(owner)) return owner.releaseSrc(e);
                 }
+                // for PulseSync: END release preloads on their original player after a media type switch
                 // for PulseSync: BEGIN pause loading requests and restart interrupted entity playback
                 pause() {
                     if (this.playDiagnostic && !this.playDiagnostic.finished) this.pausedEntityPlay = true;
@@ -3491,6 +3513,9 @@
                                     beforeEntityReloadProcessStart: new ea.AsyncSeriesHook(['reloadReason']),
                                     beforeMediaSourceContentReload: new ea.AsyncSeriesHook(),
                                     afterMediaSourceContentReload: new ea.AsyncSeriesHook(),
+                                    // for PulseSync: BEGIN report the previous source and player on paused replacement
+                                    pulseSyncAfterPausedSourceChange: new ea.SyncHook(['src', 'owner']),
+                                    // for PulseSync: END report the previous source and player on paused replacement
                                     beforeEntityPreloadProcessStart: new ea.AsyncSeriesHook(['entity']),
                                     beforeMediaSourceContentPreload: new ea.AsyncSeriesHook(['entity']),
                                     afterMediaSourceContentPreload: new ea.AsyncSeriesHook(['entity']),

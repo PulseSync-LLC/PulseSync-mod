@@ -7366,19 +7366,30 @@
                     return 'type' in t && 'fade' in t && void 0 !== t.fade && (t.type === w.S.MUSIC || t.type === w.S.SOUNDSCAPE);
                 };
             class tr {
+                // for PulseSync: BEGIN identify addon replacement playback sources
+                get isPulseSyncReplacement() {
+                    return Boolean(this.entity.mediaSourceData?.data?.pulseSyncReplacement || window.pulsesyncApi?.getTrackReplacement?.(this.entity.data.meta.id));
+                }
+                // for PulseSync: END identify addon replacement playback sources
+
                 set positionSec(e) {
                     this.internalPositionSec = e;
                 }
+                // for PulseSync: BEGIN avoid native mix offsets for replacement sources
                 get positionSec() {
                     return void 0 !== this.internalPositionSec
                         ? this.internalPositionSec
-                        : e9(this.context) && 'mixFade' in this.entity.data.meta && void 0 !== this.entity.data.meta.mixFade
+                        : !this.isPulseSyncReplacement && e9(this.context) && 'mixFade' in this.entity.data.meta && void 0 !== this.entity.data.meta.mixFade
                           ? this.entity.data.meta.mixFade.inStart
                           : void 0;
                 }
+                // for PulseSync: END avoid native mix offsets for replacement sources
+
+                // for PulseSync: BEGIN allow replacement tracks outside native mix transitions
                 get canBePlayedOnlyWithCrossing() {
-                    return e9(this.context);
+                    return !this.isPulseSyncReplacement && e9(this.context);
                 }
+                // for PulseSync: END allow replacement tracks outside native mix transitions
                 canBePlayed(e) {
                     var t;
                     if ((null == (t = this.isAllowedByContentRestrictions) ? void 0 : t.call(this, this.entity.data)) === !1) return !1;
@@ -7391,23 +7402,91 @@
                         u = (0, e6.i)(this.context) || !this.entity.isExplicit || !1 !== e.filterParams.allowExplicit;
                     return !!(this.entity.isAvailable && u) && (o ? !!(0, e6.i)(this.context) : !l);
                 }
+                // for PulseSync: BEGIN custom crossfade parameters for music and uploaded tracks
+                getPulseSyncCrossParams() {
+                    if (this.isPulseSyncReplacement || e9(this.context) || (0, te.F)(this.context)) return null;
+                    const settings = window.nativeSettings?.get?.('modSettings.crossfade');
+                    const legacyMode = settings?.enabled === true ? (settings.mode === 'adjust' ? 'adjust' : 'custom') : 'yandex';
+                    const mode = ['yandex', 'adjust', 'custom'].includes(settings?.preset) ? settings.preset : legacyMode;
+                    if (mode === 'yandex') return null;
+                    const { type } = this.entity.data.meta;
+                    const uploadedMusic = mode === 'custom' && (type == null || type === w.S.TRACK) && ex(this.entity);
+                    if (type !== w.S.MUSIC && !uploadedMusic) return null;
+                    if (mode === 'adjust') {
+                        const original = this.entity.data.meta.fade;
+                        if (!original || ![original.inStart, original.inStop, original.outStart, original.outStop].every(Number.isFinite)) return null;
+                        const { inStart, inStop, outStart, outStop } = original;
+                        if (inStart < 0 || inStop < inStart || outStart < inStop || outStop < outStart) return null;
+                        const offset = (value) => {
+                            const seconds = Number(value);
+                            return Number.isFinite(seconds) ? Math.min(5, Math.max(-5, seconds)) : 0;
+                        };
+                        const inOffset = offset(settings.fadeInOffsetSec);
+                        const outOffset = offset(settings.fadeOutOffsetSec);
+                        if (inOffset === 0 && outOffset === 0 && settings.adjustmentCurve !== 'equalPower') return original;
+                        const inDuration = Math.max(0, inStop - inStart + inOffset);
+                        const outDuration = Math.max(0, outStop - outStart + outOffset);
+                        const total = inDuration + outDuration;
+                        const scale = total > outStop - inStart ? (outStop - inStart) / total : 1;
+                        return {
+                            ...original,
+                            inStop: inStart + inDuration * scale,
+                            outStart: outStop - outDuration * scale,
+                            ...(settings.adjustmentCurve === 'equalPower' ? { pulseSyncCurve: 'equalPower' } : {}),
+                        };
+                    }
+                    const duration = Number(this.entity.data.meta.durationMs) / 1000;
+                    if (!Number.isFinite(duration) || duration <= 0) return null;
+                    const requested = Number(settings.durationSec);
+                    const overlap = Math.min(Number.isFinite(requested) ? Math.min(12, Math.max(1, requested)) : 5, duration / 2);
+                    return {
+                        inStart: 0,
+                        inStop: overlap,
+                        outStart: duration - overlap,
+                        outStop: duration,
+                        pulseSyncCurve: settings.curve === 'linear' ? 'linear' : 'equalPower',
+                        pulseSyncCustomDuration: true,
+                    };
+                }
+                // for PulseSync: END custom crossfade parameters for music and uploaded tracks
+                // for PulseSync: BEGIN resolve custom crossfade parameters for replacement playback
                 getCrossParams() {
+                    if (this.isPulseSyncReplacement) return null;
+                    // for PulseSync: BEGIN prefer custom parameters outside DJ mixes
+                    const custom = this.getPulseSyncCrossParams();
+                    if (custom) return custom;
+                    // for PulseSync: END prefer custom parameters outside DJ mixes
                     return e9(this.context) && 'mixFade' in this.entity.data.meta && void 0 !== this.entity.data.meta.mixFade
                         ? this.entity.data.meta.mixFade
                         : 'fade' in this.entity.data.meta && void 0 !== this.entity.data.meta.fade
                           ? this.entity.data.meta.fade
                           : null;
                 }
+                // for PulseSync: END resolve custom crossfade parameters for replacement playback
+
+                // for PulseSync: BEGIN gate native crossfades for replacement playback
                 canBeCrossedWith(e) {
+                    if (this.isPulseSyncReplacement || e.isPulseSyncReplacement) return false;
+                    // for PulseSync: BEGIN allow custom crossfade without server fade metadata
+                    if (this.getPulseSyncCrossParams() && e.getPulseSyncCrossParams?.()) return true;
+                    // for PulseSync: END allow custom crossfade without server fade metadata
                     return !!tt(this.context) && ta(this.entity) && ta(e.entity);
                 }
+                // for PulseSync: END gate native crossfades for replacement playback
+
+                // for PulseSync: BEGIN resolve crossfade mode for addon playback
                 getFadeMode() {
+                    if (this.isPulseSyncReplacement) return D.OQ.NONE;
+                    // for PulseSync: BEGIN report custom crossfade mode for playback consumers
+                    if (this.getPulseSyncCrossParams()) return D.OQ.CROSSFADE;
+                    // for PulseSync: END report custom crossfade mode for playback consumers
                     return e9(this.context) && 'mixFade' in this.entity.data.meta && void 0 !== this.entity.data.meta.mixFade
                         ? D.OQ.MIX
                         : tt(this.context) && ta(this.entity)
                           ? D.OQ.CROSSFADE
                           : D.OQ.NONE;
                 }
+                // for PulseSync: END resolve crossfade mode for addon playback
                 constructor(e, t, a, r) {
                     ((0, x._)(this, 'context', void 0),
                         (0, x._)(this, 'entity', void 0),
@@ -7675,25 +7754,95 @@
                 }
             }
             var th = a(33871);
+            // for PulseSync: BEGIN import the saved player volume key for analyser compensation
+            var pulseSyncVolumeStorage = a(15253);
+            // for PulseSync: END import the saved player volume key for analyser compensation
             class tv {
-                getAverageFrequencies(e) {
+                // for PulseSync: BEGIN volume-compensated NCS and wave spectrum snapshots
+                getNcsSpectrumSnapshot(volumeCompensation) {
+                    const graph = this.currentGraph;
+                    if (!graph?.analyserNode) return null;
+                    this.ncsAnalysers ??= new WeakMap();
+                    let analysis = this.ncsAnalysers.get(graph);
+                    if (!analysis) {
+                        const node = graph.context.createAnalyser();
+                        node.fftSize = 4096;
+                        node.smoothingTimeConstant = 0.4;
+                        graph.analyserNode.connect(node);
+                        analysis = {
+                            node,
+                            buffer: new Float32Array(node.frequencyBinCount),
+                        };
+                        this.ncsAnalysers.set(graph, analysis);
+                    }
+                    const { node, buffer } = analysis;
+                    const gain = volumeCompensation ?? this.getVolumeCompensation();
+                    node.getFloatFrequencyData(buffer);
+                    const gainDb = gain > 0 ? 20 * Math.log10(gain) : 0;
+                    for (let bin = 0; bin < buffer.length; bin++) {
+                        const db = buffer[bin];
+                        buffer[bin] = gain > 0 && Number.isFinite(db) ? Math.pow(10, (db - gainDb) / 20) : 0;
+                    }
+                    return {
+                        linearSpectrum: buffer,
+                        sampleRate: graph.context.sampleRate,
+                        fftSize: node.fftSize,
+                    };
+                }
+                getSpectrumSnapshot(volumeCompensation) {
+                    if (!this.currentGraph?.analyserNode) return null;
+                    const { context, analyserNode } = this.currentGraph;
+                    const length = analyserNode.frequencyBinCount;
+                    const frequencies = this.frequencyDomainBuffer.length === length ? this.frequencyDomainBuffer : (this.frequencyDomainBuffer = new Float32Array(length));
+                    const spectrum = this.normalizedSpectrum.length === length ? this.normalizedSpectrum : (this.normalizedSpectrum = new Float32Array(length));
+                    const gain = volumeCompensation ?? this.getVolumeCompensation();
+                    analyserNode.getFloatFrequencyData(frequencies);
+                    const gainDb = gain > 0 ? 20 * Math.log10(gain) : 0;
+                    const range = analyserNode.maxDecibels - analyserNode.minDecibels;
+                    for (let bin = 0; bin < length; bin++) {
+                        const db = frequencies[bin];
+                        spectrum[bin] = gain > 0 && Number.isFinite(db) ? 255 * Math.max(0, Math.min(1, (db - gainDb - analyserNode.minDecibels) / range)) : 0;
+                    }
+                    return {
+                        spectrum,
+                        frequencies,
+                        sampleRate: context.sampleRate,
+                        fftSize: analyserNode.fftSize,
+                    };
+                }
+                getAverageFrequencies(e, snapshot = this.getSpectrumSnapshot()) {
                     if (null === this.currentGraph) return [];
-                    let { analyserNode: t, spectrum: a, bufferLength: r, context: i } = this.currentGraph;
+                    // for PulseSync: BEGIN access graph sample rate for spectrum band calculation
+                    let { analyserNode: t, bufferLength: r, context: i } = this.currentGraph;
+                    // for PulseSync: END access graph sample rate for spectrum band calculation
                     if (!t) throw new $.t('No analyser node has been created');
-                    t.getByteFrequencyData(a);
-                    let s = i.sampleRate / r,
+                    // for PulseSync: BEGIN read normalized spectrum snapshots for frequency bands
+                    const a = snapshot?.spectrum;
+                    if (!a) return [];
+                    let s = i.sampleRate / t.fftSize,
+                        // for PulseSync: END read normalized spectrum snapshots for frequency bands
                         n = 0,
                         o = e.map((e) => {
                             let { low: t, high: a } = e,
-                                r = Math.floor(t / s),
-                                i = Math.floor(a / s);
-                            return ((n = Math.max(n, i)), { startIndex: r, endIndex: i });
+                                // for PulseSync: BEGIN clamp frequency-band bin ranges to the analyser buffer
+                                i = Math.max(0, Math.min(r - 1, Math.ceil(t / s))),
+                                o = Math.max(i, Math.min(r - 1, Math.ceil(a / s) - 1));
+                            return (
+                                (n = Math.max(n, o)),
+                                {
+                                    startIndex: i,
+                                    endIndex: o,
+                                }
+                            );
+                            // for PulseSync: END clamp frequency-band bin ranges to the analyser buffer
                         }),
                         l = Array(n + 2).fill(0);
                     for (let e = 0; e < n + 1; e++) {
-                        var u, d;
-                        let t = (null != (u = a[e]) ? u : 0) / 256;
-                        l[e + 1] = (null != (d = l[e]) ? d : 0) + t;
+                        var d, u;
+                        // for PulseSync: BEGIN normalize spectrum bytes before calculating band energy
+                        let t = (null != (d = a[e]) ? d : 0) / 255;
+                        // for PulseSync: END normalize spectrum bytes before calculating band energy
+                        l[e + 1] = (null != (u = l[e]) ? u : 0) + t;
                     }
                     return o.map((e) => {
                         let { startIndex: t, endIndex: a } = e,
@@ -7702,14 +7851,177 @@
                         return void 0 === r || void 0 === i ? 0 : (i - r) / (a - t + 1);
                     });
                 }
+                // for PulseSync: END volume-compensated NCS and wave spectrum snapshots
+                // for PulseSync: BEGIN volume-compensated and optionally smoothed time-domain and frequency RMS
+                getExponentialVolume = (e) => {
+                    let t = Math.pow(0.01, 1 - e);
+                    return t > 0.01 ? t : 0;
+                };
+                getVolumeCompensation() {
+                    const audioElement = this.currentGraph?.audioElement;
+                    if (audioElement?.muted) return 0;
+                    if (Number.isFinite(audioElement?.volume)) return Math.max(0, Math.min(1, audioElement.volume));
+                    let e = 1;
+                    try {
+                        e = JSON.parse(window.localStorage.getItem(pulseSyncVolumeStorage.c.YmPlayerVolume))?.value ?? 1;
+                    } catch {}
+                    return this.getExponentialVolume(e);
+                }
+                getRMS(volumeCompensation) {
+                    if (null === this.currentGraph) return 0;
+                    let { analyserNode: t } = this.currentGraph;
+                    if (!t) return 0;
+                    let a = t.fftSize,
+                        i = this.timeDomainBuffer.length === a ? this.timeDomainBuffer : (this.timeDomainBuffer = new Float32Array(a));
+                    t.getFloatTimeDomainData(i);
+                    let r = 0,
+                        n = volumeCompensation ?? this.getVolumeCompensation();
+                    for (let e = 0; e < a; e++) {
+                        let t = n > 0 && Number.isFinite(i[e]) ? i[e] / n : 0;
+                        r += t * t;
+                    }
+                    let l = 2 * Math.sqrt(r / a);
+                    if (window.VIBE_ANIMATION_SMOOTH_DYNAMIC_ENERGY?.() ?? !1) {
+                        let e = window.VIBE_ANIMATION_SMOOTH_DYNAMIC_ENERGY_COEFFICIENT?.() ?? 0.2;
+                        return ((this._prevTimeRms = void 0 !== this._prevTimeRms ? this._prevTimeRms * (1 - e) + l * e : l), this._prevTimeRms);
+                    }
+                    return ((this._prevTimeRms = l), l);
+                }
+                getRMSAlt(volumeCompensation, frequencies) {
+                    if (null === this.currentGraph) return 0;
+                    let { analyserNode: t } = this.currentGraph;
+                    if (!t) return 0;
+                    let a = t.frequencyBinCount,
+                        i = frequencies;
+                    if (i?.length !== a) {
+                        i = this.frequencyDomainBuffer.length === a ? this.frequencyDomainBuffer : (this.frequencyDomainBuffer = new Float32Array(a));
+                        t.getFloatFrequencyData(i);
+                    }
+                    let r = 0,
+                        n = volumeCompensation ?? this.getVolumeCompensation();
+                    for (let e = 0; e < a; e++) {
+                        let t = i[e];
+                        if (!Number.isFinite(t)) continue;
+                        let s = n > 0 ? Math.pow(10, t / 20) / n : 0;
+                        r += s * s;
+                    }
+                    let l = 120 * Math.sqrt(r / a);
+                    if (window.VIBE_ANIMATION_SMOOTH_DYNAMIC_ENERGY?.() ?? !1) {
+                        let e = window.VIBE_ANIMATION_SMOOTH_DYNAMIC_ENERGY_COEFFICIENT?.() ?? 0.2;
+                        return ((this._prevFrequencyRms = void 0 !== this._prevFrequencyRms ? this._prevFrequencyRms * (1 - e) + l * e : l), this._prevFrequencyRms);
+                    }
+                    return ((this._prevFrequencyRms = l), l);
+                }
+                // for PulseSync: END volume-compensated and optionally smoothed time-domain and frequency RMS
                 constructor({ currentAudioElement: e, graphs: t }) {
                     ((0, x._)(this, 'currentGraph', null),
                         (0, x._)(this, 'graphs', void 0),
+                        // for PulseSync: BEGIN initialize reusable analyser buffers and RMS smoothing state
+                        (0, x._)(this, 'timeDomainBuffer', new Float32Array()),
+                        (0, x._)(this, 'frequencyDomainBuffer', new Float32Array()),
+                        (0, x._)(this, 'normalizedSpectrum', new Float32Array()),
+                        (0, x._)(this, '_prevTimeRms', void 0),
+                        (0, x._)(this, '_prevFrequencyRms', void 0),
+                        // for PulseSync: END initialize reusable analyser buffers and RMS smoothing state
                         (this.graphs = t),
                         e.onChange((e) => {
                             let t = this.graphs.find((t) => t.audioElement === e);
-                            t && (this.currentGraph = t);
+                            // for PulseSync: BEGIN reset RMS smoothing when the active audio graph changes
+                            this.currentGraph = t ?? null;
+                            this._prevTimeRms = void 0;
+                            this._prevFrequencyRms = void 0;
+                            // for PulseSync: END reset RMS smoothing when the active audio graph changes
                         }));
+                    // for PulseSync WebHost: BEGIN expose the current wave analyser to addons
+                    this.currentGraph = this.graphs.find((graph) => graph.audioElement === e.value) ?? null;
+                    // Both addon taps stay upstream of R128. Keep only scalar properties during track transitions.
+                    const maxTimeDomainSize = 32768;
+                    const addonAnalysers = new WeakMap();
+                    let lastProperties;
+                    const getProperties = () => {
+                        const node = this.currentGraph?.analyserNode;
+                        if (!node) return lastProperties;
+                        lastProperties = {
+                            fftSize: node.fftSize,
+                            maxTimeDomainSize,
+                            maxFftSize: maxTimeDomainSize,
+                            r128Gain: this.currentGraph.r128GainNode.gain.value,
+                            frequencyBinCount: node.frequencyBinCount,
+                            minDecibels: node.minDecibels,
+                            maxDecibels: node.maxDecibels,
+                            smoothingTimeConstant: node.smoothingTimeConstant,
+                            sampleRate: node.context.sampleRate,
+                        };
+                        return lastProperties;
+                    };
+                    const getAddonAnalyser = (graph, fftSize) => {
+                        const wave = graph.analyserNode;
+                        if (wave.fftSize === fftSize) return wave;
+                        let nodes = addonAnalysers.get(graph);
+                        if (!nodes) {
+                            nodes = new Map();
+                            addonAnalysers.set(graph, nodes);
+                        }
+                        let node = nodes.get(fftSize);
+                        if (!node) {
+                            node = graph.context.createAnalyser();
+                            node.fftSize = fftSize;
+                            node.smoothingTimeConstant = wave.smoothingTimeConstant;
+                            wave.connect(node);
+                            nodes.set(fftSize, node);
+                        }
+                        return node;
+                    };
+                    const readAnalyserData = (method, ArrayType, frequency, fftSize) => {
+                        if (
+                            fftSize !== undefined &&
+                            (!Number.isInteger(fftSize) || fftSize < 32 || fftSize > maxTimeDomainSize || (fftSize & (fftSize - 1)) !== 0)
+                        ) {
+                            throw new RangeError('FFT size must be a power of two between 32 and 32768');
+                        }
+                        const graph = this.currentGraph;
+                        const node = graph?.analyserNode && (fftSize === undefined ? graph.analyserNode : getAddonAnalyser(graph, fftSize));
+                        if (!node) {
+                            const size = fftSize !== undefined ? fftSize / 2 : frequency ? lastProperties?.frequencyBinCount : lastProperties?.fftSize;
+                            const silence = new ArrayType(size ?? 0);
+                            if (frequency && ArrayType === Float32Array) silence.fill(-Infinity);
+                            if (!frequency && ArrayType === Uint8Array) silence.fill(128);
+                            return silence;
+                        }
+                        const buffer = new ArrayType(frequency ? node.frequencyBinCount : node.fftSize);
+                        node[method](buffer);
+                        return buffer;
+                    };
+                    const waveformBuffers = new WeakMap();
+                    const readTimeWindow = (size = this.currentGraph?.analyserNode?.fftSize ?? lastProperties?.fftSize ?? 0) => {
+                        if (!Number.isInteger(size) || size < 0 || size > maxTimeDomainSize) {
+                            throw new RangeError(`Expected an integer window size between 0 and ${maxTimeDomainSize}`);
+                        }
+                        const wave = this.currentGraph?.analyserNode;
+                        if (!wave || size === 0) return new Float32Array(size);
+                        if (size <= wave.fftSize) {
+                            const samples = readAnalyserData('getFloatTimeDomainData', Float32Array, false);
+                            return samples.length === size ? samples : samples.slice(-size);
+                        }
+                        const graph = this.currentGraph;
+                        const node = getAddonAnalyser(graph, maxTimeDomainSize);
+                        let buffer = waveformBuffers.get(node);
+                        if (!buffer) {
+                            buffer = new Float32Array(node.fftSize);
+                            waveformBuffers.set(node, buffer);
+                        }
+                        node.getFloatTimeDomainData(buffer);
+                        return buffer.slice(-size);
+                    };
+                    window.pulseSyncWebHost?.registerWaveAnalyser?.({
+                        isAvailable: () => !!this.currentGraph?.analyserNode,
+                        getProperties,
+                        getByteFrequencyData: (fftSize) => readAnalyserData('getByteFrequencyData', Uint8Array, true, fftSize),
+                        getFloatFrequencyData: (fftSize) => readAnalyserData('getFloatFrequencyData', Float32Array, true, fftSize),
+                        getByteTimeDomainData: () => readAnalyserData('getByteTimeDomainData', Uint8Array, false),
+                        getFloatTimeDomainData: readTimeWindow,
+                    });
+                    // for PulseSync WebHost: END expose the current wave analyser to addons
                 }
             }
             !(function (e) {
@@ -7860,8 +8172,9 @@
             !(function (e) {
                 ((e.IDLE = 'IDLE'), (e.ENABLED = 'ENABLED'), (e.DISABLED = 'DISABLED'));
             })(n || (n = {}));
-            let tb = 1e3 / 60,
-                tE = 1 / 60;
+            // for PulseSync: BEGIN remove fixed frame deltas from fade timing
+            let tb = 1e3 / 60;
+            // for PulseSync: END remove fixed frame deltas from fade timing
             class t_ {
                 updateGain() {
                     if (this.state !== n.ENABLED) return;
@@ -7879,17 +8192,22 @@
                     (e > this.inStop && e < this.outStart && (this.volumeAtTime = this.maxVolume), e > this.outStop && (this.volumeAtTime = 0));
                 }
                 enable() {
+                    // for PulseSync: BEGIN cancel crossfade automation before generic fade playback
+                    this.stopGainAutomation();
+                    // for PulseSync: END cancel crossfade automation before generic fade playback
                     (this.saveAudioElementVolumeBeforeFade(),
                         (this.volume = 0),
                         (this.state = n.ENABLED),
                         this.ticker.isIntervalRunning || this.ticker.setInterval(this.updateGain.bind(this), tb));
                 }
+                // for PulseSync: BEGIN schedule crossfade gains on the audio clock with media lifecycle cleanup
                 enableFadeIn() {
-                    (this.saveAudioElementVolumeBeforeFade(),
-                        (this.volume = 0),
-                        (this.state = n.ENABLED),
-                        this.ticker.isIntervalRunning || this.ticker.setInterval(this.fadeIn.bind(this), tb));
+                    this.stopGainAutomation();
+                    (this.saveAudioElementVolumeBeforeFade(), (this.volume = 0), (this.state = n.ENABLED));
+                    if (!this.config.useVolumeForAudioEffect) return this.startGainAutomation('in');
+                    this.ticker.isIntervalRunning || this.ticker.setInterval(this.fadeIn.bind(this), tb);
                 }
+                // for PulseSync: END schedule crossfade gains on the audio clock with media lifecycle cleanup
                 fadeIn() {
                     if (this.state !== n.ENABLED) return;
                     let e = this.audioElement.currentTime,
@@ -7897,11 +8215,14 @@
                         a = this.getFadeInVolume(e);
                     (t && (this.volumeAtTime = a), e > this.inStop && e < this.outStart && ((this.volumeAtTime = this.maxVolume), this.disable()));
                 }
+                // for PulseSync: BEGIN schedule outgoing crossfade gains on the audio clock
                 enableFadeOut() {
-                    (this.saveAudioElementVolumeBeforeFade(),
-                        (this.state = n.ENABLED),
-                        this.ticker.isIntervalRunning || this.ticker.setInterval(this.fadeOut.bind(this), tb));
+                    this.stopGainAutomation();
+                    (this.saveAudioElementVolumeBeforeFade(), (this.state = n.ENABLED));
+                    if (!this.config.useVolumeForAudioEffect) return this.startGainAutomation('out');
+                    this.ticker.isIntervalRunning || this.ticker.setInterval(this.fadeOut.bind(this), tb);
                 }
+                // for PulseSync: END schedule outgoing crossfade gains on the audio clock
                 fadeOut() {
                     if (this.state !== n.ENABLED) return;
                     let e = this.audioElement.currentTime,
@@ -7909,16 +8230,76 @@
                         a = this.getFadeOutVolume();
                     (t && (this.volumeAtTime = a), e > this.outStop && (this.volumeAtTime = 0));
                 }
+                // for PulseSync: BEGIN position-based fade curves independent of ticker frequency
                 getFadeInVolume(e) {
-                    let t = this.inStop - this.inStart,
-                        a = this.maxVolume;
-                    return 0 === e ? 0 : Math.min(this.volume + 1 / (t / tE), a);
+                    const duration = this.inStop - this.inStart;
+                    const progress = duration > 0 ? Math.min(1, Math.max(0, (e - this.inStart) / duration)) : Number(e >= this.inStop);
+                    return this.maxVolume * (this.pulseSyncCurve === 'equalPower' ? Math.sin((progress * Math.PI) / 2) : progress);
                 }
-                getFadeOutVolume() {
-                    let e = this.outStop - this.outStart;
-                    return Math.max(this.volume - 1 / (e / tE), 0);
+                getFadeOutVolume(e = this.audioElement.currentTime) {
+                    const duration = this.outStop - this.outStart;
+                    const progress = duration > 0 ? Math.min(1, Math.max(0, (e - this.outStart) / duration)) : Number(e >= this.outStop);
+                    return progress >= 1 ? 0 : this.maxVolume * (this.pulseSyncCurve === 'equalPower' ? Math.cos((progress * Math.PI) / 2) : 1 - progress);
                 }
+                // for PulseSync: END position-based fade curves independent of ticker frequency
+                // for PulseSync: BEGIN synchronize gain automation with playback and cancel stale curves
+                startGainAutomation(direction) {
+                    this.ticker.clearInterval();
+                    const { gainNode, context } = this.getWebAudioTarget();
+                    const gain = gainNode.gain;
+                    const element = this.audioElement;
+                    const volumeAt = (position) => (direction === 'in' ? this.getFadeInVolume(position) : this.getFadeOutVolume(position));
+                    let waiting = false;
+                    const update = (event) => {
+                        if (this.state !== n.ENABLED) return;
+                        try {
+                            if (event?.type === 'waiting') waiting = true;
+                            if (event?.type === 'playing') waiting = false;
+                            const now = context.currentTime;
+                            const held = gain.value;
+                            gain.cancelScheduledValues(0);
+                            if (element.paused || element.seeking || waiting || context.state !== 'running') {
+                                gain.setValueAtTime(held, now);
+                                return;
+                            }
+                            const position = element.currentTime;
+                            const start = direction === 'in' ? this.inStart : this.outStart;
+                            const stop = direction === 'in' ? this.inStop : this.outStop;
+                            const speed = element.playbackRate;
+                            if (!Number.isFinite(position) || !Number.isFinite(speed) || speed <= 0) return;
+                            if (position >= stop || stop <= start) {
+                                gain.setValueAtTime(volumeAt(position), now);
+                                if (position < stop) gain.setValueAtTime(volumeAt(stop), now + (stop - position) / speed);
+                                return;
+                            }
+                            const from = Math.max(position, start);
+                            const startsAt = now + Math.max(0, start - position) / speed;
+                            if (startsAt > now) gain.setValueAtTime(volumeAt(position), now);
+                            const curve = Float32Array.from({ length: 128 }, (_, index) => volumeAt(from + ((stop - from) * index) / 127));
+                            gain.setValueCurveAtTime(curve, startsAt, (stop - from) / speed);
+                        } catch (error) {
+                            this.handleTickerError(error);
+                        }
+                    };
+                    const events = ['playing', 'pause', 'waiting', 'seeking', 'seeked', 'ratechange', 'emptied'];
+                    events.forEach((event) => element.addEventListener(event, update));
+                    context.addEventListener('statechange', update);
+                    this.gainAutomationCleanup = () => {
+                        events.forEach((event) => element.removeEventListener(event, update));
+                        context.removeEventListener('statechange', update);
+                        gain.cancelScheduledValues(0);
+                    };
+                    update();
+                }
+                stopGainAutomation() {
+                    this.gainAutomationCleanup?.();
+                    this.gainAutomationCleanup = null;
+                }
+                // for PulseSync: END synchronize gain automation with playback and cancel stale curves
                 disable() {
+                    // for PulseSync: BEGIN discard scheduled crossfade gains when disabling the effect
+                    this.stopGainAutomation();
+                    // for PulseSync: END discard scheduled crossfade gains when disabling the effect
                     let e = !this.config.useVolumeForAudioEffect || null !== this.audioElementVolumeBeforeFade,
                         t = this.maxVolume;
                     ((this.state = n.DISABLED), this.ticker.clearInterval(), e && (this.volume = t), (this.audioElementVolumeBeforeFade = null));
@@ -7926,6 +8307,9 @@
                 setFadeParams(e) {
                     let { inStart: t, inStop: a, outStart: r, outStop: i } = e;
                     ((this.inStart = t), (this.inStop = a), (this.outStart = r), (this.outStop = i));
+                    // for PulseSync: BEGIN keep the curve attached to its transition parameters
+                    this.pulseSyncCurve = e.pulseSyncCurve === 'equalPower' ? 'equalPower' : 'linear';
+                    // for PulseSync: END keep the curve attached to its transition parameters
                 }
                 set volumeAtTime(e) {
                     if (this.config.useVolumeForAudioEffect) this.audioElement.volume = e;
@@ -8026,8 +8410,11 @@
                     let { currentEntity: e, nextEntity: t } = this.playback.state.queueState,
                         a = this.playback.state.mediaPlayersStore.value[G.e.AUDIO];
                     if (!e.value || !t.value || !a || !(0, D.uo)(a)) return;
-                    let r = e.value.getCrossParams(),
-                        i = t.value.getCrossParams();
+                    // for PulseSync: BEGIN use the same crossfade plan for scheduling and audio effects
+                    const plan = a.pulseSyncCrossfadePlan;
+                    let r = plan?.currentPair === e.value ? plan.currentParams : e.value.getCrossParams(),
+                        i = plan?.nextPair === t.value ? plan.nextParams : t.value.getCrossParams();
+                    // for PulseSync: END use the same crossfade plan for scheduling and audio effects
                     if (!r || !i) return;
                     let s = this.fadeEffects.find((e) => !!a.crossOutMediaPlayer && e.audioElement === a.crossOutMediaPlayer.currentAudioElement.value),
                         n = this.fadeEffects.find((e) => !!a.crossInMediaPlayer && e.audioElement === a.crossInMediaPlayer.currentAudioElement.value);
@@ -8121,34 +8508,56 @@
                 (function (e) {
                     ((e.HIGHSHELF = 'highshelf'), (e.PEAKING = 'peaking'), (e.LOWSHELF = 'lowshelf'));
                 })(l || (l = {})));
+            // for PulseSync: BEGIN read the R128 loudness normalization preference
+            let pulseSyncR128NormalizationEnabled = window.nativeSettings?.get?.('modSettings.r128Normalization') ?? true;
+            // for PulseSync: END read the R128 loudness normalization preference
             class tT {
                 connectNodes() {
                     let { useAnalyser: e, useGain: t } = this.config;
-                    (t && e && (this.sourceNode.connect(this.gainNode), this.gainNode.connect(this.analyserNode), this.analyserNode.connect(this.context.destination)),
-                        t && !e && (this.sourceNode.connect(this.gainNode), this.gainNode.connect(this.context.destination)),
-                        !t && e && (this.sourceNode.connect(this.analyserNode), this.analyserNode.connect(this.context.destination)),
-                        t || e || this.sourceNode.connect(this.context.destination));
+                    // for PulseSync: BEGIN route audio through the R128 gain node
+                    this.sourceNode.connect(e ? this.analyserNode : this.r128GainNode);
+                    if (e) this.analyserNode.connect(this.r128GainNode);
+                    this.r128GainNode.connect(t ? this.gainNode : this.context.destination);
+                    if (t) this.gainNode.connect(this.context.destination);
+                    // for PulseSync: END route audio through the R128 gain node
                 }
                 connectEqualizer() {
-                    let { useAnalyser: e, useGain: t } = this.config,
+                    // for PulseSync: BEGIN read analyser routing before changing equalizer connections
+                    let { useAnalyser: e } = this.config,
+                        // for PulseSync: END read analyser routing before changing equalizer connections
                         a = this.bands[this.bands.length - 1];
-                    a &&
-                        (this.sourceNode.disconnect(),
-                        this.sourceNode.connect(this.preamp),
-                        t && a.connect(this.gainNode),
-                        !t && e && a.connect(this.analyserNode),
-                        t || e || a.connect(this.context.destination));
+                    // for PulseSync: BEGIN route equalizer output through the analyser or R128 gain node
+                    a && (this.sourceNode.disconnect(), this.sourceNode.connect(this.preamp), a.connect(e ? this.analyserNode : this.r128GainNode));
+                    // for PulseSync: END route equalizer output through the analyser or R128 gain node
                 }
+                // for PulseSync: BEGIN restore audio routing and apply peak-limited R128 gain
                 disconnectEqualizer() {
-                    let { useAnalyser: e, useGain: t } = this.config,
+                    // for PulseSync: BEGIN read analyser routing before changing equalizer connections
+                    let { useAnalyser: e } = this.config,
+                        // for PulseSync: END read analyser routing before changing equalizer connections
                         a = this.bands[this.bands.length - 1];
-                    a &&
-                        (this.sourceNode.disconnect(),
-                        a.disconnect(),
-                        t && this.sourceNode.connect(this.gainNode),
-                        !t && e && this.sourceNode.connect(this.analyserNode),
-                        t || e || this.sourceNode.connect(this.context.destination));
+                    a && (this.sourceNode.disconnect(), a.disconnect(), this.sourceNode.connect(e ? this.analyserNode : this.r128GainNode));
                 }
+                setR128Gain(metadata, enabled = pulseSyncR128NormalizationEnabled, smooth = false) {
+                    if (metadata !== undefined) this.lastR128 = metadata;
+                    const readLevel = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN);
+                    const loudness = readLevel(this.lastR128?.i);
+                    let gain = 1;
+                    if (enabled && Number.isFinite(loudness)) {
+                        const peak = readLevel(this.lastR128?.tp);
+                        const adjustment = Number.isFinite(peak) ? Math.min(-23 - loudness, -peak) : -23 - loudness;
+                        const normalizedGain = Math.pow(10, adjustment / 20);
+                        if (Number.isFinite(normalizedGain) && normalizedGain > 0) gain = normalizedGain;
+                    }
+                    if (smooth) {
+                        this.r128GainNode.gain.cancelAndHoldAtTime(this.context.currentTime);
+                        this.r128GainNode.gain.linearRampToValueAtTime(gain, this.context.currentTime + 0.3);
+                    } else {
+                        this.r128GainNode.gain.cancelScheduledValues(this.context.currentTime);
+                        this.r128GainNode.gain.setValueAtTime(gain, this.context.currentTime);
+                    }
+                }
+                // for PulseSync: END restore audio routing and apply peak-limited R128 gain
                 setBands(e) {
                     0 === this.bands.length ? (this.bands = this.connectBandsBetween(this.createBandsByFrequencies(e))) : this.updateBands(e);
                 }
@@ -8185,7 +8594,9 @@
                 }
                 createAnalyzerNode(e) {
                     let t = e.createAnalyser();
-                    return ((t.fftSize = 32), (t.smoothingTimeConstant = 0), t);
+                    // for PulseSync: BEGIN configure the wave analyser FFT and smoothing
+                    return ((t.fftSize = 1024), (t.smoothingTimeConstant = 0.4), t);
+                    // for PulseSync: END configure the wave analyser FFT and smoothing
                 }
                 checkAndResumeAudioContext(e) {
                     let t = () => {
@@ -8210,6 +8621,10 @@
                         (0, x._)(this, 'bufferLength', 0),
                         (0, x._)(this, 'spectrum', new Uint8Array()),
                         (0, x._)(this, 'gainNode', void 0),
+                        // for PulseSync: BEGIN initialize R128 gain-node and loudness metadata fields
+                        (0, x._)(this, 'r128GainNode', void 0),
+                        (0, x._)(this, 'lastR128', null),
+                        // for PulseSync: END initialize R128 gain-node and loudness metadata fields
                         (0, x._)(this, 'config', void 0),
                         (this.audioElement = e),
                         (this.context = new AudioContext()),
@@ -8219,6 +8634,9 @@
                         (this.bufferLength = this.analyserNode.frequencyBinCount),
                         (this.spectrum = new Uint8Array(this.bufferLength)),
                         (this.gainNode = this.context.createGain()),
+                        // for PulseSync: BEGIN create the R128 normalization gain node
+                        (this.r128GainNode = this.context.createGain()),
+                        // for PulseSync: END create the R128 normalization gain node
                         (this.preamp = this.context.createGain()),
                         (this.config = t),
                         this.connectNodes());
@@ -8235,7 +8653,9 @@
                     let a = this.graphsByMediaPlayer.get(e);
                     if (a) return a;
                     let r = this.createGraphs(e, t);
-                    return (this.graphsByMediaPlayer.set(e, r), r);
+                    // for PulseSync: BEGIN retain audio graphs for live R128 normalization updates
+                    return (r.forEach((graph) => this.graphs.add(graph)), this.graphsByMediaPlayer.set(e, r), r);
+                    // for PulseSync: END retain audio graphs for live R128 normalization updates
                 }
                 initializeAnalyser(e, t, a) {
                     tP(a) && this.options.useAnalyser && !this.analyser && (this.analyser = new tv({ currentAudioElement: e.currentAudioElement, graphs: t }));
@@ -8301,6 +8721,33 @@
                 }
                 apply(e) {
                     let { hooks: t, playback: a } = e;
+                    // for PulseSync: BEGIN apply measured UGC loudness to the current track without restarting playback
+                    const getCurrentAudioElement = () => a.state.currentMediaPlayer.value?.currentAudioElement?.value;
+                    const unsubscribeUgcLoudness = window.musicDesktop?.pulsesync.audio.onUgcLoudnessProgress?.((state) => {
+                        if (state.stage !== 'ready' || !state.r128 || !pulseSyncR128NormalizationEnabled) return;
+                        const entity = a.state.queueState.currentEntity.value?.entity;
+                        const track = entity?.data.meta;
+                        if (
+                            !track ||
+                            track.r128 ||
+                            String(track.id) !== String(state.track.id) ||
+                            track.durationMs !== state.track.durationMs ||
+                            track.title !== state.track.title ||
+                            (track.version ?? null) !== (state.track.version ?? null) ||
+                            track.trackSource !== state.track.trackSource ||
+                            entity.mediaSourceData?.data?.pulseSyncReplacement ||
+                            window.pulsesyncApi?.getTrackReplacement?.(track.id)
+                        ) {
+                            return;
+                        }
+                        const element = getCurrentAudioElement();
+                        if (!element) return;
+                        this.graphs.forEach((graph) => {
+                            if (graph.audioElement === element) graph.setR128Gain(state.r128, true, true);
+                        });
+                    });
+                    t.beforeDestroy.tap('PulseSyncUgcLoudness', () => unsubscribeUgcLoudness?.());
+                    // for PulseSync: END apply measured UGC loudness to the current track without restarting playback
                     (a.state.mediaPlayersStore.onChange((e) => {
                         this.initializeMediaPlayersStore(e, a);
                     }),
@@ -8315,26 +8762,67 @@
                                         this.fade.disable();
                                 }
                         }),
-                        t.beforeMediaStartPlaying.tapPromise('WebAudioPlugin', () => {
+                        // for PulseSync: BEGIN resolve UGC loudness before applying playback effects
+                        t.beforeMediaStartPlaying.tapPromise('WebAudioPlugin', async () => {
                             var e, t, r;
                             let i,
                                 s,
                                 { currentEntity: n } = a.state.queueState,
                                 o = null == (e = n.value) ? void 0 : e.entity;
+                            // for PulseSync: BEGIN use cached UGC loudness and schedule missing measurements
+                            let ugcR128 = null;
+                            const track = o?.data.meta;
+                            const element = getCurrentAudioElement();
+                            if (
+                                pulseSyncR128NormalizationEnabled &&
+                                element &&
+                                track &&
+                                !track.r128 &&
+                                ['UGC', 'OWN_REPLACED_TO_UGC'].includes(track.trackSource) &&
+                                !o.mediaSourceData?.data?.pulseSyncReplacement &&
+                                !window.pulsesyncApi?.getTrackReplacement?.(track.id)
+                            ) {
+                                const playId = o.playId;
+                                try {
+                                    ugcR128 =
+                                        (await window.musicDesktop?.pulsesync.audio.getUgcLoudness?.({
+                                            id: track.id,
+                                            durationMs: track.durationMs,
+                                            title: track.title,
+                                            version: track.version,
+                                            trackSource: track.trackSource,
+                                        })) ?? null;
+                                } catch (error) {
+                                    console.warn('[PulseSync] Failed to read UGC loudness:', error);
+                                }
+                                if (n.value?.entity !== o || o.playId !== playId || getCurrentAudioElement() !== element) return;
+                            }
+                            // for PulseSync: END use cached UGC loudness and schedule missing measurements
                             return (
                                 (0, th.l)(o) &&
                                     ((i = null == (t = o.data.meta.smartPreviewParams) ? void 0 : t.fade),
                                     (s = null == (r = o.data.meta.smartPreviewParams) ? void 0 : r.durationMs)),
                                 (0, eD.b)(o) && ((i = o.data.meta.fade), (s = o.data.meta.durationMs)),
+                                // for PulseSync: BEGIN apply current-track R128 metadata to its audio graph
+                                this.graphs.forEach((graph) => {
+                                    const metadata = o?.data.meta.r128 ?? ugcR128 ?? null;
+                                    if (graph.audioElement === element) graph.setR128Gain(metadata);
+                                }),
+                                // for PulseSync: END apply current-track R128 metadata to its audio graph
                                 this.fade && this.fade.apply(i),
                                 this.smartPreview && this.smartPreview.apply(s),
                                 Promise.resolve()
                             );
-                        }));
+                        })
+                    // for PulseSync: END resolve UGC loudness before applying playback effects
+                    );
                 }
                 constructor(e) {
                     ((0, x._)(this, 'options', void 0),
                         (0, x._)(this, 'graphsByMediaPlayer', new WeakMap()),
+                        // for PulseSync: BEGIN track audio graphs for live R128 normalization updates
+                        (0, x._)(this, 'graphs', new Set()),
+                        // for PulseSync: END track audio graphs for live R128 normalization updates
                         (0, x._)(this, 'analyser', void 0),
                         (0, x._)(this, 'equalizer', new el.cJ(null)),
                         (0, x._)(this, 'fade', void 0),
@@ -11091,22 +11579,33 @@
                     );
                 }
                 updateMetadata(e) {
-                    if (!e) return null;
+                    // for PulseSync: BEGIN clear Media Session metadata when no track is active
+                    if (!e) {
+                        window.navigator.mediaSession.metadata = null;
+                        return;
+                    }
+                    // for PulseSync: END clear Media Session metadata when no track is active
                     let t = this.prepareMetadata(e);
                     return ((window.navigator.mediaSession.metadata = null), (window.navigator.mediaSession.metadata = new MediaMetadata(t)), t);
                 }
+                // for PulseSync: BEGIN refresh Media Session metadata after crossfade ends
                 subscribeToCrossfadeEnd(e) {
-                    var t;
-                    let a = null == (t = e.state.mediaPlayersStore.value) ? void 0 : t[G.e.AUDIO];
-                    a &&
-                        (0, D.uo)(a) &&
-                        a.isCrossing.onChange(
-                            (t) => {
-                                !1 === t && (this.updateCurrentEntityMetadata(e), this.updatePositionState(e));
-                            },
-                            { skipFirstChange: !0 },
-                        );
+                    let unsubscribeCrossing;
+                    const unsubscribePlayer = e.state.currentMediaPlayer.onChange((player) => {
+                        unsubscribeCrossing?.();
+                        unsubscribeCrossing = player?.isCrossing?.onChange((isCrossing) => {
+                            if (!isCrossing) {
+                                this.updateCurrentEntityMetadata(e);
+                                this.updatePositionState(e);
+                            }
+                        });
+                    });
+                    e.hooks.beforeDestroy.tap('PulseSyncMediaSession', () => {
+                        unsubscribeCrossing?.();
+                        unsubscribePlayer();
+                    });
                 }
+                // for PulseSync: END refresh Media Session metadata after crossfade ends
                 updateMediaSessionPlaybackState(e) {
                     if (e === D.MT.PAUSED || e === D.MT.STOPPED || e === D.MT.ENDED || e === D.MT.IDLE) {
                         window.navigator.mediaSession.playbackState = 'paused';
@@ -11130,6 +11629,7 @@
                         u = 'number' == typeof (null == s ? void 0 : s.position) && Number.isFinite(s.position) ? s.position : 0;
                     l > 0 && navigator.mediaSession.setPositionState({ duration: l, position: Math.min(u, l) });
                 }
+                // for PulseSync: BEGIN update desktop media state throughout playback transitions
                 handlePlayerEvents(e) {
                     let t, a;
                     (e.state.queueState.currentEntity.onChange(() => {
@@ -11141,6 +11641,9 @@
                         this.subscribeToCrossfadeEnd(e),
                         e.state.playerState.event.onChange(() => {
                             e.state.playerState.event.value === D.Iu.UPDATING_PROGRESS &&
+                                // for PulseSync: BEGIN defer Media Session metadata updates during crossfade
+                                !e.state.currentMediaPlayer?.value?.isCrossing?.value &&
+                                // for PulseSync: END defer Media Session metadata updates during crossfade
                                 (this.updateCurrentEntityMetadata(e),
                                 this.updatePositionState(e),
                                 ro.forEach((t) => {
@@ -11173,6 +11676,7 @@
                                           })));
                         }));
                 }
+                // for PulseSync: END update desktop media state throughout playback transitions
                 apply(e) {
                     let { playback: t } = e;
                     this.isSupported() && this.handlePlayerEvents(t);
@@ -11417,30 +11921,118 @@
                         return new rb(e);
                     })();
             }
+            // for PulseSync: BEGIN disable retained audio preloads for exclusive native output
+            function pulseSyncCanRetainAudioPreloads() {
+                try {
+                    return !(
+                        window.nativeAudioOutput?.isWasapiExclusiveOutputEnabled?.() ||
+                        (window.nativeSettings?.get?.('modSettings.nativeAudioOutput.enableWasapiExclusiveOutput') &&
+                            window.nativeSettings?.get?.('modSettings.nativeAudioOutput.enableYaspChunkTap'))
+                    );
+                } catch {
+                    return false;
+                }
+            }
+            // for PulseSync: END disable retained audio preloads for exclusive native output
             class r_ {
+                // for PulseSync: BEGIN refresh adjacent preloads across queue, quality and playback changes
                 apply(e) {
+                    e.hooks.pulseSyncAfterPausedSourceChange.tap('MediaSourcePreloadPlugin', (src, owner) => {
+                        const source = this.snapshotSource({ src }, owner);
+                        if (source) this.releaseUnusedSource(e.playback, source);
+                    });
+                    if (!this.variables.isMediaSourcePreloadEnabled) return;
                     let { hooks: t, playback: a } = e,
                         r = (0, rf.A)(
                             () => {
-                                (this.releaseAllPreloadedSrc(a), this.preload(a, t));
+                                this.abortActivePreloadRun();
+                                this.releaseAllPreloadedSrc(a);
+                                this.preload(a, t);
                             },
-                            1e3,
+                            this.isGaplessEnabled() ? 100 : 1e3,
                             { trailing: !0 },
                         );
-                    this.variables.isMediaSourcePreloadEnabled &&
-                        (a.state.queueState.nextEntity.onChange(r),
-                        this.mediaConfigController.quality.onChange(() => {
-                            (this.releaseAllPreloadedSrc(a), this.preload(a, t));
-                        }),
-                        t.beforeEntityChange.tapPromise(
-                            'MediaSourcePreloadPlugin',
-                            () => (this.abortActivePreloadRun(), this.releaseAllPreloadedSrc(a), Promise.resolve()),
-                        ),
-                        t.beforeEntityPlayingProcessStart.tapPromise(
-                            'MediaSourcePreloadPlugin',
-                            () => (this.abortActivePreloadRun(), this.releaseAllPreloadedSrc(a), Promise.resolve()),
-                        ));
+                    const unsubscribeNext = a.state.queueState.nextEntity.onChange(r);
+                    const unsubscribeQuality = this.mediaConfigController.quality.onChange(() => {
+                        r.cancel();
+                        this.abortActivePreloadRun();
+                        this.releaseAllPreloadedSrc(a, [], false);
+                        this.preload(a, t);
+                    });
+                    t.beforeEntityChange.tapPromise('MediaSourcePreloadPlugin', ({ index } = {}) => {
+                        this.abortActivePreloadRun();
+                        const queue = a.state.queueState;
+                        if (this.isGaplessEnabled()) {
+                            const player = a.state.currentMediaPlayer.value;
+                            const owner = player?.currentMediaPlayer ?? player;
+                            const element = owner?.currentAudioElement?.value;
+                            const outgoing = queue.currentEntity.value?.entity.mediaSourceData;
+                            if (element?.src && !outgoing?.data?.pulseSyncReplacement && this.getSourceKey(element) === this.getSourceKey(outgoing))
+                                this.rememberPreloadedSrc(this.snapshotSource(element, owner));
+                        }
+                        this.releaseAllPreloadedSrc(a, [queue.entityList.value[queue.order.value[index]]]);
+                        return Promise.resolve();
+                    });
+                    t.beforeEntityPlayingProcessStart.tapPromise('MediaSourcePreloadPlugin', () => {
+                        this.abortActivePreloadRun();
+                        this.releaseAllPreloadedSrc(a);
+                        return Promise.resolve();
+                    });
+                    t.afterMediaStartPlaying.tap('MediaSourcePreloadPlugin', () => {
+                        if (this.isGaplessEnabled()) r();
+                    });
+                    t.beforeDestroy.tap('MediaSourcePreloadPlugin', () => {
+                        this.preloadsDisposed = true;
+                        unsubscribeNext();
+                        unsubscribeQuality();
+                        r.cancel();
+                        this.abortActivePreloadRun();
+                        this.releaseAllPreloadedSrc(a, [], false);
+                    });
                 }
+                // for PulseSync: END refresh adjacent preloads across queue, quality and playback changes
+                // for PulseSync: BEGIN identify retained sources and resolve the previous queue entity
+                isGaplessEnabled() {
+                    return !this.preloadsDisposed && this.config.preserveAdjacentSources && pulseSyncCanRetainAudioPreloads();
+                }
+                getSourceKey(source) {
+                    if (!source) return;
+                    try {
+                        const url = new URL(source.src);
+                        return url.origin + url.pathname;
+                    } catch {
+                        return undefined;
+                    }
+                }
+                snapshotSource(source, owner) {
+                    if (source.data?.pulseSyncReplacement || typeof owner?.currentAudioElement?.value?.yaspReleaseSrc !== 'function') return;
+                    const snapshot = { src: source.src, pulseSyncPreloadOwner: owner };
+                    if (this.getSourceKey(snapshot)) return snapshot;
+                }
+                rememberPreloadedSrc(source, refresh = false) {
+                    if (!source) return;
+                    const key = this.getSourceKey(source);
+                    const index = this.preloadedSrcArray.findIndex((entry) => this.getSourceKey(entry) === key);
+                    if (index < 0) this.preloadedSrcArray.push(source);
+                    else if (refresh) this.preloadedSrcArray[index] = source;
+                }
+                isPlayerSource(playback, key) {
+                    const player = playback.state.mediaPlayersStore.value[G.e.AUDIO];
+                    return [
+                        playback.state.currentMediaPlayer.value?.currentAudioElement?.value,
+                        player?.currentAudioElement?.value,
+                        player?.crossOutMediaPlayer?.currentAudioElement?.value,
+                        player?.crossInMediaPlayer?.currentAudioElement?.value,
+                        player?.preparedPlayback?.source,
+                    ].some((entry) => this.getSourceKey(entry) === key);
+                }
+                getPreviousEntity(playback) {
+                    const queue = playback.state.queueState;
+                    let index = queue.index.value - 1;
+                    if (index < 0 && queue.repeat.value === D.pM.CONTEXT) index = queue.order.value.length - 1;
+                    return queue.entityList.value[queue.order.value[index]];
+                }
+                // for PulseSync: END identify retained sources and resolve the previous queue entity
                 abortActivePreloadRun() {
                     var e;
                     (null == (e = this.activePreloadAbortController) || e.abort(), (this.activePreloadAbortController = null));
@@ -11456,32 +12048,75 @@
                 reportPrefetchError(e, t, a, r, i) {
                     t.aborted || this.isPreloadCancellation(r) || e.afterError.promise(new D.LI(i, { code: D.QC.PRE_FETCH, cause: r }));
                 }
+                // for PulseSync: BEGIN preload adjacent sources and clean up cancelled preload runs
+                pendingPreloads = new Set();
+                hasPendingPreload(key) {
+                    for (const source of this.pendingPreloads) if (this.getSourceKey(source) === key) return true;
+                    return false;
+                }
+                releaseUnusedSource(playback, source, retainAdjacent = false) {
+                    const key = this.getSourceKey(source);
+                    if (!key || this.hasPendingPreload(key) || this.preloadedSrcArray.some((entry) => this.getSourceKey(entry) === key)) return;
+                    const ownedByPlayer = this.isPlayerSource(playback, key);
+                    if (retainAdjacent && this.isGaplessEnabled()) {
+                        const queue = playback.state.queueState;
+                        const retained = [queue.currentEntity.value, queue.nextEntity.value, this.getPreviousEntity(playback)];
+                        if (ownedByPlayer || retained.some((pair) => this.getSourceKey(pair?.entity.mediaSourceData) === key)) {
+                            this.rememberPreloadedSrc(source);
+                            return;
+                        }
+                    }
+                    if (ownedByPlayer) return;
+                    playback.releaseSrc(source).catch((error) => console.warn('[PulseSync] Failed to release an unused audio source:', error));
+                }
+                async preloadSource(playback, pair, signal) {
+                    rE(signal);
+                    const quality = this.mediaConfigController.quality.value;
+                    let source;
+                    let completed = false;
+                    try {
+                        await playback.preloadSrc({
+                            entity: pair.entity,
+                            bufferGoal: this.config.bufferGoal,
+                            positionSec: pair.positionSec,
+                            signal,
+                            onPreloadSource: (resolved, owner) => {
+                                source = this.snapshotSource(resolved, owner);
+                                if (source) this.pendingPreloads.add(source);
+                            },
+                        });
+                        rE(signal);
+                        this.rememberPreloadedSrc(source, true);
+                        completed = true;
+                    } finally {
+                        if (source) {
+                            this.pendingPreloads.delete(source);
+                            if (!completed) this.releaseUnusedSource(playback, source, quality === this.mediaConfigController.quality.value);
+                        }
+                    }
+                }
                 preloadSources(e, t, a, r) {
                     return 0 === a.length
                         ? Promise.resolve()
                         : (rE(r),
                           Promise.allSettled(
-                              a.slice(0, this.config.entitiesToPreloadSourceCount).map(
-                                  (a) => (
-                                      rE(r),
-                                      e
-                                          .preloadSrc({ entity: a.entity, bufferGoal: this.config.bufferGoal, positionSec: a.positionSec })
-                                          .then(() => {
-                                              (rE(r), this.preloadedSrcArray.push(structuredClone(a.entity.mediaSourceData)));
-                                          })
-                                          .catch((e) => {
-                                              this.reportPrefetchError(t, r, a.entity, e, 'Preload source error');
-                                          })
-                                  ),
+                              a.slice(0, this.config.entitiesToPreloadSourceCount + (this.isGaplessEnabled() ? 1 : 0)).map(
+                                  (a) =>
+                                      this.preloadSource(e, a, r).catch((e) => {
+                                          this.reportPrefetchError(t, r, a.entity, e, 'Preload source error');
+                                      }),
                               ),
                           ).then(() => Promise.resolve()));
                 }
+                // for PulseSync: END preload adjacent sources and clean up cancelled preload runs
                 preload(e, t) {
                     let a = this.startPreloadRun(),
                         r = this.getPreloadStrmContext(e);
                     if (!r) return void this.abortActivePreloadRun();
                     let { contextEntiyPairsToPreload: i, entitiesToPreloadStrmUrl: s } = r;
-                    (s.length > 0 ? this.mediaProvider.getMediaSourceBatch({ entities: s }) : Promise.resolve())
+                    // for PulseSync: BEGIN cancel stale preload URL batches before updating the queue
+                    (s.length > 0 ? this.mediaProvider.getMediaSourceBatch({ entities: s, signal: a }) : Promise.resolve())
+                        // for PulseSync: END cancel stale preload URL batches before updating the queue
                         .then(() => (rE(a), this.preloadSources(e, t, i, a)))
                         .catch((e) => {
                             if (!(a.aborted || this.isPreloadCancellation(e))) for (let r of s) this.reportPrefetchError(t, a, r, e, 'Preload strm urls error');
@@ -11491,7 +12126,17 @@
                     let {
                         queueState: { order: t, entityList: a, nextIndex: r },
                     } = e.state;
-                    if (null === r.value) return null;
+                    // for PulseSync: BEGIN preload the previous track at the end of the queue
+                    if (null === r.value) {
+                        const previous = this.isGaplessEnabled() && !e.state.currentMediaPlayer.value?.isCrossfadeActive?.() ? this.getPreviousEntity(e) : null;
+                        return previous && previous.entity !== e.state.queueState.currentEntity.value?.entity
+                            ? {
+                                  contextEntiyPairsToPreload: [previous],
+                                  entitiesToPreloadStrmUrl: rg(previous.entity, this.config.strmUrlsTtlMs, this.mediaConfigController) ? [previous.entity] : [],
+                              }
+                            : null;
+                    }
+                    // for PulseSync: END preload the previous track at the end of the queue
                     let i = (function (e) {
                             let { preloadCount: t, contextEntityPairs: a, index: r, order: i } = e,
                                 s = 0,
@@ -11509,6 +12154,15 @@
                         })({ contextEntityPairs: i, mediaSourceTtlMs: this.config.strmUrlsTtlMs, mediaConfigController: this.mediaConfigController }).map(
                             (e) => e.entity,
                         );
+                    // for PulseSync: BEGIN include the previous track in adjacent source preloads
+                    if (this.isGaplessEnabled() && !e.state.currentMediaPlayer.value?.isCrossfadeActive?.()) {
+                        const previous = this.getPreviousEntity(e);
+                        if (previous && previous.entity !== e.state.queueState.currentEntity.value?.entity && !i.some((pair) => pair.entity === previous.entity)) {
+                            i.push(previous);
+                            if (rg(previous.entity, this.config.strmUrlsTtlMs, this.mediaConfigController)) s.push(previous.entity);
+                        }
+                    }
+                    // for PulseSync: END include the previous track in adjacent source preloads
                     return { contextEntiyPairsToPreload: i, entitiesToPreloadStrmUrl: s };
                 }
                 releaseRedundantPreloadedSrc(e, t) {
@@ -11518,12 +12172,24 @@
                             t && e.releaseSrc(t);
                         }
                 }
-                releaseAllPreloadedSrc(e) {
-                    for (; this.preloadedSrcArray.length;) {
-                        let t = this.preloadedSrcArray.shift();
-                        t && e.releaseSrc(t);
-                    }
+                // for PulseSync: BEGIN retain current, adjacent and incoming sources during preload cleanup
+                releaseAllPreloadedSrc(e, incoming = [], keepAdjacent = true) {
+                    const gapless = this.isGaplessEnabled();
+                    if (!gapless || !keepAdjacent) e.state.mediaPlayersStore.value[G.e.AUDIO]?.cancelPreparedPlayback?.();
+                    const queue = e.state.queueState;
+                    const retained = gapless && keepAdjacent ? [queue.currentEntity.value, queue.nextEntity.value, this.getPreviousEntity(e), ...incoming] : [];
+                    const keys = new Set(retained.map((pair) => this.getSourceKey(pair?.entity.mediaSourceData)).filter(Boolean));
+                    this.preloadedSrcArray = this.preloadedSrcArray.filter((source) => {
+                        const key = this.getSourceKey(source);
+                        if (keys.has(key)) return true;
+                        if (this.isPlayerSource(e, key)) return gapless && keepAdjacent;
+                        // The last pending request for this key will retain or release its own snapshot.
+                        if (this.hasPendingPreload(key)) return false;
+                        e.releaseSrc(source).catch((error) => console.warn('[PulseSync] Failed to release an unused audio preload:', error));
+                        return false;
+                    });
                 }
+                // for PulseSync: END retain current, adjacent and incoming sources during preload cleanup
                 constructor({ mediaProvider: e, config: t, mediaConfigController: a, variables: r }) {
                     var i;
                     ((0, x._)(this, 'variables', void 0),
@@ -13829,6 +14495,9 @@
                     });
                 }
                 playAutoflow(e) {
+                    // for PulseSync: BEGIN stop endless-music autoflow when disabled in mod settings
+                    if (!(window.ENABLE_ENDLESS_MUSIC?.() ?? true)) return;
+                    // for PulseSync: END stop endless-music autoflow when disabled in mod settings
                     var t, a, r;
                     let i,
                         s = null == (t = e.state.currentContext.value) ? void 0 : t.data.type;
@@ -14015,11 +14684,14 @@
                 iX = a(23797),
                 i$ = a(35723);
             class iJ {
+                // for PulseSync: BEGIN exclude replacement tracks from native preloaded file lookup
                 getPreloadedFileInfo(e) {
                     let { entity: t, disableCache: a = !1 } = e;
+                    if (t.mediaSourceData?.data?.pulseSyncReplacement) return;
                     if (!(a || rg(t, this.mediaSourceTtlMs, this.mediaConfigController)) && t.mediaSourceData && 'downloadInfoSource' === t.mediaSourceData.type)
                         return t.mediaSourceData.data;
                 }
+                // for PulseSync: END exclude replacement tracks from native preloaded file lookup
                 async getFileInfoFromResourceRequest(e) {
                     let { tsInSeconds: t, trackId: a, quality: r, codecs: i, transports: s, sign: n, fromPromoLanding: o } = e;
                     if (this.variables.isResourcesFileInfoEnabled && this.resourcesFileInfoResource) {
@@ -14067,8 +14739,14 @@
                         throw new a7('Error in get-file-info request', { code: y.E_GET_MEDIA_SRC, cause: e, data: { trackId: t, quality: a, codecs: n } });
                     }
                 }
+                // for PulseSync: BEGIN resolve addon replacement file metadata before native requests
                 getFileInfo(e) {
                     let { entity: t, disableCache: a = !1, codecs: r, quality: i, transports: s } = e;
+                    const pulseSyncReplacement = window.pulsesyncApi?.getTrackReplacement?.(t.data.meta.id);
+                    if (pulseSyncReplacement)
+                        return Promise.resolve({
+                            downloadInfo: { trackId: t.data.meta.id, urls: [pulseSyncReplacement], pulseSyncReplacement: true },
+                        });
                     if (this.variables.isMediaSourcePreloadEnabled)
                         try {
                             let e = this.getPreloadedFileInfo({ entity: t, disableCache: a });
@@ -14078,16 +14756,39 @@
                         }
                     return this.getFileInfoFromResource({ trackId: t.data.meta.id, quality: i, codecs: r, transports: s });
                 }
+                // for PulseSync: END resolve addon replacement file metadata before native requests
                 async getMediaSource(e) {
                     let { entity: t, disableCache: a = !1 } = e,
                         r = (0, iX.i)({ productQuality: this.mediaConfigController.quality.value, entity: t }),
                         i = (0, th.l)(t) ? tW.o.RAW : this.transport;
+                    // for PulseSync: BEGIN scope file metadata updates to the active preload
+                    const { signal } = e;
+                    if (signal) rE(signal);
+                    // for PulseSync: END scope file metadata updates to the active preload
                     t.expectedQuality = r;
+                    // for PulseSync: BEGIN reuse valid compatible preloads while preserving track replacements
+                    if (e.diagnostic) e.diagnostic.cacheHit = false;
+                    const cachedSource = t.mediaSourceData;
+                    if (
+                        pulseSyncCanRetainAudioPreloads() &&
+                        this.variables.isMediaSourcePreloadEnabled &&
+                        !window.pulsesyncApi?.getTrackReplacement?.(t.data.meta.id) &&
+                        cachedSource instanceof tj &&
+                        this.getPreloadedFileInfo({ entity: t, disableCache: a }) &&
+                        (cachedSource.data.transport !== tW.o.ENCRAW || i$.DM.includes(cachedSource.data.codec))
+                    ) {
+                        if (e.diagnostic) e.diagnostic.cacheHit = true;
+                        return cachedSource;
+                    }
+                    // for PulseSync: END reuse valid compatible preloads while preserving track replacements
                     let {
                         downloadInfo: s,
                         responseTime: n,
                         url: o,
                     } = await this.getFileInfo({ entity: t, disableCache: a, quality: r, transports: [i], codecs: this.codecs });
+                    // for PulseSync: BEGIN ignore file metadata received after preload cancellation
+                    if (signal) rE(signal);
+                    // for PulseSync: END ignore file metadata received after preload cancellation
                     if (!('error' in s) && !i$.DM.includes(s.codec) && s.transport === tW.o.ENCRAW) {
                         t.mediaSourceData = null;
                         try {
@@ -14104,8 +14805,14 @@
                                     getFileInfoResponseTime: i,
                                     getFileInfoUrl: s,
                                 });
+                            // for PulseSync: BEGIN discard cancelled preload retries before replacing the source
+                            if (signal) rE(signal);
+                            // for PulseSync: END discard cancelled preload retries before replacing the source
                             return ((t.mediaSourceData = n), (t.expectedQuality = r), n);
                         } catch (a) {
+                            // for PulseSync: BEGIN keep a newer source when a cancelled retry fails
+                            if (signal) rE(signal);
+                            // for PulseSync: END keep a newer source when a cancelled retry fails
                             let e = this.createMediaSource({ downloadInfo: s, trackId: t.data.meta.id, quality: r, codecs: this.codecs, getFileInfoResponseTime: n });
                             throw (
                                 (t.mediaSourceData = e),
@@ -14142,6 +14849,22 @@
                         : this.resource.getFileInfoBatch({ tsInSeconds: t, trackIds: a, quality: r, codecs: i, transports: s, sign: n, fromPromoLanding: o });
                 }
                 async getMediaSourceBatch(e) {
+                    // for PulseSync: BEGIN resolve addon replacements before loading the native media batch
+                    if (e.signal) rE(e.signal);
+                    const pulseSyncEntities = new Set(e.entities.filter((entity) => window.pulsesyncApi?.getTrackReplacement?.(entity.data.meta.id)));
+                    if (pulseSyncEntities.size) {
+                        const pulseSyncReplacements = await Promise.all(
+                            [...pulseSyncEntities].map(async (entity) => (await this.getMediaSource({ entity, signal: e.signal })).data),
+                        );
+                        const remaining = e.entities.filter((entity) => !pulseSyncEntities.has(entity));
+                        const native = remaining.length ? await this.getMediaSourceBatch({ ...e, entities: remaining }) : [];
+                        const byId = new Map([...native, ...pulseSyncReplacements].map((info) => [String(info.trackId), info]));
+                        return e.entities.flatMap((entity) => {
+                            const info = byId.get(String(entity.data.meta.id));
+                            return info ? [info] : [];
+                        });
+                    }
+                    // for PulseSync: END resolve addon replacements before loading the native media batch
                     let t,
                         a,
                         { entities: r } = e,
@@ -14173,6 +14896,9 @@
                     } catch (e) {
                         throw new a7('Error in get-file-info/batch request', { code: y.E_GET_MEDIA_SRC, cause: e, data: { trackId: o, quality: s, codecs: n } });
                     }
+                    // for PulseSync: BEGIN discard stale preload batches before updating shared entities
+                    if (e.signal) rE(e.signal);
+                    // for PulseSync: END discard stale preload batches before updating shared entities
                     let d = 'downloadInfos' in a ? a.downloadInfos : a.fileInfos;
                     for (let e of d) {
                         let t = r.find((t) => t.data.meta.id === e.trackId);
@@ -14368,7 +15094,9 @@
                     let { entities: t } = e;
                     return t.some((e) => at(e))
                         ? Promise.reject(new t8('Can not use getMediaSourceBatch for generative entities', { code: y.E_UNSUITABLE_ENTITY_TYPE }))
-                        : this.getFileInfoProvider.getMediaSourceBatch({ entities: t });
+                        // for PulseSync: BEGIN forward preload cancellation to the file info provider
+                        : this.getFileInfoProvider.getMediaSourceBatch({ entities: t, signal: e.signal });
+                    // for PulseSync: END forward preload cancellation to the file info provider
                 }
                 constructor(e) {
                     ((0, x._)(this, 'generativeProvider', new iQ()),
