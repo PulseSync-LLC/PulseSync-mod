@@ -8689,12 +8689,14 @@
                                 radius: 'xl',
                                 'aria-label': remoteControlText,
                                 // for PulseSync: BEGIN open listening room from the wave badge
+                                'aria-haspopup': pulseSyncRoomLabel ? 'dialog' : undefined,
                                 onClick: pulseSyncRoomLabel ? (event) => window.dispatchEvent(new CustomEvent('pulsesync:listening-room', { detail: { anchor: event.currentTarget } })) : undefined,
                                 // for PulseSync: END open listening room from the wave badge
                                 className: eG().beta,
                                 style: {
                                     marginInlineEnd: 'var(--ym-spacer-size-xs)',
                                     color: 'white',
+                                    cursor: pulseSyncRoomLabel ? 'pointer' : undefined,
                                 },
                                 // for PulseSync: BEGIN highlight the clickable listening room badge
                                 withHover: Boolean(pulseSyncRoomLabel),

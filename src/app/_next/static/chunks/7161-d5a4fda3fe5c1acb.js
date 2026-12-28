@@ -364,19 +364,80 @@
                 );
             }
             function ListeningParticipantAvatar({ src, name }) {
-                const [failedSource, setFailedSource] = pulseSyncNativeReact.useState(null);
-                const image = src && /^https?:\/\//i.test(src) && failedSource !== src;
-                return pulseSyncNativeReact.createElement('span', { style: { display: 'grid', placeItems: 'center', width: 36, height: 36, flexShrink: 0, borderRadius: '50%', background: 'var(--ym-controls-color-secondary-default-enabled)', color: 'var(--ym-controls-color-primary-text-enabled_variant)' } },
-                    image
-                        ? pulseSyncNativeReact.createElement('img', { src, alt: '', width: 36, height: 36, onError: () => setFailedSource(src), style: { borderRadius: '50%', objectFit: 'cover' } })
-                        : pulseSyncNativeReact.createElement(nativeControlCaption, { variant: 'span', type: 'text', size: 's', weight: 'medium' }, name?.trim().slice(0, 1).toUpperCase() || '?'),
+                const h = pulseSyncNativeReact.createElement;
+                const [loaded, setLoaded] = pulseSyncNativeReact.useState(false);
+                return h('span', { className: 'PulseSync_listeningAvatar', 'aria-hidden': true, 'data-loaded': loaded },
+                    h(nativeControlCaption, { variant: 'span', type: 'text', size: 's', weight: 'medium' }, name.trim().slice(0, 1).toUpperCase() || '?'),
+                    src && /^https?:\/\//i.test(src) ? h('img', {
+                        src, alt: '', width: 36, height: 36, decoding: 'async', onLoad: () => setLoaded(true),
+                    }) : null,
+                );
+            }
+            function ListeningRoomMembers({ state, open, transitionDuration }) {
+                const h = pulseSyncNativeReact.createElement;
+                const members = state.room?.participants ?? [];
+                const status = state.error ?? (state.room?.connected === false ? 'Восстанавливаем соединение с комнатой…' : null);
+                const container = pulseSyncNativeReact.useRef(null);
+                const previousHeight = pulseSyncNativeReact.useRef(null);
+                pulseSyncNativeReact.useLayoutEffect(() => {
+                    const element = container.current;
+                    const from = previousHeight.current;
+                    const to = element.offsetHeight;
+                    previousHeight.current = to;
+                    if (!transitionDuration || from === null || from === to) return;
+                    const animation = element.animate({ height: [from + 'px', to + 'px'] }, { duration: transitionDuration, easing: 'ease-out' });
+                    return () => animation.cancel();
+                }, [state.loading, members.length, status, transitionDuration]);
+                return h('div', { className: 'PulseSync_listeningMembers', ref: container },
+                    !state.roomId ? h('div', { className: 'PulseSync_castPopoverStatus' }, 'Создать комнату или войти по коду можно в PulseSync.')
+                    : state.loading ? h('div', { className: 'PulseSync_listeningLoading', role: 'status', 'aria-label': 'Загрузка участников…' },
+                        ...[0, 1].map((key) => h('div', { key, className: 'PulseSync_listeningPlaceholder', 'aria-hidden': true }, h('span'))),
+                    ) : h('ul', { 'aria-label': 'Участники комнаты' },
+                        ...members.map((participant) => h('li', {
+                            key: participant.userId,
+                            className: 'PulseSync_castPopoverItem' + (participant.self ? ' PulseSync_castPopoverItem_active' : ''),
+                            style: { cursor: 'default' },
+                        },
+                            h(ListeningParticipantAvatar, { key: participant.avatarUrl, src: participant.avatarUrl, name: participant.name }),
+                            h('div', { style: { minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column' } },
+                                h('div', { className: 'PulseSync_castPopoverItemTitle', style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, participant.name),
+                                h('span', { className: 'PulseSync_castPopoverItemMeta' },
+                                    (participant.role === 'host' ? 'Ведущий' : 'Слушатель') + (participant.connection === 'reconnecting' ? ' · Переподключается' : '')),
+                            ),
+                            participant.self ? h('span', { className: 'PulseSync_castPopoverItemMeta' }, 'Вы') : null,
+                            h(ListeningParticipantActions, { participant, state, open }),
+                        )),
+                    ),
+                    status ? h('div', { className: 'PulseSync_castPopoverStatus', role: 'status' }, status) : null,
                 );
             }
             function ListeningRoomPopover({ state, open, transitionDuration }) {
                 const h = pulseSyncNativeReact.createElement;
                 const popover = L(23299);
                 const skin = L(84172);
-                const members = state.room?.participants ?? [];
+                const offset = 10;
+                const [position, setPosition] = pulseSyncNativeReact.useState(null);
+                pulseSyncNativeReact.useLayoutEffect(() => {
+                    if (!open) return;
+                    // Pick the side for the full list, before the placeholders are replaced.
+                    const measure = (event) => {
+                        if (event?.type === 'scroll' && !event.target.contains?.(state.anchor)) return;
+                        const { top, bottom } = state.anchor.getBoundingClientRect();
+                        const above = Math.min(400, top - offset - 12);
+                        const below = Math.min(400, window.innerHeight - bottom - offset - 12);
+                        const placement = above >= below ? 'top-end' : 'bottom-end';
+                        const maxHeight = Math.max(0, above, below);
+                        setPosition((previous) => previous?.placement === placement && previous.maxHeight === maxHeight ? previous : { placement, maxHeight });
+                    };
+                    measure();
+                    window.addEventListener('resize', measure);
+                    window.addEventListener('scroll', measure, true);
+                    return () => {
+                        window.removeEventListener('resize', measure);
+                        window.removeEventListener('scroll', measure, true);
+                    };
+                }, [state.anchor, open]);
+                if (!position) return null;
                 const action = (label, icon, onClick, disabled = false) =>
                     h('button', {
                         key: label, type: 'button', className: 'PulseSync_castPopoverItem', disabled: disabled || !open, onClick,
@@ -388,21 +449,22 @@
                     open,
                     onOpenChange: (open) => { if (!open) state.close(); },
                     positionElement: state.anchor,
-                    placement: 'top-end',
+                    placement: position.placement,
                     strategy: 'fixed',
                     transform: false,
                     transitionDuration,
-                    offsetOptions: 10,
+                    style: { transitionProperty: 'opacity, transform, backdrop-filter', transitionDuration: transitionDuration + 'ms' },
+                    offsetOptions: offset,
                     lockScroll: false,
                     returnFocus: true,
                     customRoleProps: { role: 'dialog' },
                 }, [
                     h(NativeTooltipReference, { key: 'reference', anchor: state.anchor }),
-                    h(popover.t, { key: 'content', className: skin.popoverContent, 'aria-label': 'Совместное прослушивание' },
+                    h(popover.t, { key: 'content', className: skin.popoverContent, 'data-pulsesync-listening-open': open, 'aria-label': 'Совместное прослушивание' },
                         h('div', {
                             className: 'PulseSync_castPopover',
                             'data-pulsesync-listening-room': true,
-                            style: { boxSizing: 'border-box', position: 'static', right: 'auto', bottom: 'auto', width: 'min(320px, calc(100vw - 24px))', maxHeight: 'min(400px, calc(100vh - 48px))' },
+                            style: { position: 'static', width: 'min(320px, calc(100vw - 24px))', maxHeight: position.maxHeight },
                         },
                             h('div', { className: 'PulseSync_castPopoverStatus', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--ym-spacer-size-xs)', color: 'var(--ym-controls-color-primary-text-enabled_variant)' } },
                                 h(nativeControlCaption, { variant: 'div', type: 'text', size: 's', weight: 'bold', lineClamp: 1, tabIndex: open ? 0 : -1, role: 'heading', 'aria-level': 2, style: { outline: 'none' } }, 'Совместное прослушивание'),
@@ -411,25 +473,7 @@
                                     icon: h(nativeControlIcon, { variant: 'close', size: 'xxs' }),
                                 }),
                             ),
-                            state.loading ? h('div', { className: 'PulseSync_castPopoverStatus', role: 'status' }, 'Загрузка участников…') : null,
-                            state.roomId ? h('ul', { 'aria-label': 'Участники комнаты', style: { display: 'grid', gap: 2, padding: 0, margin: 0, listStyle: 'none' } },
-                                ...members.map((participant) => h('li', {
-                                    key: participant.userId,
-                                    className: 'PulseSync_castPopoverItem' + (participant.self ? ' PulseSync_castPopoverItem_active' : ''),
-                                    style: { cursor: 'default' },
-                                },
-                                    h(ListeningParticipantAvatar, { src: participant.avatarUrl, name: participant.name }),
-                                    h('div', { style: { minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column' } },
-                                        h('div', { className: 'PulseSync_castPopoverItemTitle', style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, participant.name),
-                                        h('span', { className: 'PulseSync_castPopoverItemMeta' },
-                                            (participant.role === 'host' ? 'Ведущий' : 'Слушатель') + (participant.connection === 'reconnecting' ? ' · Переподключается' : '')),
-                                    ),
-                                    participant.self ? h('span', { className: 'PulseSync_castPopoverItemMeta' }, 'Вы') : null,
-                                    h(ListeningParticipantActions, { participant, state, open }),
-                                )),
-                            ) : h('div', { className: 'PulseSync_castPopoverStatus' }, 'Создать комнату или войти по коду можно в PulseSync.'),
-                            state.error || state.room?.connected === false
-                                ? h('div', { className: 'PulseSync_castPopoverStatus', role: 'status' }, state.error ?? 'Восстанавливаем соединение с комнатой…') : null,
+                            h(ListeningRoomMembers, { key: state.roomId, state, open, transitionDuration }),
                             h('div', { style: { display: 'flex', flexDirection: 'column', paddingTop: 'var(--ym-spacer-size-xxs)' } },
                                 state.remote ? action('Продолжить на этом устройстве', 'play', state.resume, state.busy) : null,
                                 action('Открыть в PulseSync', 'link', state.openClient),
