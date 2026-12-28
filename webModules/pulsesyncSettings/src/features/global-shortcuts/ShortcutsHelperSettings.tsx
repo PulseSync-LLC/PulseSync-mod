@@ -6,10 +6,10 @@ import { SettingsItem } from '../../components/settings/SettingsItem';
 import styles from './GlobalShortcutsSettings.module.scss';
 
 const TITLE = 'Системный помощник PulseSync';
-const DESCRIPTION =
-    'Помощник нужен, если горячие клавиши Яндекс Музыки не срабатывают в играх или приложениях, запущенных от имени администратора.';
+const DESCRIPTION = 'Для игр и приложений с правами администратора.';
+const SEARCH_TERMS = [TITLE, DESCRIPTION, 'в играх', 'от имени администратора', 'горячие клавиши Яндекс Музыки'];
 
-ShortcutsHelperSettings.searchTerms = ['shortcuts-helper', TITLE, DESCRIPTION];
+ShortcutsHelperSettings.searchTerms = ['shortcuts-helper', ...SEARCH_TERMS];
 
 export function ShortcutsHelperSettings({ api }: { api: ModSettingsApi | undefined }) {
     const [supportedApi, setSupportedApi] = useState<ModSettingsApi>();
@@ -114,8 +114,8 @@ export function ShortcutsHelperSettings({ api }: { api: ModSettingsApi | undefin
     };
 
     return (
-        <div className={styles.helper}>
-            <SettingsItem id="shortcuts-helper" searchText={[TITLE, DESCRIPTION]}>
+        <>
+            <SettingsItem id="shortcuts-helper" searchText={SEARCH_TERMS}>
                 <SettingAction
                     title={TITLE}
                     description={DESCRIPTION}
@@ -129,6 +129,6 @@ export function ShortcutsHelperSettings({ api }: { api: ModSettingsApi | undefin
                     {error}
                 </p>
             )}
-        </div>
+        </>
     );
 }

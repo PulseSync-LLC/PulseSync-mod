@@ -4,6 +4,7 @@ import styles from './SettingSelect.module.scss';
 
 export type SettingSelectOption = {
     description?: string;
+    icon?: ReactNode;
     label: string;
     value: string;
 };
@@ -11,6 +12,7 @@ export type SettingSelectOption = {
 type SettingSelectProps = {
     description?: string;
     disabled?: boolean;
+    inline?: boolean;
     onChange: (value: string) => void;
     options: readonly SettingSelectOption[];
     title: string;
@@ -21,6 +23,7 @@ type SettingSelectProps = {
 export function SettingSelect({
     description,
     disabled = false,
+    inline = false,
     onChange,
     options,
     title,
@@ -154,18 +157,22 @@ export function SettingSelect({
     }, [isOpen, updateMenuPosition]);
 
     return (
-        <div className={styles.row} data-disabled={disabled} ref={rootRef}>
-            <span className={styles.text}>
-                <span className={styles.titleLine}>
-                    <span className={styles.title}>{title}</span>
-                    {titleAction}
+        <div className={inline ? styles.inline : styles.row} data-disabled={disabled} ref={rootRef}>
+            {!inline && (
+                <span className={styles.text}>
+                    <span className={styles.titleLine}>
+                        <span className={styles.title}>{title}</span>
+                        {titleAction}
+                    </span>
+                    {resolvedDescription ? <span className={styles.description}>{resolvedDescription}</span> : null}
                 </span>
-                {resolvedDescription ? <span className={styles.description}>{resolvedDescription}</span> : null}
-            </span>
+            )}
             <button
                 className={styles.trigger}
                 ref={triggerRef}
                 type="button"
+                aria-label={inline ? `${title}. ${selected?.label ?? value}` : undefined}
+                title={inline ? (selected?.label ?? value) : undefined}
                 aria-haspopup="listbox"
                 aria-controls={isOpen ? menuId : undefined}
                 aria-expanded={isOpen}
@@ -179,7 +186,8 @@ export function SettingSelect({
                 }}
                 onClick={() => setIsOpen((open) => !open)}
             >
-                <span>{selected?.label ?? value}</span>
+                {selected?.icon}
+                <span className={inline ? styles.inlineLabel : undefined}>{selected?.label ?? value}</span>
                 <span className={styles.chevron} aria-hidden="true" />
             </button>
             {isOpen && menuPosition
@@ -205,6 +213,7 @@ export function SettingSelect({
                                       closeMenu();
                                   }}
                               >
+                                  {option.icon}
                                   <span className={styles.optionText}>
                                       <span>{option.label}</span>
                                       {option.description ? (

@@ -79,29 +79,29 @@ const ACTIONS = [
     'SET_PROGRESS',
 ];
 
-const ACTION_LABELS: Record<string, string> = {
-    PLAY: 'Плей',
+export const ACTION_LABELS: Record<string, string> = {
+    PLAY: 'Воспроизвести',
     PAUSE: 'Пауза',
     TOGGLE_PLAY: 'Плей/Пауза',
     MOVE_FORWARD: 'Следующий трек',
     MOVE_BACKWARD: 'Предыдущий трек',
-    TOGGLE_LIKE: 'Переключить Лайк',
+    TOGGLE_LIKE: 'Переключить лайк',
     LIKE: 'Поставить лайк',
     LIKE_NONE: 'Снять лайк',
-    TOGGLE_DISLIKE: 'Переключить Дизлайк',
+    TOGGLE_DISLIKE: 'Переключить дизлайк',
     DISLIKE: 'Поставить дизлайк',
     DISLIKE_NONE: 'Снять дизлайк',
-    TOGGLE_REPEAT: 'Переключить Повтор',
+    TOGGLE_REPEAT: 'Переключить повтор',
     REPEAT_NONE: 'Повтор выкл.',
     REPEAT_CONTEXT: 'Повтор плейлиста',
     REPEAT_ONE: 'Повтор трека',
-    TOGGLE_SHUFFLE: 'Переключить Шафл',
-    SHUFFLE: 'Включить шафл',
-    SHUFFLE_NONE: 'Выключить шафл',
-    INCREASE_VOLUME: 'Увеличить громкость',
-    DECREASE_VOLUME: 'Уменьшить громкость',
+    TOGGLE_SHUFFLE: 'Переключить перемешивание',
+    SHUFFLE: 'Перемешать',
+    SHUFFLE_NONE: 'Выключить перемешивание',
+    INCREASE_VOLUME: 'Громче на',
+    DECREASE_VOLUME: 'Тише на',
     SET_VOLUME: 'Громкость',
-    SET_PROGRESS: 'Позиция',
+    SET_PROGRESS: 'Перейти на',
 };
 
 const ACTION_DESCRIPTIONS: Record<string, string> = {
@@ -123,11 +123,25 @@ const ACTION_DESCRIPTIONS: Record<string, string> = {
     TOGGLE_SHUFFLE: 'Переключает шафл.',
     SHUFFLE: 'Включает шафл.',
     SHUFFLE_NONE: 'Выключает шафл.',
-    INCREASE_VOLUME: 'Увеличивает громкость на заданное ниже количество процентов.',
-    DECREASE_VOLUME: 'Уменьшает громкость на заданное ниже количество процентов.',
-    SET_VOLUME: 'Устанавливает громкость. Ниже задаётся значение от 0 до 100.',
-    SET_PROGRESS: 'Перематывает трек. Ниже задаётся позиция в секундах.',
+    INCREASE_VOLUME: 'Увеличивает громкость на заданное количество процентов.',
+    DECREASE_VOLUME: 'Уменьшает громкость на заданное количество процентов.',
+    SET_VOLUME: 'Устанавливает громкость от 0 до 100%.',
+    SET_PROGRESS: 'Перематывает трек на заданную позицию в секундах.',
 };
+
+export function commandLabel({ action, value }: ShortcutCommandDraft) {
+    if (!action) {
+        return 'Выберите действие';
+    }
+
+    const label = ACTION_LABELS[action] ?? action;
+
+    if (!actionNeedsValue(action)) {
+        return label;
+    }
+
+    return `${label} ${value.replace('.', ',') || '…'}${action === 'SET_PROGRESS' ? ' с' : '%'}`;
+}
 
 function createId(prefix: string) {
     return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -287,7 +301,9 @@ export function prepareConfig(enabled: boolean, items: ShortcutDraft[]) {
 type ShortcutList = ReturnType<typeof parseConfig>;
 
 export type ShortcutSession = ShortcutList & {
-    saved: ShortcutList;
+    draft?: ShortcutDraft;
+    removed?: { item: ShortcutDraft; index: number };
+    saving?: boolean;
     error?: string;
 };
 
@@ -302,11 +318,10 @@ const DISPLAY_PARTS: Record<string, string> = {
     Escape: 'Esc',
 };
 
+export function acceleratorParts(value: string) {
+    return value.split('+').map((part) => DISPLAY_PARTS[part] ?? part);
+}
+
 export function formatAccelerator(value: string) {
-    return value
-        ? value
-              .split('+')
-              .map((part) => DISPLAY_PARTS[part] ?? part)
-              .join(' + ')
-        : 'Не задано';
+    return value ? acceleratorParts(value).join(' + ') : 'Не задано';
 }

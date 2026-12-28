@@ -87,6 +87,35 @@
     }
 }
 
+.inline {
+    min-width: 0;
+
+    .trigger {
+        width: 100%;
+        min-width: 0;
+        min-height: 38px;
+        gap: 8px;
+        padding: 7px 12px 7px 10px;
+        background: var(--ym-background-color-secondary-enabled-basic, rgba(255, 255, 255, 0.06));
+        border-radius: 9px;
+    }
+
+    .chevron {
+        flex: none;
+        width: 6px;
+        height: 6px;
+        border-width: 1.5px;
+    }
+}
+
+.inlineLabel {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
 .chevron {
     width: 7px;
     height: 7px;
@@ -189,6 +218,10 @@
 }
 
 @include theme.light {
+    .inline .trigger {
+        background: var(--ym-surface-color-primary-enabled-list, rgba(0, 0, 0, 0.05));
+    }
+
     .row {
         background: var(--ym-surface-color-primary-enabled-list, rgba(0, 0, 0, 0.08));
     }
