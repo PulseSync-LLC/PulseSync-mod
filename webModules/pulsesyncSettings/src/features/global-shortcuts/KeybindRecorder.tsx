@@ -200,7 +200,7 @@ export function KeybindRecorder({ disabled = false, onChange, onRecordingChange,
     }, [isRecording, onChange, onRecordingChange, stopRecording]);
 
     return (
-        <div className={styles.row} ref={rootRef}>
+        <div className={styles.row} data-disabled={disabled} ref={rootRef}>
             <span className={styles.text}>
                 <span className={styles.title}>Сочетание</span>
                 <span className={styles.description}>

@@ -21,15 +21,23 @@
 }
 
 .title {
+    color: var(--ym-controls-color-primary-text-enabled_variant, #fff);
     font-size: 15px;
     font-weight: 600;
 }
 
 .description {
     margin-top: 4px;
-    color: var(--ym-controls-color-secondary-text-enabled, #8f8f8f);
+    color: var(--ym-controls-color-primary-text-enabled, #a0a0a0);
     font-size: 12px;
     line-height: 1.35;
+}
+
+.row[data-disabled='true'] {
+    .title,
+    .description {
+        color: var(--ym-controls-color-primary-text-disabled, #666);
+    }
 }
 
 .recorder {
@@ -48,13 +56,13 @@
         box-shadow 0.2s,
         opacity 0.2s;
 
-    &:hover,
-    &[data-recording='true'] {
+    &:enabled:hover {
         border-color: var(--ym-controls-color-secondary-outline-hovered_stroke, rgba(255, 255, 255, 0.32));
     }
 
-    &[data-recording='true'] {
-        box-shadow: inset 0 0 0 1px var(--ym-controls-color-secondary-outline-hovered_stroke, rgba(255, 255, 255, 0.32));
+    &:enabled[data-recording='true'] {
+        border-color: var(--ym-controls-color-primary-outline-selected_stroke, currentColor);
+        box-shadow: inset 0 0 0 1px var(--ym-controls-color-primary-outline-selected_stroke, currentColor);
     }
 
     &:focus-visible {
@@ -71,9 +79,5 @@
 @include theme.light {
     .row {
         background: var(--ym-surface-color-primary-enabled-list, rgba(0, 0, 0, 0.08));
-    }
-
-    .description {
-        color: var(--ym-controls-color-primary-text-enabled, #666);
     }
 }

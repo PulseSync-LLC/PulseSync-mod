@@ -32,7 +32,7 @@
         background 0.2s,
         opacity 0.2s;
 
-    &:hover {
+    &:hover:not(:disabled) {
         background: var(--ym-controls-color-secondary-default-hovered, rgba(255, 255, 255, 0.08));
     }
 
@@ -76,7 +76,7 @@
     flex-direction: column;
     gap: 10px;
     padding: 14px;
-    background: var(--ym-surface-color-primary-enabled-list, rgba(255, 255, 255, 0.04));
+    background: var(--ym-background-color-primary-enabled-content, transparent);
     border: 1px solid var(--ym-controls-color-secondary-outline-default-stroke, rgba(255, 255, 255, 0.1));
     border-radius: 16px;
 }
@@ -88,13 +88,13 @@
     gap: 12px;
 
     strong {
+        color: var(--ym-controls-color-primary-text-enabled_variant, #fff);
         font-size: 15px;
     }
 }
 
 .removeButton {
     padding: 7px 10px;
-    color: var(--ym-controls-color-secondary-text-enabled, #a0a0a0);
 }
 
 .command {
@@ -130,8 +130,7 @@
 
 @include theme.light {
     .section h3,
-    .empty,
-    .removeButton {
+    .empty {
         color: var(--ym-controls-color-primary-text-enabled, #666);
     }
 
