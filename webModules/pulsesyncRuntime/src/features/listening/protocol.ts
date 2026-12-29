@@ -3,6 +3,11 @@ export interface ListeningItem {
     trackId: string;
     albumId: string | null;
 }
+export interface UploadMetadata {
+    title: string;
+    artists?: string;
+    coverUri?: string;
+}
 export type ListeningAction =
     | { type: 'setPaused'; paused: boolean }
     | { type: 'seek'; positionMs: number }
@@ -15,7 +20,7 @@ export interface ListeningFrame {
     canLeave?: boolean;
     roomPanel?: boolean;
     trackSuggestions?: boolean;
-    ugc?: { hostUserId: string; listenerIds: string[]; streamId: string | null };
+    ugc?: { hostUserId: string; listenerIds: string[]; streamId: string | null; metadata?: UploadMetadata };
     role: 'host' | 'listener' | null;
     roomId: string | null;
     epoch: number;

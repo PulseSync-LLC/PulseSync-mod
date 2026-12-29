@@ -2,12 +2,13 @@ import { audioState } from '../../audio/state';
 import { clamp, getPlayerInstance } from '../../core/values';
 import { getYnison, ownedByOtherDevice } from './nativeYnison';
 import { waitForPlayback } from './playbackWait';
+import { uploadMetadata } from './ugcPlayer';
 import { matchesUpload } from './ugcSource';
 import { targetPositionTolerance } from './ynison';
 import type { YnisonLocalSnapshot } from './nativeYnison';
-import type { ListeningAction, ListeningFrame } from './protocol';
+import type { ListeningAction, ListeningFrame, UploadMetadata } from './protocol';
 
-export type Upload = { id: string; playId: string; element: HTMLAudioElement };
+export type Upload = { id: string; playId: string; element: HTMLAudioElement; metadata?: UploadMetadata };
 
 export function currentUpload(id: string): Upload | null {
     const state = getPlayerInstance()?.state;
@@ -31,7 +32,14 @@ export function currentUpload(id: string): Upload | null {
         return null;
     }
 
-    return { id, playId: entity.playId, element };
+    return {
+        id,
+        playId: entity.playId,
+        element,
+        get metadata() {
+            return uploadMetadata(meta);
+        },
+    };
 }
 
 export function sameUpload(upload: Upload): boolean {

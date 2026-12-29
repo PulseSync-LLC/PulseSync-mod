@@ -8,6 +8,7 @@ import {
     uploadOutputState,
     watchUpload,
 } from './ugcAudio';
+import { NativeUploadState } from './ugcPlayer';
 import { isUploadLink, resolveUploadLink } from './ugcSource';
 import type { ListeningUgcLink, MusicDesktopBridge } from '../../../../shared/musicDesktop';
 import type { YnisonLocalSnapshot } from './nativeYnison';
@@ -27,6 +28,7 @@ type Scope = Selection & { upload: Upload | null };
 type Request = Extract<ListeningUgcLink, { type: 'request' }>;
 type Attempt = {
     request: Request;
+    nativeState: NativeUploadState;
     phase: 'waiting' | 'pending' | 'sent' | 'loading';
     retryAt?: number;
     deadline: number;
@@ -34,13 +36,13 @@ type Attempt = {
 };
 
 const owner = 'pulsesync-listening-ugc';
-const playbackError = 'Не удалось воспроизвести запись по ссылке. Повторить можно в меню комнаты.';
+const playbackError = 'Не удалось воспроизвести трек по ссылке. Повторить можно в меню комнаты.';
 
 function source(scope: Scope, status: string, position: number, duration: number | null, rate: number) {
     const durationMs = duration && Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null;
 
     return {
-        ugc: { roomId: scope.roomId, epoch: scope.epoch },
+        ugc: { roomId: scope.roomId, epoch: scope.epoch, metadata: scope.upload?.metadata },
         capturedAtMs: Date.now(),
         items: [{ trackId: 'ugc-' + scope.streamId, albumId: null }],
         currentIndex: 0,
@@ -84,6 +86,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
 
         attempt = undefined;
         previous?.output?.close();
+        previous?.nativeState.close();
     }
 
     function stop() {
@@ -135,7 +138,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
                     }
                 });
             } catch {
-                fail(session, 'Не удалось поделиться записью. Повторить можно в меню комнаты.');
+                fail(session, 'Не удалось поделиться треком. Повторить можно в меню комнаты.');
             }
         }
     }
@@ -207,6 +210,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
 
         attempt = {
             request,
+            nativeState: new NativeUploadState(),
             retryAt,
             phase: 'waiting',
             deadline: performance.now() + 15000,
@@ -431,13 +435,18 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
 
         const failed = session.state === 'failed';
         const stopped = session.state === 'stopped';
+        const durationMs = actual?.durationMs ?? target?.durationMs ?? null;
+
+        if (session.state === 'active' && silent) {
+            attempt?.nativeState.sync(ugc.metadata, target, actual);
+        }
 
         return {
             ...source(
                 session,
                 actual && target ? target.status : 'buffering',
                 actual?.positionMs ?? 0,
-                actual?.durationMs ?? target?.durationMs ?? null,
+                durationMs,
                 actual?.rate ?? target?.playbackRate ?? 1,
             ),
             ugc: { roomId, epoch, requestId: attempt?.request.requestId },
@@ -486,7 +495,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
                 return active ? 'Перестать делиться' : 'Поделиться треком';
             }
 
-            return active ? 'Пропустить запись' : 'Слушать запись';
+            return active ? 'Пропустить трек' : 'Слушать трек';
         },
         toggle() {
             if (!scope || !valid(scope)) {
