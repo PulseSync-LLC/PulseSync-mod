@@ -13,6 +13,7 @@ import type { ListeningUgcLink, MusicDesktopBridge } from '../../../../shared/mu
 import type { YnisonLocalSnapshot } from './nativeYnison';
 import type { ListeningFrame } from './protocol';
 import type { Upload } from './ugcAudio';
+import type { UploadResolution } from './ugcSource';
 
 type Desktop = MusicDesktopBridge['pulsesync']['player'];
 type Selection = {
@@ -60,7 +61,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
     let previous: (Selection & { playId: string | null }) | undefined;
     let unwatch: (() => void) | undefined;
     let sharing: AbortController | undefined;
-    let resolving: Promise<string | undefined> | undefined;
+    let resolving: Promise<UploadResolution> | undefined;
     let attempt: Attempt | undefined;
     const requests = new Map<string, string>();
 
@@ -142,17 +143,14 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
     function rawLink(upload: Upload, grant: AbortController) {
         if (!resolving) {
             const signal = AbortSignal.any([grant.signal, AbortSignal.timeout(8000)]);
-            const timeout = new Promise<undefined>((resolve) => {
-                signal.addEventListener('abort', () => resolve(undefined), { once: true });
-            });
 
-            resolving = Promise.race([resolveUploadLink(upload.id, signal).catch(() => undefined), timeout]).finally(
-                () => {
+            resolving = resolveUploadLink(upload, signal)
+                .catch((): UploadResolution => ({ diagnostic: { active: 'lookup_error' } }))
+                .finally(() => {
                     if (sharing === grant) {
                         resolving = undefined;
                     }
-                },
-            );
+                });
         }
 
         return resolving;
@@ -169,7 +167,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
 
         requests.set(peerId, requestId);
 
-        const url = await rawLink(upload, grant);
+        const { url, diagnostic } = await rawLink(upload, grant);
         const frame = currentFrame();
 
         if (
@@ -187,7 +185,10 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
 
         const base = { roomId, epoch, streamId, peerId, requestId };
 
-        await desktop.sendListeningUgcLink!(url ? { ...base, type: 'link', url } : { ...base, type: 'unavailable' });
+        await desktop.sendListeningUgcLink!(
+            url ? { ...base, type: 'link', url } : { ...base, type: 'unavailable' },
+            diagnostic,
+        );
     }
 
     function start(session: Scope, retryAt?: number) {

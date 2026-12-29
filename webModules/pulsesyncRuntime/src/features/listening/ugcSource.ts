@@ -1,4 +1,8 @@
 import { getPlayerInstance } from '../../core/values';
+import type { ListeningUgcDiagnostic, ListeningUgcSourceStatus } from '../../../../shared/musicDesktop';
+import type { Upload } from './ugcAudio';
+
+export type UploadResolution = { url?: string; diagnostic: ListeningUgcDiagnostic };
 
 const storageUrl = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+storage\.yandex\.net\/[^/?#]/i;
 const forbiddenKey = /^(?:token|oauth|oauth_token|access_token|authorization|cookie|credentials|key)$/i;
@@ -41,44 +45,153 @@ export function matchesUpload(meta: Record<string, unknown> | undefined, id: str
 
 function audioProvider() {
     const state = getPlayerInstance()?.state;
-    const player = state?.mediaPlayersStore?.value?.audio ?? state?.currentMediaPlayer?.value;
+    const current = state?.currentMediaPlayer?.value;
+    const audio = state?.mediaPlayersStore?.value?.audio;
 
-    return (player?.currentMediaPlayer ?? player)?.mediaProvider?.getFileInfoProvider;
+    return (
+        (current?.currentMediaPlayer ?? current)?.mediaProvider?.getFileInfoProvider ??
+        (audio?.currentMediaPlayer ?? audio)?.mediaProvider?.getFileInfoProvider
+    );
 }
 
-export async function resolveUploadLink(trackId: string, signal: AbortSignal): Promise<string | undefined> {
+function readSource(
+    info: Record<string, unknown> | undefined,
+    trackId: string,
+): { status: ListeningUgcSourceStatus; url?: string } {
+    if (!info) {
+        return { status: 'missing' };
+    }
+
+    if (info.error) {
+        return { status: 'source_error' };
+    }
+
+    if (info.pulseSyncReplacement) {
+        return { status: 'replacement' };
+    }
+
+    if (info.trackId != null && String(info.trackId) !== trackId) {
+        return { status: 'track_mismatch' };
+    }
+
+    if (info.transport !== 'raw') {
+        return { status: 'not_raw' };
+    }
+
+    if (typeof info.codec !== 'string' || info.codec.toLowerCase() !== 'mp3') {
+        return { status: 'not_mp3' };
+    }
+
+    if (info.key) {
+        return { status: 'has_key' };
+    }
+
+    const urls = Array.isArray(info.urls) ? info.urls : [];
+    const url = urls.find(isUploadLink) ?? (isUploadLink(info.url) ? info.url : undefined);
+
+    if (url) {
+        return { status: 'ok', url };
+    }
+
+    if (!urls.length && !info.url) {
+        return { status: 'no_url' };
+    }
+
+    if (String(urls[0] ?? info.url).startsWith('blob:')) {
+        return { status: 'local_only' };
+    }
+
+    return { status: 'invalid_url' };
+}
+
+function requestFailure(error: unknown): ListeningUgcDiagnostic['online'] {
+    const failure = error as { code?: string; cause?: { response?: { status?: number }; status?: number } };
+    const status = failure?.cause?.response?.status ?? failure?.cause?.status;
+
+    if (failure?.code === 'E_CREATE_SIGN') {
+        return 'signing_failed';
+    }
+
+    if (status === 401 || status === 403) {
+        return 'access_denied';
+    }
+
+    if (status === 404) {
+        return 'not_found';
+    }
+
+    if (status === 429) {
+        return 'rate_limited';
+    }
+
+    if (status && status >= 500 && status < 600) {
+        return 'server_error';
+    }
+
+    return 'request_failed';
+}
+
+export async function resolveUploadLink(upload: Upload, signal: AbortSignal): Promise<UploadResolution> {
     signal.throwIfAborted();
 
+    const { id: trackId, playId } = upload;
     let provider = audioProvider();
 
-    while (!provider) {
+    while (!provider && !signal.aborted) {
         await new Promise((resolve) => setTimeout(resolve, 100));
-        signal.throwIfAborted();
         provider = audioProvider();
     }
 
-    const { downloadInfo } = await provider.getFileInfoFromResource({
-        trackId,
-        quality: 'hq',
-        codecs: ['mp3'],
-        transports: ['raw'],
-        pulseSyncUploadSignal: signal,
-    });
-
-    signal.throwIfAborted();
-
-    if (
-        provider !== audioProvider() ||
-        downloadInfo?.transport !== 'raw' ||
-        downloadInfo.codec !== 'mp3' ||
-        downloadInfo.key ||
-        downloadInfo.error ||
-        downloadInfo.pulseSyncReplacement ||
-        (downloadInfo.trackId != null && String(downloadInfo.trackId) !== trackId) ||
-        !Array.isArray(downloadInfo.urls)
-    ) {
-        return undefined;
+    if (!provider || signal.aborted) {
+        return { diagnostic: { active: 'no_provider' } };
     }
 
-    return downloadInfo.urls.find(isUploadLink);
+    const entity = getPlayerInstance()?.state?.queueState?.currentEntity?.value?.entity;
+
+    if (entity?.playId !== playId || !matchesUpload(entity.data?.meta, trackId)) {
+        return { diagnostic: { active: 'track_mismatch' } };
+    }
+
+    let active: ListeningUgcDiagnostic['active'];
+
+    try {
+        const source = readSource(provider.getPreloadedFileInfo?.({ entity }), trackId);
+
+        active = source.status;
+
+        if (source.url) {
+            return { url: source.url, diagnostic: { active } };
+        }
+    } catch {
+        active = 'lookup_error';
+    }
+
+    const timeout = new Promise<undefined>((resolve) => {
+        signal.addEventListener('abort', () => resolve(undefined), { once: true });
+    });
+
+    try {
+        const response = await Promise.race([
+            provider.getFileInfoFromResource({
+                trackId,
+                quality: 'hq',
+                codecs: ['mp3'],
+                transports: ['raw'],
+                pulseSyncUploadSignal: signal,
+            }),
+            timeout,
+        ]);
+
+        signal.throwIfAborted();
+
+        if (provider !== audioProvider()) {
+            return { diagnostic: { active, online: 'provider_changed' } };
+        }
+
+        const source = readSource(response?.downloadInfo, trackId);
+
+        return { url: source.url, diagnostic: { active, online: source.status } };
+    } catch (error) {
+        return { diagnostic: { active, online: signal.aborted ? 'timeout' : requestFailure(error) } };
+    }
 }

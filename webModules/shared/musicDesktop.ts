@@ -13,6 +13,33 @@ export type ListeningUgcLink = {
     requestId: string;
 } & ({ type: 'request'; transport: 'raw' } | { type: 'link'; url: string } | { type: 'unavailable' });
 
+export type ListeningUgcSourceStatus =
+    | 'ok'
+    | 'missing'
+    | 'source_error'
+    | 'replacement'
+    | 'track_mismatch'
+    | 'not_raw'
+    | 'not_mp3'
+    | 'has_key'
+    | 'no_url'
+    | 'invalid_url'
+    | 'local_only';
+
+export type ListeningUgcDiagnostic = {
+    active: ListeningUgcSourceStatus | 'no_provider' | 'lookup_error';
+    online?:
+        | ListeningUgcSourceStatus
+        | 'provider_changed'
+        | 'signing_failed'
+        | 'access_denied'
+        | 'not_found'
+        | 'rate_limited'
+        | 'server_error'
+        | 'request_failed'
+        | 'timeout';
+};
+
 export interface SuggestedListeningTrack {
     trackId: string;
     albumId: string | null;
@@ -157,7 +184,10 @@ export type PulseSyncDesktopBridge = {
         listeningReady?: () => void;
         onListeningFrame?: Subscription<[frame: unknown]>;
         onListeningUgcLink?: Subscription<[link: ListeningUgcLink]>;
-        sendListeningUgcLink?: (link: ListeningUgcLink) => Promise<{ ok: boolean; error?: string }>;
+        sendListeningUgcLink?: (
+            link: ListeningUgcLink,
+            diagnostic?: ListeningUgcDiagnostic,
+        ) => Promise<{ ok: boolean; error?: string }>;
         onListeningTrackSuggestion?: Subscription<[suggestion: unknown]>;
         suggestListeningTrack?: (
             roomId: string,

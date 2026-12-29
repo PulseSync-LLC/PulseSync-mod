@@ -15,6 +15,30 @@ const CHANNELS = {
 };
 const disabled = () => ({ protocolVersion: 1, enabled: false, role: null, roomId: null, epoch: 0, revision: 0, validForMs: 0, target: null, command: null, queue: [] });
 const hello = { protocolVersion: 1, targetConfirmation: true, trackSuggestions: true, ugcLinks: true };
+const uploadStatuses = new Set([
+    'ok',
+    'missing',
+    'source_error',
+    'replacement',
+    'track_mismatch',
+    'not_raw',
+    'not_mp3',
+    'has_key',
+    'no_url',
+    'invalid_url',
+    'local_only',
+    'no_provider',
+    'lookup_error',
+    'provider_changed',
+    'signing_failed',
+    'access_denied',
+    'not_found',
+    'rate_limited',
+    'server_error',
+    'request_failed',
+    'timeout',
+]);
+const uploadStatus = (value) => (uploadStatuses.has(value) ? value : 'unknown');
 const uuid = (id) => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(id);
 
 function ugcLink(value) {
@@ -64,6 +88,7 @@ function bindListeningSocket(manager, socket) {
     socket.on('LISTENING_UGC_LINK', (value) => {
         if (!manager.clientAuthorized || manager.webContents.isDestroyed()) return;
         const link = ugcLink(value);
+        if (link?.type === 'unavailable') manager.logger.info('Listening UGC listener received host_unavailable');
         if (link) manager.webContents.send(CHANNELS.ugcLink, link);
     });
     socket.on('disconnect', () => {
@@ -86,12 +111,17 @@ function registerListeningIpc(registry, manager, window) {
         [CHANNELS.suggest, 'LISTENING_TRACK_SUGGEST'],
         [CHANNELS.ugcLink, 'LISTENING_UGC_LINK'],
     ])
-        registry.handle(channel, async (event, value) => {
+        registry.handle(channel, async (event, value, diagnostic) => {
             if (!trusted(event) || !manager.socket?.connected || !manager.clientAuthorized) return { ok: false, error: 'UNAVAILABLE' };
             if (!uuid(value?.roomId)) return { ok: false, error: 'INVALID_PAYLOAD' };
             try {
                 const payload = message === 'LISTENING_UGC_LINK' ? ugcLink(value) : { roomId: value.roomId };
                 if (!payload) return { ok: false, error: 'INVALID_PAYLOAD' };
+                if (message === 'LISTENING_UGC_LINK' && payload.type !== 'request') {
+                    const active = uploadStatus(diagnostic?.active);
+                    const online = diagnostic?.online === undefined ? 'skipped' : uploadStatus(diagnostic.online);
+                    manager.logger.info(`Listening UGC host ${payload.type} active=${active} online=${online}`);
+                }
                 if (message === 'LISTENING_MEMBER') {
                     if (
                         typeof value.userId !== 'string' ||
