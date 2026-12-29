@@ -1,4 +1,3 @@
-import { showModal, clearAddonModals } from '../nativeModals';
 import { applyListeningFrame, targetPositionTolerance } from './ynison';
 import {
     lockListeningControls,
@@ -8,9 +7,11 @@ import {
     currentLocalTrack,
     getYnison,
 } from './nativeYnison';
-import { parseFrame } from './protocol';
+import { isUgcTrack, parseFrame } from './protocol';
 import { ListeningRoomPanel } from './roomPanel';
 import { installTrackSuggestions } from './trackSuggestions';
+import { installUgc } from './ugc';
+import { localPlaybackStatus, pauseForUpload } from './ugcAudio';
 import type { ListeningFrame } from './protocol';
 import type { ListeningSynchronization } from './nativeYnison';
 
@@ -38,9 +39,10 @@ export function installListeningRuntime(): void {
     let intent = '';
     let scheduled = false;
     let disposed = false;
-    const trackSuggestions = installTrackSuggestions(desktop, () =>
-        !disposed && latest && performance.now() - receivedAt < latest.validForMs ? latest : null,
-    );
+    const currentFrame = () =>
+        !disposed && latest && performance.now() - receivedAt < latest.validForMs ? latest : null;
+    const trackSuggestions = installTrackSuggestions(desktop, currentFrame);
+    const ugc = installUgc(desktop, currentFrame, () => scheduleProcess());
     const listeningWindow = window as Window & { pulseSyncListeningRole?: ListeningFrame['role'] };
     const publishRole = (frame: ListeningFrame | null) => {
         const role = frame?.enabled && frame.roomId ? frame.role : null;
@@ -53,17 +55,18 @@ export function installListeningRuntime(): void {
         window.dispatchEvent(new Event('pulsesync:listening-role-change'));
     };
     let warnedLocalTrack: string | null = null;
+    let waitingForUpload: { id: string; since: number } | null = null;
     let lastSource: ReturnType<typeof readListeningSource> = null;
     let lastSourceAt = 0;
-    let localModalOpen = false;
     const commands = new Set<string>();
     const disable = () => {
         latest = null;
+        ugc.reset();
         trackSuggestions.sync();
         intent = '';
         lastSource = null;
         warnedLocalTrack = null;
-        clearAddonModals('pulsesync-listening');
+        waitingForUpload = null;
         roomPanel.close();
         publishRole(null);
         generation++;
@@ -96,6 +99,10 @@ export function installListeningRuntime(): void {
             desktop.openListeningRoom?.();
         },
         resume: resumePlayback,
+        toggleUgc: () => {
+            roomPanel.close();
+            ugc.toggle();
+        },
         member: async (roomId, userId, action) =>
             desktop.changeListeningMember?.(roomId, userId, action) ?? { ok: false },
     });
@@ -124,6 +131,7 @@ export function installListeningRuntime(): void {
         }
 
         leavingRoomId = roomId;
+        ugc.reset();
         updateButton(true);
         void desktop
             .leaveListeningRoom(roomId)
@@ -148,7 +156,7 @@ export function installListeningRuntime(): void {
             });
     };
     const updateButton = (force = false) => {
-        roomPanel.sync(latest?.roomId ?? null, leavingRoomId !== null, reason === 'device_taken_over');
+        roomPanel.sync(latest?.roomId ?? null, leavingRoomId !== null, reason === 'device_taken_over', ugc.action);
 
         if (!force && performance.now() - buttonAt < 1000) {
             return;
@@ -199,6 +207,7 @@ export function installListeningRuntime(): void {
             frame.roomId,
             frame.epoch,
             frame.role,
+            frame.ugc?.streamId,
             frame.queue,
             frame.repeatMode,
             frame.shuffle,
@@ -209,6 +218,11 @@ export function installListeningRuntime(): void {
             frame.target?.confirmationId,
         ]);
         const now = performance.now();
+
+        if (!frame.ugc || (latest && now - receivedAt >= latest.validForMs)) {
+            ugc.reset();
+        }
+
         const expected = latest?.target
             ? latest.target.positionMs +
               (latest.target.status === 'playing' ? (now - receivedAt) * latest.target.playbackRate : 0)
@@ -279,54 +293,68 @@ export function installListeningRuntime(): void {
         lockListeningControls(
             frame.role === 'listener' && reason !== 'device_taken_over' ? receivedAt + frame.validForMs : 0,
         );
-        updateButton();
 
         if (!frame.roomId) {
+            ugc.reset();
+            updateButton();
+
             return;
         }
 
         const snapshot = getYnison()?.getLocalPlaybackSnapshot?.();
         const localTrack = frame.role === 'host' && frame.roomId ? currentLocalTrack(snapshot) : null;
+        const marked = frame.queue.some((item) => isUgcTrack(item.trackId));
+        const receiving = frame.role === 'listener' && marked;
+        const uploadSource = leavingRoomId === frame.roomId ? null : ugc.sync(frame, snapshot, receivedAt);
+        const pendingUpload = localTrack && snapshot?.localTrackId && frame.ugc && !ugc.hasUpload;
 
-        if (!localTrack) {
+        if (!pendingUpload || snapshot.playbackStatus !== 'playing') {
+            waitingForUpload = null;
+        } else if (waitingForUpload?.id !== localTrack) {
+            waitingForUpload = { id: localTrack, since: performance.now() };
+        }
+
+        const unavailable =
+            localTrack &&
+            !ugc.hasUpload &&
+            (!pendingUpload || (waitingForUpload && performance.now() - waitingForUpload.since >= 2000));
+
+        updateButton();
+
+        if (!unavailable) {
             warnedLocalTrack = null;
-        }
-
-        if (localTrack && warnedLocalTrack !== localTrack && !localModalOpen) {
+        } else if (warnedLocalTrack !== localTrack && leavingRoomId !== frame.roomId) {
             warnedLocalTrack = localTrack;
-            localModalOpen = true;
-            void showModal(
-                'alert',
-                {
-                    title: 'Локальный трек недоступен участникам',
-                    message:
-                        'Этот трек загружен локально и доступен только вам. Его нельзя включить для совместного прослушивания. Выберите трек из каталога Яндекс Музыки.',
-                    confirmLabel: 'Понятно',
-                },
-                'pulsesync-listening',
-            )
-                .catch(() => {
-                    warnedLocalTrack = null;
-                })
-                .finally(() => {
-                    localModalOpen = false;
-                });
+            void window.pulsesyncApi
+                ?.showToast(
+                    'Не удалось поделиться локальным треком. Проверьте подключение и версии PulseSync и мода.',
+                    {},
+                    'pulsesync-listening',
+                )
+                .catch(() => undefined);
         }
 
-        const source = localTrack
-            ? {
-                  capturedAtMs: Date.now(),
-                  items: [],
-                  currentIndex: 0,
-                  status: 'buffering' as const,
-                  positionMs: 0,
-                  durationMs: null,
-                  playbackRate: 1,
-                  reason: 'track_unavailable' as const,
-                  synchronization: null,
-                  confirmedTargetId: null,
-              }
-            : readListeningSource(reason, snapshot, synchronization, confirmedTargetId);
+        const nativeSource =
+            !uploadSource && !localTrack
+                ? readListeningSource(reason, snapshot, synchronization, confirmedTargetId)
+                : null;
+        const source =
+            uploadSource ??
+            nativeSource ??
+            (localTrack || (frame.role === 'host' && marked)
+                ? {
+                      capturedAtMs: Date.now(),
+                      items: [],
+                      currentIndex: 0,
+                      status: 'buffering' as const,
+                      positionMs: 0,
+                      durationMs: null,
+                      playbackRate: 1,
+                      reason: 'track_unavailable' as const,
+                      synchronization: null,
+                      confirmedTargetId: null,
+                  }
+                : null);
 
         if (source && frame.roomId) {
             const now = performance.now();
@@ -341,6 +369,8 @@ export function installListeningRuntime(): void {
                 ('shuffle' in source && lastSource.shuffle !== source.shuffle) ||
                 lastSource.playbackRate !== source.playbackRate ||
                 lastSource.durationMs !== source.durationMs ||
+                JSON.stringify('ugc' in lastSource ? lastSource.ugc : null) !==
+                    JSON.stringify('ugc' in source ? source.ugc : null) ||
                 JSON.stringify(lastSource.items) !== JSON.stringify(source.items) ||
                 Math.abs(
                     source.positionMs -
@@ -357,14 +387,20 @@ export function installListeningRuntime(): void {
                 };
                 lastSourceAt = now;
             }
+
+            if (receiving && uploadSource) {
+                ugc.sendRequest();
+            }
         }
 
         if (
             busy ||
             performance.now() < retryAt ||
             reason === 'device_taken_over' ||
-            localTrack ||
-            (!frame.target &&
+            (localTrack && !uploadSource && !marked) ||
+            (receiving && localPlaybackStatus(snapshot) !== 'playing') ||
+            (!receiving &&
+                !frame.target &&
                 frame.role === 'listener' &&
                 (!snapshot?.playerState || snapshot.playerState.status.paused)) ||
             (!frame.target && !frame.command && frame.role !== 'listener')
@@ -383,7 +419,15 @@ export function installListeningRuntime(): void {
         const targetId = frame.target?.confirmationId ?? null;
 
         busy = true;
-        void applyListeningFrame(frame, capturedAt, current, snapshot, targetId !== confirmedTargetId)
+
+        const uploadCommand = frame.role === 'host' && (marked || Boolean(uploadSource));
+        const applying = receiving
+            ? pauseForUpload(current)
+            : uploadCommand
+              ? ugc.applyCommand(frame, current)
+              : applyListeningFrame(frame, capturedAt, current, snapshot, targetId !== confirmedTargetId);
+
+        void applying
             .then(() => {
                 if (!current()) {
                     return;
@@ -400,13 +444,17 @@ export function installListeningRuntime(): void {
                         commands.delete(commands.values().next().value!);
                     }
 
-                    const actual = readListeningSource(null);
+                    const actual = uploadCommand ? ugc.hostSource() : readListeningSource(null);
 
                     if (actual) {
                         desktop.reportListeningSource?.(actual);
                     }
 
-                    desktop.reportListeningApplied?.({ commandId: frame.command.commandId, ok: true, source: actual });
+                    desktop.reportListeningApplied?.({
+                        commandId: frame.command.commandId,
+                        ok: !uploadCommand || Boolean(actual),
+                        source: actual,
+                    });
                 }
             })
             .catch((error: unknown) => {
@@ -464,6 +512,7 @@ export function installListeningRuntime(): void {
             unsubscribe();
             disable();
             trackSuggestions.dispose();
+            ugc.dispose();
         },
         { once: true },
     );

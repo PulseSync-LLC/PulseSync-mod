@@ -10,10 +10,44 @@ const CHANNELS = {
     member: 'pulsesync:listening:member',
     suggest: 'pulsesync:listening:suggest',
     suggestion: 'pulsesync:listening:suggestion',
+    ugcLink: 'pulsesync:listening:ugc-link',
     frame: 'pulsesync:listening:frame',
 };
 const disabled = () => ({ protocolVersion: 1, enabled: false, role: null, roomId: null, epoch: 0, revision: 0, validForMs: 0, target: null, command: null, queue: [] });
-const hello = { protocolVersion: 1, targetConfirmation: true, trackSuggestions: true };
+const hello = { protocolVersion: 1, targetConfirmation: true, trackSuggestions: true, ugcLinks: true };
+const uuid = (id) => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(id);
+
+function ugcLink(value) {
+    const { roomId, epoch, streamId, peerId, requestId, type, transport, url } = value ?? {};
+    if (
+        !uuid(roomId) ||
+        !uuid(streamId) ||
+        !uuid(requestId) ||
+        !Number.isSafeInteger(epoch) ||
+        epoch < 1 ||
+        typeof peerId !== 'string' ||
+        !peerId ||
+        peerId.length > 128 ||
+        peerId.trim() !== peerId ||
+        Object.keys(value).length !== (type === 'unavailable' ? 6 : 7)
+    )
+        return null;
+    const base = { roomId, epoch, streamId, peerId, requestId, type };
+    if (type === 'request' && transport === 'raw') return { ...base, transport };
+    if (type === 'link' && typeof url === 'string' && url.length <= 4096 && url.startsWith('https://')) return { ...base, url };
+    return type === 'unavailable' ? base : null;
+}
+
+function sendLive(socket, message, value, acknowledge = false) {
+    const buffered = socket.sendBuffer?.length ?? 0;
+    const result = acknowledge ? socket.timeout(5000).emitWithAck(message, value) : socket.emit(message, value);
+    if (socket.sendBuffer?.length > buffered) {
+        socket.sendBuffer.splice(buffered, 1);
+        if (acknowledge) void result.catch(() => {});
+        return null;
+    }
+    return result;
+}
 
 function bindListeningSocket(manager, socket) {
     socket.on('connect', () => {
@@ -27,12 +61,18 @@ function bindListeningSocket(manager, socket) {
         if (!manager.clientAuthorized || !suggestion || JSON.stringify(suggestion).length > 2048) return;
         if (!manager.webContents.isDestroyed()) manager.webContents.send(CHANNELS.suggestion, suggestion);
     });
+    socket.on('LISTENING_UGC_LINK', (value) => {
+        if (!manager.clientAuthorized || manager.webContents.isDestroyed()) return;
+        const link = ugcLink(value);
+        if (link) manager.webContents.send(CHANNELS.ugcLink, link);
+    });
     socket.on('disconnect', () => {
         if (!manager.webContents.isDestroyed()) manager.webContents.send(CHANNELS.frame, disabled());
     });
 }
 
 function registerListeningIpc(registry, manager, window) {
+    let upload = null;
     const trusted = (event) => !window.isDestroyed() && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame;
     registry.on(CHANNELS.ready, (event) => {
         if (!trusted(event)) return;
@@ -44,13 +84,14 @@ function registerListeningIpc(registry, manager, window) {
         [CHANNELS.room, 'LISTENING_ROOM'],
         [CHANNELS.member, 'LISTENING_MEMBER'],
         [CHANNELS.suggest, 'LISTENING_TRACK_SUGGEST'],
+        [CHANNELS.ugcLink, 'LISTENING_UGC_LINK'],
     ])
         registry.handle(channel, async (event, value) => {
             if (!trusted(event) || !manager.socket?.connected || !manager.clientAuthorized) return { ok: false, error: 'UNAVAILABLE' };
-            if (typeof value?.roomId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.roomId))
-                return { ok: false, error: 'INVALID_PAYLOAD' };
+            if (!uuid(value?.roomId)) return { ok: false, error: 'INVALID_PAYLOAD' };
             try {
-                const payload = { roomId: value.roomId };
+                const payload = message === 'LISTENING_UGC_LINK' ? ugcLink(value) : { roomId: value.roomId };
+                if (!payload) return { ok: false, error: 'INVALID_PAYLOAD' };
                 if (message === 'LISTENING_MEMBER') {
                     if (
                         typeof value.userId !== 'string' ||
@@ -79,7 +120,10 @@ function registerListeningIpc(registry, manager, window) {
                     payload.epoch = epoch;
                     payload.track = { trackId: track.trackId, albumId: track.albumId, title: track.title };
                 }
-                const result = await manager.socket.volatile.timeout(15000).emitWithAck(message, payload);
+                const result =
+                    message === 'LISTENING_UGC_LINK'
+                        ? await sendLive(manager.socket, message, payload, true)
+                        : await manager.socket.volatile.timeout(15000).emitWithAck(message, payload);
                 return typeof result?.ok === 'boolean' && JSON.stringify(result).length <= 16384 ? result : { ok: false, error: 'UNAVAILABLE' };
             } catch {
                 return { ok: false, error: 'UNAVAILABLE' };
@@ -94,8 +138,17 @@ function registerListeningIpc(registry, manager, window) {
             if (!trusted(event) || !manager.socket?.connected || !manager.clientAuthorized) return;
             try {
                 if (JSON.stringify(value ?? null).length > 16384) return;
-                if (message === 'LISTENING_SOURCE') manager.socket.volatile.emit(message, value);
-                else manager.socket.emit(message, value);
+                const socket = manager.socket;
+                if (message !== 'LISTENING_SOURCE') {
+                    socket.emit(message, value);
+                    return;
+                }
+                const next = value?.ugc ? JSON.stringify([value.ugc, value.items?.[0]?.trackId, value.reason]) : null;
+                if (next === upload) {
+                    socket.volatile.emit(message, value);
+                    return;
+                }
+                if (sendLive(socket, message, value)) upload = next;
             } catch {
                 /* Non-serializable player data never crosses the desktop bridge. */
             }

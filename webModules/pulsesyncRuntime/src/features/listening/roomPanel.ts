@@ -5,6 +5,7 @@ type Options = {
     leave: () => void;
     openClient: () => void;
     resume: () => void;
+    toggleUgc: () => void;
     member: (roomId: string, userId: string, action: 'transfer' | 'kick') => Promise<{ ok: boolean; error?: string }>;
 };
 
@@ -15,6 +16,8 @@ export type ListeningPanelSnapshot = {
     loading: boolean;
     busy: boolean;
     remote: boolean;
+    ugcAction: string | null;
+    toggleUgc: () => void;
     error: string | null;
     close: () => void;
     leave: () => void;
@@ -73,6 +76,7 @@ export class ListeningRoomPanel {
     private pending = false;
     private busy = false;
     private remote = false;
+    private ugcAction: string | null = null;
     private memberBusy = false;
     private readonly options: Options;
 
@@ -93,6 +97,8 @@ export class ListeningRoomPanel {
             loading: Boolean(roomId),
             busy: this.busy,
             remote: this.remote,
+            ugcAction: this.ugcAction,
+            toggleUgc: this.options.toggleUgc,
             error: null,
             close: () => this.close(),
             leave: this.options.leave,
@@ -107,9 +113,10 @@ export class ListeningRoomPanel {
         }
     }
 
-    sync(roomId: string | null, busy: boolean, remote: boolean): void {
+    sync(roomId: string | null, busy: boolean, remote: boolean, ugcAction: string | null): void {
         this.busy = busy;
         this.remote = remote;
+        this.ugcAction = ugcAction;
 
         if (!snapshot) {
             return;
@@ -123,8 +130,8 @@ export class ListeningRoomPanel {
 
         const combinedBusy = busy || this.memberBusy;
 
-        if (snapshot.busy !== combinedBusy || snapshot.remote !== remote) {
-            publish({ ...snapshot, busy: combinedBusy, remote });
+        if (snapshot.busy !== combinedBusy || snapshot.remote !== remote || snapshot.ugcAction !== ugcAction) {
+            publish({ ...snapshot, busy: combinedBusy, remote, ugcAction });
         }
     }
 

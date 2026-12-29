@@ -5,6 +5,14 @@ type Cleanup = () => void;
 type Subscription<Args extends unknown[]> = (listener: (...args: Args) => void) => Cleanup;
 type Snapshot = Record<string, unknown>;
 
+export type ListeningUgcLink = {
+    roomId: string;
+    epoch: number;
+    streamId: string;
+    peerId: string;
+    requestId: string;
+} & ({ type: 'request'; transport: 'raw' } | { type: 'link'; url: string } | { type: 'unavailable' });
+
 export interface SuggestedListeningTrack {
     trackId: string;
     albumId: string | null;
@@ -148,6 +156,8 @@ export type PulseSyncDesktopBridge = {
     player: {
         listeningReady?: () => void;
         onListeningFrame?: Subscription<[frame: unknown]>;
+        onListeningUgcLink?: Subscription<[link: ListeningUgcLink]>;
+        sendListeningUgcLink?: (link: ListeningUgcLink) => Promise<{ ok: boolean; error?: string }>;
         onListeningTrackSuggestion?: Subscription<[suggestion: unknown]>;
         suggestListeningTrack?: (
             roomId: string,

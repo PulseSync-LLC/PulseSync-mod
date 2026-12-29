@@ -15,6 +15,7 @@ export interface ListeningFrame {
     canLeave?: boolean;
     roomPanel?: boolean;
     trackSuggestions?: boolean;
+    ugc?: { hostUserId: string; listenerIds: string[]; streamId: string | null };
     role: 'host' | 'listener' | null;
     roomId: string | null;
     epoch: number;
@@ -49,6 +50,22 @@ const item = (value: unknown) => {
     return uuid(data.itemId) && catalog(data.trackId) && (data.albumId === null || catalog(data.albumId));
 };
 const rate = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0.5 && value <= 2;
+const userId = (id: unknown) => typeof id === 'string' && id.length > 0 && id.length <= 128 && id.trim() === id;
+
+export const isUgcTrack = (trackId: string) => trackId.startsWith('ugc-') && uuid(trackId.slice(4));
+
+function validUgc(value: unknown): boolean {
+    const { hostUserId, listenerIds, streamId } = record(value);
+
+    return (
+        userId(hostUserId) &&
+        Array.isArray(listenerIds) &&
+        listenerIds.length <= 9 &&
+        listenerIds.every(userId) &&
+        new Set([hostUserId, ...listenerIds]).size === listenerIds.length + 1 &&
+        (streamId === null || uuid(streamId))
+    );
+}
 
 export function parseFrame(value: unknown): ListeningFrame | null {
     const frame = record(value),
@@ -73,6 +90,7 @@ export function parseFrame(value: unknown): ListeningFrame | null {
         (frame.canLeave !== undefined && typeof frame.canLeave !== 'boolean') ||
         (frame.roomPanel !== undefined && typeof frame.roomPanel !== 'boolean') ||
         (frame.trackSuggestions !== undefined && typeof frame.trackSuggestions !== 'boolean') ||
+        (frame.ugc !== undefined && !validUgc(frame.ugc)) ||
         !['host', 'listener', null].includes(frame.role) ||
         !(frame.roomId === null || uuid(frame.roomId)) ||
         !integer(frame.epoch) ||

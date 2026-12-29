@@ -15345,19 +15345,15 @@
                 // for PulseSync: END exclude replacement tracks from native preloaded file lookup
                 async getFileInfoFromResourceRequest(e) {
                     let { tsInSeconds: t, trackId: a, quality: r, codecs: i, transports: s, sign: n, fromPromoLanding: o } = e;
+                    // for PulseSync: BEGIN request online file info for a shared upload
+                    const params = { tsInSeconds: t, trackId: a, quality: r, codecs: i, transports: s, sign: n, fromPromoLanding: o };
+                    const options = e.pulseSyncUploadSignal ? { signal: e.pulseSyncUploadSignal, pulseSyncSharedUpload: true } : undefined;
                     if (this.variables.isResourcesFileInfoEnabled && this.resourcesFileInfoResource) {
-                        let e = await this.resourcesFileInfoResource.getFileInfo({
-                            tsInSeconds: t,
-                            trackId: a,
-                            quality: r,
-                            codecs: i,
-                            transports: s,
-                            sign: n,
-                            fromPromoLanding: o,
-                        });
+                        let e = await this.resourcesFileInfoResource.getFileInfo(params, options);
                         return { downloadInfo: e.fileInfo, responseTime: e.responseTime, url: e.url };
                     }
-                    let l = await this.resource.getFileInfo({ tsInSeconds: t, trackId: a, quality: r, codecs: i, transports: s, sign: n, fromPromoLanding: o });
+                    let l = await this.resource.getFileInfo(params, options);
+                    // for PulseSync: END request online file info for a shared upload
                     return { downloadInfo: l.downloadInfo, responseTime: l.responseTime, url: l.url };
                 }
                 async getFileInfoFromResource(e) {
@@ -15385,6 +15381,9 @@
                             transports: i,
                             sign: l,
                             fromPromoLanding: this.variables.fromPromoLanding,
+                            // for PulseSync: BEGIN pass shared upload cancellation to the music resource
+                            pulseSyncUploadSignal: e.pulseSyncUploadSignal,
+                            // for PulseSync: END pass shared upload cancellation to the music resource
                         });
                     } catch (e) {
                         throw new a7('Error in get-file-info request', { code: y.E_GET_MEDIA_SRC, cause: e, data: { trackId: t, quality: a, codecs: n } });

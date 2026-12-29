@@ -77,6 +77,8 @@ const createPulseSyncDesktopBridge = (subscribe) => ({
     player: {
         listeningReady: () => ipcRenderer.send('pulsesync:listening:ready'),
         onListeningFrame: (listener) => subscribe('pulsesync:listening:frame', listener),
+        onListeningUgcLink: (listener) => subscribe('pulsesync:listening:ugc-link', listener),
+        sendListeningUgcLink: (link) => ipcRenderer.invoke('pulsesync:listening:ugc-link', link),
         onListeningTrackSuggestion: (listener) => subscribe('pulsesync:listening:suggestion', listener),
         suggestListeningTrack: (roomId, epoch, track) => ipcRenderer.invoke('pulsesync:listening:suggest', { roomId, epoch, track }),
         reportListeningSource: (source) => ipcRenderer.send('pulsesync:listening:source', source),

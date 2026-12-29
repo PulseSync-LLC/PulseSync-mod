@@ -581,6 +581,9 @@
                                     'div',
                                     { style: { display: 'flex', flexDirection: 'column', paddingTop: 'var(--ym-spacer-size-xxs)' } },
                                     state.remote ? action('Продолжить на этом устройстве', 'play', state.resume, state.busy) : null,
+                                    // for PulseSync: BEGIN control private upload streaming in the room
+                                    state.ugcAction ? action(state.ugcAction, 'twoUsers', state.toggleUgc, state.busy) : null,
+                                    // for PulseSync: END control private upload streaming in the room
                                     action('Открыть в PulseSync', 'link', state.openClient),
                                     state.roomId
                                         ? h(

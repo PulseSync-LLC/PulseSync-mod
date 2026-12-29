@@ -41,6 +41,7 @@ export interface YnisonLocalSnapshot {
     playbackStatus: string;
     localTrackId?: string | null;
     localTrackIds?: string[];
+    status?: YnisonPlayerState['status'];
     playerState?: YnisonPlayerState;
 }
 export interface YnisonController {

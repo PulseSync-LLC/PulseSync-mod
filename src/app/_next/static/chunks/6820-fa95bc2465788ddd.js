@@ -2741,6 +2741,9 @@
             }
             class ec extends er.v {
                 async getFileInfo(t, e) {
+                    // for PulseSync: BEGIN shared uploads need an online source instead of a device blob
+                    if (e?.pulseSyncSharedUpload) return super.getFileInfo(t, e);
+                    // for PulseSync: END shared uploads need an online source instead of a device blob
                     return this.localFileInfoProvider.getFileInfo(
                         t,
                         async () => super.getFileInfo(t, e),
@@ -2763,6 +2766,9 @@
             var el = r(85772);
             class eu extends el.K {
                 async getFileInfo(t, e) {
+                    // for PulseSync: BEGIN use online resource file info for shared uploads
+                    if (e?.pulseSyncSharedUpload) return super.getFileInfo(t, e);
+                    // for PulseSync: END use online resource file info for shared uploads
                     return this.localFileInfoProvider.getFileInfo(
                         t,
                         async () => super.getFileInfo(t, e),
