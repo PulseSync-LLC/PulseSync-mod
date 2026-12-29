@@ -979,44 +979,32 @@
 }
 /* for PulseSync: BEGIN wide player-bar and legacy wave-player grid layouts */
 @media only screen and (min-width: 768px) {
-    .modSettings_showOldPlayerBarOnNewWave.DefaultLayout_rootNewVibe__MSDOn {
-        grid-template:
-            'navbar content' minmax(0, calc(100% - var(--player-bar-height) - var(--ym-spacer-size-m)))
-            'navbar playerbar' auto / auto 1fr;
-        padding-block-end: var(--ym-spacer-size-m);
-    }
-    .modSettings_showOldPlayerBarOnNewWave.DefaultLayout_rootNewVibe_withBarBelow__82_qG {
-        grid-template:
-            'navbar content' minmax(0, calc(100% - var(--player-bar-height) - var(--bar-below-height) - var(--ym-spacer-size-m) * 2))
-            'navbar playerbar' auto
-            'navbar barBelow' auto / auto 1fr;
-    }
-    .modSettings_alwaysWideBar.DefaultLayout_root__7J0wo,
-    .modSettings_alwaysWideBar.modSettings_showOldPlayerBarOnNewWave.DefaultLayout_rootNewVibe__MSDOn {
+    .modSettings_alwaysWideBar.DefaultLayout_root__7J0wo {
         grid-template:
             'navbar content' minmax(0, calc(100% - var(--player-bar-height) - var(--ym-spacer-size-m)))
             'playerbar playerbar' auto
             'barBelow barBelow' auto / auto 1fr;
     }
-    .modSettings_alwaysWideBar.DefaultLayout_root_withBarBelow__jPsaV,
-    .modSettings_alwaysWideBar.modSettings_showOldPlayerBarOnNewWave.DefaultLayout_rootNewVibe_withBarBelow__82_qG {
+    .modSettings_alwaysWideBar.DefaultLayout_root_withBarBelow__jPsaV {
         grid-template:
             'navbar content' minmax(0, calc(100% - var(--player-bar-height) - var(--bar-below-height) - var(--ym-spacer-size-m) * 2))
+            'playerbar playerbar' auto
+            'barBelow barBelow' auto / auto 1fr;
+    }
+    .modSettings_showOldPlayerBarOnNewWave.DefaultLayout_rootNewVibe__MSDOn {
+        /* A flexible content row keeps the spanning sidebar from stretching the player row. */
+        grid-template:
+            'navbar content' minmax(0, 1fr)
             'playerbar playerbar' auto
             'barBelow barBelow' auto / auto 1fr;
     }
 }
-@media only screen and (min-width: 768px) and (max-width: 1080px) {
-    .modSettings_showOldPlayerBarOnNewWave.DefaultLayout_rootNewVibe__MSDOn {
-        grid-template:
-            'navbar content' minmax(0, calc(100% - var(--player-bar-height) - var(--ym-spacer-size-m)))
-            'playerbar playerbar' auto / auto 1fr;
-    }
-    .modSettings_showOldPlayerBarOnNewWave.DefaultLayout_rootNewVibe_withBarBelow__82_qG {
-        grid-template:
-            'navbar content' minmax(0, calc(100% - var(--player-bar-height) - var(--bar-below-height) - var(--ym-spacer-size-m) * 2))
-            'playerbar playerbar' auto
-            'barBelow barBelow' auto / auto 1fr;
+@media only screen and (width > 1080px) {
+    .modSettings_showOldPlayerBarOnNewWave.DefaultLayout_rootNewVibe__MSDOn:not(.modSettings_alwaysWideBar) {
+        grid-template-areas:
+            'navbar content'
+            'navbar playerbar'
+            'navbar barBelow';
     }
 }
 @media only screen and (max-width: 767.98px) {
