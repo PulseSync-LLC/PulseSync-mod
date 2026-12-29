@@ -3,7 +3,7 @@ const { wrapTaskDefinitions } = require('../utils/listrOutput.js');
 
 module.exports = {
     name: 'clearCaches',
-    description: 'очищает кешированные сборки веб- и нативных модулей',
+    description: 'очищает кеш Oxc и сборки веб- и нативных модулей',
     order: 90,
     usage: 'clearCaches',
     flags: [],

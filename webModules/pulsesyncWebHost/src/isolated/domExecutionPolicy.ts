@@ -112,8 +112,7 @@ function hardenSetter(
         configurable: false,
         set(value: unknown) {
             guard(value)
-
-            return Reflect.apply(descriptor.set!, this, [value])
+            Reflect.apply(descriptor.set!, this, [value])
         },
     })
 }

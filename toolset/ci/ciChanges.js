@@ -43,11 +43,16 @@ function main() {
     const paths = changedPaths(process.env.CI_BASE);
     const affects = (pattern) => paths === null || paths.some((file) => pattern.test(file));
     const pullRequest = process.env.GITHUB_EVENT_NAME === 'pull_request';
-    const webShared = affects(/^(?:webModules\/scripts\/|\.ox(?:lint|fmt)rc\.json$)/);
+    const webShared = affects(/^(?:webModules\/scripts\/|(?:webModules\/)?\.yarnrc\.yml$|\.ox(?:lint|fmt)rc\.json$)/);
+    const sharedContracts = affects(/^webModules\/shared\//);
     const settings = affects(/^webModules\/pulsesyncSettings\//);
     const hostDependencies = settings || affects(/^webModules\/pulsesyncRuntime\//);
     const web = WEB_MODULES.filter(
-        (module) => webShared || (hostDependencies && module === 'pulsesyncWebHost') || paths.some((file) => file.startsWith(`webModules/${module}/`)),
+        (module) =>
+            webShared ||
+            (sharedContracts && module !== 'miniplayer') ||
+            (hostDependencies && module === 'pulsesyncWebHost') ||
+            paths.some((file) => file.startsWith(`webModules/${module}/`)),
     );
     const nativeShared = affects(/^native\/build-rust\.js$/);
     const native = NATIVE_MODULES.filter((module) => nativeShared || paths.some((file) => file.startsWith(`native/${module}/`)));

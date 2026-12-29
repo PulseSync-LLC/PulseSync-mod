@@ -8,7 +8,6 @@ async function createRuntime() {
     const semver = require('semver');
     const crypto = require('crypto');
     const plist = await import('plist');
-    const { minify } = require('terser');
     const axios = require('axios');
     const yaml = require('js-yaml');
     const sevenZip = require('7zip-min');
@@ -72,7 +71,6 @@ async function createRuntime() {
             semver,
             crypto,
             plist,
-            minify,
             axios,
             yaml,
             sevenZip,

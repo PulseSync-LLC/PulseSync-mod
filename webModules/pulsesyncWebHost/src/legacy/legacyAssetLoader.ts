@@ -125,6 +125,7 @@ async function applyScript(asset: LegacyScriptAsset) {
     const script = document.createElement('script')
 
     script.id = id
+    script.nonce = document.querySelector<HTMLScriptElement>('script[data-csp-hash][nonce]')?.nonce ?? ''
     script.textContent = code
 
     if (asset.kind === 'theme') {

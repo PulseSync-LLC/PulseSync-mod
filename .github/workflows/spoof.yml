@@ -46,7 +46,7 @@ jobs:
             - name: Set up Node.js
               uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
-                  node-version: 22
+                  node-version: 24
 
             - name: Prepare source branch
               id: source
@@ -108,7 +108,7 @@ jobs:
                   fetch-depth: 0
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
-                  node-version: 22
+                  node-version: 24
             - name: Preserve dev history and pending notes
               id: sync
               env:
@@ -133,7 +133,7 @@ jobs:
 
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
-                  node-version: 22
+                  node-version: 24
 
             - name: Install dependencies
               shell: pwsh

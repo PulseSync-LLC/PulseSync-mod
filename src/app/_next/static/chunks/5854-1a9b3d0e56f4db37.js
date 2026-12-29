@@ -149,7 +149,9 @@ ${n()}}
                     throw Error('tapPromise is not supported on a SyncWaterfallHook');
                 };
             function c(t) {
-                return (i.setup(this, t), i.create(t));
+                // for PulseSync: BEGIN dispatch waterfall hooks without dynamic compilation
+                return i.createSeries(t, true);
+                // for PulseSync: END dispatch waterfall hooks without dynamic compilation
             }
             function h(t = [], e) {
                 if (t.length < 1) throw Error('Waterfall hooks must have at least one argument');
@@ -242,7 +244,9 @@ ${n()}}
                     throw Error('tapPromise is not supported on a SyncHook');
                 };
             function c(t) {
-                return (i.setup(this, t), i.create(t));
+                // for PulseSync: BEGIN dispatch synchronous hooks without dynamic compilation
+                return i.createSeries(t);
+                // for PulseSync: END dispatch synchronous hooks without dynamic compilation
             }
             function h(t = [], e) {
                 let r = new n(t, e);
@@ -839,7 +843,9 @@ ${n()}}
             }
             let i = new s();
             function a(t) {
-                return (i.setup(this, t), i.create(t));
+                // for PulseSync: BEGIN dispatch asynchronous hooks without dynamic compilation
+                return i.createSeries(t);
+                // for PulseSync: END dispatch asynchronous hooks without dynamic compilation
             }
             function l(t = [], e) {
                 let r = new n(t, e);
@@ -1225,6 +1231,61 @@ ${n()}}
                 constructor(t) {
                     ((this.config = t), (this.options = void 0), (this._args = void 0));
                 }
+                // for PulseSync: BEGIN run Tapable series hooks under the renderer CSP
+                createSeries(options, waterfall = false) {
+                    // Tapable sorts and invalidates these on registration. Keep in-flight calls on their original snapshot.
+                    const taps = options.taps.slice();
+                    const interceptors = options.interceptors.slice();
+                    const invoke = (values) => {
+                        const args = options.args.map((_, index) => values[index]);
+                        const context = {};
+                        const notify = (event, ...params) => {
+                            for (const interceptor of interceptors) {
+                                if (interceptor.context && (event === 'call' || event === 'tap')) interceptor[event]?.(context, ...params);
+                                else interceptor[event]?.(...params);
+                            }
+                        };
+                        let index = 0;
+                        const next = () => {
+                            while (index < taps.length) {
+                                const tap = taps[index++];
+                                notify('tap', tap);
+                                const { fn } = tap;
+                                const input = tap.context ? [context, ...args] : args;
+                                if (tap.type === 'async') {
+                                    return new Promise((resolve, reject) => fn(...input, (error) => (error ? reject(error) : resolve()))).then(next);
+                                }
+                                if (tap.type === 'promise') return fn(...input).then(next);
+                                const result = fn(...input);
+                                if (waterfall && result !== undefined) args[0] = result;
+                            }
+                            if (waterfall) {
+                                notify('result', args[0]);
+                                return args[0];
+                            }
+                            notify('done');
+                        };
+                        const fail = (error) => {
+                            notify('error', error);
+                            throw error;
+                        };
+                        try {
+                            notify('call', ...args);
+                            const result = next();
+                            return !waterfall && result ? result.catch(fail) : result;
+                        } catch (error) {
+                            return fail(error);
+                        }
+                    };
+                    if (options.type === 'sync') return (...args) => invoke(args);
+                    const promise = async (...args) => invoke(args);
+                    if (options.type === 'promise') return promise;
+                    return (...args) => {
+                        const callback = args.pop();
+                        promise(...args).then((value) => callback(null, value), callback);
+                    };
+                }
+                // for PulseSync: END run Tapable series hooks under the renderer CSP
                 create(t) {
                     let e;
                     switch ((this.init(t), this.options.type)) {

@@ -37,10 +37,19 @@ runs:
           shell: bash
           run: |
               {
-                echo "host=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncWebHost/**', 'webModules/pulsesyncSettings/**', 'webModules/pulsesyncRuntime/**') }}"
-                echo "runtime=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/pulsesyncRuntime/**') }}"
-                echo "miniplayer=${{ hashFiles('toolset/utils/buildUtils.js', 'webModules/miniplayer/**') }}"
+                echo "host=${{ hashFiles('toolset/utils/buildUtils.js', '.yarnrc.yml', 'webModules/.yarnrc.yml', 'webModules/pulsesyncWebHost/**', 'webModules/pulsesyncSettings/**', 'webModules/pulsesyncRuntime/**', 'webModules/shared/**') }}"
+                echo "runtime=${{ hashFiles('toolset/utils/buildUtils.js', '.yarnrc.yml', 'webModules/.yarnrc.yml', 'webModules/pulsesyncRuntime/**', 'webModules/shared/**') }}"
+                echo "miniplayer=${{ hashFiles('toolset/utils/buildUtils.js', '.yarnrc.yml', 'webModules/.yarnrc.yml', 'webModules/miniplayer/**') }}"
               } >> "$GITHUB_OUTPUT"
+
+        - name: Cache release minification
+          if: inputs.build == 'true' && inputs.mode == 'release'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: temp/oxc-cache.json
+              key: release-oxc-v1-${{ runner.os }}-${{ env.RELEASE_TAG }}
+              restore-keys: |
+                  release-oxc-v1-${{ runner.os }}-
 
         - name: Configure Yarn cache
           shell: pwsh

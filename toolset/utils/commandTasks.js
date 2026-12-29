@@ -70,6 +70,7 @@ function createBuildTask({
                         task: async (ctx, sourceTask) => {
                             ctx.state.build = {
                                 cleanupPaths: [],
+                                installations: new Map(),
                                 destDir: resolveValue(destDir, ctx),
                             };
 
@@ -269,7 +270,7 @@ function createRendererWebModuleTask({ title, missingMessage, getInfo, build, in
             const info = context.core.buildUtils[getInfo]();
             if (!info.exists) throw new Error(missingMessage);
 
-            const buildInfo = info.upToDate ? info : await context.core.buildUtils[build]();
+            const buildInfo = info.upToDate ? info : await context.core.buildUtils[build](false, context.state.build.installations);
             const destination = await context.core.buildUtils[install](context.state.build.workPath, buildInfo);
             if (destination) {
                 task.output = info.upToDate ? `Из кэша → ${destination}` : destination;

@@ -1,5 +1,5 @@
 name: Select Windows Node.js
-description: Reuse the runner's Node.js 22 x64 distribution with Corepack when available
+description: Reuse the runner's Node.js 24 x64 distribution with Corepack when available
 outputs:
     node-version:
         description: Resolved Node.js version including the v prefix
@@ -12,7 +12,7 @@ runs:
           shell: pwsh
           run: |
               $versions = Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TOOL_CACHE 'node') -Directory -ErrorAction SilentlyContinue |
-                  Where-Object { $_.Name -match '^22\.\d+\.\d+$' -and [version]$_.Name -ge [version]'22.15.0' } |
+                  Where-Object { $_.Name -match '^24\.\d+\.\d+$' } |
                   Sort-Object { [version]$_.Name } -Descending
               foreach ($version in $versions) {
                   $bin = Join-Path $version.FullName 'x64'
@@ -36,4 +36,4 @@ runs:
           if: steps.local.outputs.version == ''
           uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
           with:
-              node-version: 22
+              node-version: 24

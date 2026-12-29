@@ -147,6 +147,11 @@
             });
             var _ = n(9184),
                 w = n.n(_);
+            // for PulseSync: BEGIN hydrate the offline shell before applying the desktop language
+            const subscribeToHydration = () => () => {};
+            const clientSnapshot = () => false;
+            const serverSnapshot = () => true;
+            // for PulseSync: END hydrate the offline shell before applying the desktop language
             let A = (0, o.PA)((e) => {
                     let { className: t, withBackwardControl: n = !0, onBack: o } = e,
                         x = (0, s.useContext)(y.P),
@@ -163,6 +168,16 @@
                             }),
                                 (window.location.href = p.Z.main.href));
                         }, [P]);
+                    // for PulseSync: BEGIN reuse the packaged offline text during hydration
+                    const hydrating = s.useSyncExternalStore(subscribeToHydration, clientSnapshot, serverSnapshot);
+                    const message = (className, id) => {
+                        if (hydrating) {
+                            const text = document.getElementsByClassName(className)[0]?.textContent;
+                            if (text != null) return text;
+                        }
+                        return (0, i.jsx)(r.A, { id });
+                    };
+                    // for PulseSync: END reuse the packaged offline text during hydration
                     return S
                         ? (0, i.jsx)(C, { className: t, withBackwardControl: n, onBack: o })
                         : (0, i.jsxs)('div', {
@@ -170,6 +185,11 @@
                               children: [
                                   n &&
                                       (0, i.jsx)(k.L, {
+                                          // for PulseSync: BEGIN hydrate the offline back button label
+                                          backLabel: hydrating
+                                              ? document.getElementsByClassName(w().navigation)[0]?.querySelector('button')?.getAttribute('aria-label')
+                                              : undefined,
+                                          // for PulseSync: END hydrate the offline back button label
                                           withBackwardFallback: '/',
                                           className: (0, a.$)(w().navigation, { [w().navigation_desktop]: !h }),
                                           withForwardControl: !1,
@@ -183,7 +203,9 @@
                                               className: (0, a.$)(w().title, w().important),
                                               variant: 'h3',
                                               size: 'xs',
-                                              children: (0, i.jsx)(r.A, { id: 'error-messages.something-went-wrong' }),
+                                              // for PulseSync: BEGIN hydrate the offline title
+                                              children: message(w().title, 'error-messages.something-went-wrong'),
+                                              // for PulseSync: END hydrate the offline title
                                           }),
                                           (0, i.jsxs)(u.t, {
                                               className: (0, a.$)(w().text, w().important),
@@ -191,7 +213,9 @@
                                               type: 'text',
                                               size: 'l',
                                               weight: 'normal',
-                                              children: [!1, (0, i.jsx)(r.A, { id: 'page-error.try-to-restart-app' })],
+                                              // for PulseSync: BEGIN hydrate the offline hint
+                                              children: [!1, message(w().text, 'page-error.try-to-restart-app')],
+                                              // for PulseSync: END hydrate the offline hint
                                           }),
                                           (0, i.jsx)(W.t, {
                                               onClick: T,
@@ -204,7 +228,9 @@
                                                   type: 'controls',
                                                   variant: 'span',
                                                   size: 'm',
-                                                  children: [!1, (0, i.jsx)(r.A, { id: 'page-error.restart-app-button' })],
+                                                  // for PulseSync: BEGIN hydrate the offline restart button
+                                                  children: [!1, message(w().button, 'page-error.restart-app-button')],
+                                                  // for PulseSync: END hydrate the offline restart button
                                               }),
                                           }),
                                       ],
@@ -321,7 +347,9 @@
                             t &&
                                 (0, i.jsx)(b.t, {
                                     ref: T,
-                                    'aria-label': g({ id: 'navigation.go-back' }),
+                                    // for PulseSync: BEGIN accept the offline shell back label
+                                    'aria-label': e.backLabel ?? g({ id: 'navigation.go-back' }),
+                                    // for PulseSync: END accept the offline shell back label
                                     radius: 'round',
                                     disabled: !k,
                                     size: p,

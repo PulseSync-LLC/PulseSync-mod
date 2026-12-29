@@ -60,6 +60,9 @@ jobs:
                   node-version: 24
                   package-manager-cache: false
 
+            - name: Check tool versions across manifests
+              run: node toolset/ci/checkToolVersions.js
+
             - name: Find verified branch comparison base
               id: published
               if: inputs.ref != ''
@@ -82,6 +85,7 @@ jobs:
               run: |
                   corepack enable
                   yarn --cwd src install --immutable --mode=skip-build
+                  yarn --cwd src dedupe --check
 
             - name: Controls regression tests
               run: npm run test:controls
@@ -104,7 +108,9 @@ jobs:
               if: steps.scope.outputs.release == 'true'
               env:
                   ELECTRON_SKIP_BINARY_DOWNLOAD: 1
-              run: yarn install --immutable
+              run: |
+                  yarn install --immutable
+                  yarn dedupe --check
 
             - name: Release regression tests
               if: steps.scope.outputs.release == 'true'
@@ -123,6 +129,7 @@ jobs:
                   read -r -a modules <<< "$modules"
                   printf '%s\n' "${modules[@]}" | sort -u | while IFS= read -r module; do
                     yarn --cwd "webModules/$module" install --immutable
+                    yarn --cwd "webModules/$module" dedupe --check
                   done
 
             - name: Lint and typecheck changed web modules

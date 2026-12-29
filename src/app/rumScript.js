@@ -388,7 +388,8 @@ Ya.Rum.observeDOMNode = window.IntersectionObserver
                                 d &&
                                     t &&
                                     t(function () {
-                                        s(n, o, g);
+                                        // A rerender can register the same pathname again before this frame.
+                                        finishRendering(n, o, g, p, u);
                                     }));
                         }
                     else a.error('No dataLoadingFinishTime for subpage ' + n + '.');
@@ -422,9 +423,10 @@ Ya.Rum.observeDOMNode = window.IntersectionObserver
         else a.error('No subpage ' + t + '.');
     }
     function s(t, n, s) {
+        finishRendering(t, n, s, i[t], r[t]);
+    }
+    function finishRendering(t, n, s, o, d) {
         ((n = n || ''), (s = 'number' == typeof s ? s : 1e3));
-        var o = i[t],
-            d = r[t];
         if (o && d)
             if (d.dataRenderingStartTime)
                 if (d.dataRenderingFinishTime) a.error('finishDataRendering have been called repeatedly for subpage ' + t + '.');

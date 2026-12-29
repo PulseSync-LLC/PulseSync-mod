@@ -292,5 +292,5 @@ export function pulseSyncYaspWorkerBootstrap(
         throw new Error(`Failed to load worker source for PulseSync native audio tap: ${sourceUrl}`);
     }
 
-    (0, eval)(`${patchWorkerSource(workerSource)}\n//# sourceURL=${sourceUrl}?pulsesync-native-audio-tap`);
+    return patchWorkerSource(workerSource);
 }

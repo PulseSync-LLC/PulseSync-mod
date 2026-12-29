@@ -43,7 +43,7 @@
         "enableWebSecurity": true,
         "enableAutoUpdate": true,
         "enableUpdateByProbability": true,
-        "bypassCSP": true,
+        "bypassCSP": false,
         "buildPath": "app",
         "appProtocol": "music-application",
         "appHostname": "desktop",
