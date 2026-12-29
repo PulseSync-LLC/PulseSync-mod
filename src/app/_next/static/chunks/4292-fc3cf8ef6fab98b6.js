@@ -2415,6 +2415,12 @@
                 ty = i(23985),
                 tf = i(92633),
                 tj = i.n(tf);
+            // for PulseSync: BEGIN prefer UGC track artwork on the Wave page
+            const getPulseSyncWaveCover = (track, albumCover) => {
+                const preferTrack = !albumCover || track.trackSource === iX.J.UGC || track.trackSource === iX.J.OWN_REPLACED_TO_UGC;
+                return (preferTrack && track.coverUri) || albumCover || ty.AQ;
+            };
+            // for PulseSync: END prefer UGC track artwork on the Wave page
             let tN = (0, p.PA)((e) => {
                 let { album: t, className: i, playButton: a } = e,
                     {
@@ -2445,7 +2451,9 @@
                         n.isGenerativeContext || (r.showFullscreenPlayerModal(), c({ to: g.AppScreen.PlayerScreen }));
                     }),
                     f = (0, T.L)(() => {
-                        if (v) return n.isGenerativeContext ? v.coverUri || ty.AQ : (null == t ? void 0 : t.coverUri) || ty.AQ;
+                        // for PulseSync: BEGIN use the current UGC track cover
+                        if (v) return n.isGenerativeContext ? v.coverUri || ty.AQ : getPulseSyncWaveCover(v, t?.coverUri);
+                        // for PulseSync: END use the current UGC track cover
                     }),
                     N = (0, j.c)(() => {
                         c({ to: g.AppScreen.AlbumScreen });
@@ -4259,7 +4267,9 @@
                         h = (0, iw.DQ)(null != (a = n.disclaimers) ? a : []),
                         x = h === iw.JU.E ? 'explicit' : h === iw.JU.EXCLAMATION ? 'exclamation' : 'adult',
                         g = ''.concat(n.title).concat(n.version ? ' ('.concat(n.version, ')') : ''),
-                        A = (null == (i = n.albums) || null == (t = i[0]) ? void 0 : t.coverUri) || ty.AQ,
+                        // for PulseSync: BEGIN use UGC track covers in Wave swipe previews
+                        A = getPulseSyncWaveCover(n, null == (i = n.albums) || null == (t = i[0]) ? void 0 : t.coverUri),
+                        // for PulseSync: END use UGC track covers in Wave swipe previews
                         C = 'inline' !== r.playButtonVariant,
                         y = (0, _.jsx)(Q.t, {
                             variant: s ? 'pause' : 'play',
