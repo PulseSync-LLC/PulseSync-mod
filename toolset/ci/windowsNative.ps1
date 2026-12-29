@@ -8,11 +8,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $expectedThumbprint = 'EBA26D463ED955D2BFEDC32D77DDC8EA08898A77'
-$targets = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'windowsNative.json') | ConvertFrom-Json
-if (!$targets) { throw 'Missing PulseSync native signing targets.' }
+$native = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'windowsNative.json') | ConvertFrom-Json
+$prebuilt = $native.prebuilt
+if (!$native.rust -or !$prebuilt.name -or $prebuilt.sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Missing PulseSync native signing targets.' }
+$targets = @($native.rust) + $prebuilt.name
 if ($UnsignedManifest) {
     $unsigned = Get-Content -Raw -LiteralPath $UnsignedManifest | ConvertFrom-Json -AsHashtable
-    if ($unsigned.Count -ne $targets.Count) { throw 'Unexpected unsigned manifest.' }
+    if ($unsigned.Count -ne $native.rust.Count) { throw 'Unexpected unsigned manifest.' }
 }
 
 # Use the embedded Authenticode signature, including for PE files with a .node extension.
@@ -97,13 +99,22 @@ try {
     foreach ($name in $targets) {
         if ($name -cnotmatch '^[a-z0-9_]+\.(exe|node)$') { throw 'Invalid native signing target.' }
         $file = $root
-        $parts = if ($Sign) { 'src', 'main', 'native_modules', [IO.Path]::GetFileNameWithoutExtension($name), $name } else { $name }
+        $parts = if (!$Sign) {
+            $name
+        } elseif ($name -ceq $prebuilt.name) {
+            if ($prebuilt.directory -cne 'node_modules/@pulsesync/electron-taskbar-thumbnail/prebuilds/win32-x64') { throw 'Unexpected thumbnail package path.' }
+            @('src') + $prebuilt.directory.Split('/') + $name
+        } else {
+            'src', 'main', 'native_modules', [IO.Path]::GetFileNameWithoutExtension($name), $name
+        }
         foreach ($part in $parts) {
             $item = Get-Item -LiteralPath (Join-Path $file $part)
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link in native path for $name." }
             $file = $item.FullName
         }
-        if ($UnsignedManifest -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $unsigned[$name].sha256) {
+        if ($Sign -and $name -ceq $prebuilt.name) {
+            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $prebuilt.sha256) { throw 'Unsigned thumbnail prebuild changed before signing.' }
+        } elseif ($UnsignedManifest -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $unsigned[$name].sha256) {
             throw "Unsigned file changed before signing: $name."
         }
         if ($Sign -and !(Test-PulseSyncSignature $file)) {
@@ -111,6 +122,9 @@ try {
         }
         if (!(Test-PulseSyncSignature $file)) { throw "Invalid PulseSync Authenticode signature for $name." }
         Write-Host "Verified $name [$expectedThumbprint]"
+    }
+    if ($Sign -and $env:GITHUB_ENV) {
+        "PULSESYNC_SIGNED_SOURCE=$(Join-Path $root 'src')" | Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
     }
 } finally {
     if ($certificate) { $certificate.Dispose() }

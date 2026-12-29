@@ -11,7 +11,7 @@ const web = [
     { key: `${WEB_PREFIX}-miniplayer-${MINIPLAYER_HASH}`, paths: ['webModules/miniplayer/.build-meta.json', 'src/main/lib/miniplayer/renderer'] },
 ];
 const nativeKeys = JSON.parse(NATIVE_KEYS || '{}') ?? {};
-const native = targets.map((file) => {
+const native = targets.rust.map((file) => {
     const id = parse(file).name;
     return { id, key: nativeKeys[id] && `native-unsigned-v2-branch-${id}-${nativeKeys[id]}`, paths: [`temp/ci-native/${file}`] };
 });

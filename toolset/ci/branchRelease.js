@@ -69,7 +69,7 @@ async function reportBase() {
     const metadata = await publishedBuild('HEAD');
     const base = metadata?.commit;
     const native = {};
-    for (const name of require('./windowsNative.json')) {
+    for (const name of require('./windowsNative.json').rust) {
         const entry = metadata?.native?.[name];
         if (/^[a-f0-9]{64}$/.test(entry?.key) && /^[a-f0-9]{64}$/.test(entry?.sha256)) {
             native[name] = { key: entry.key, sha256: entry.sha256 };

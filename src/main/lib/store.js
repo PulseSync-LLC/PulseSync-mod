@@ -141,6 +141,7 @@ const init = () => {
         taskBarExtensions: {
             enable: true,
             coverAsThumbnail: true,
+            thumbnailMode: 'tab',
         },
         window: {
             toTray: false,

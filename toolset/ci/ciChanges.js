@@ -2,7 +2,7 @@ const { execFileSync } = require('node:child_process');
 const { appendFileSync, lstatSync } = require('node:fs');
 
 const WEB_MODULES = ['miniplayer', 'pulsesyncRuntime', 'pulsesyncSettings', 'pulsesyncWebHost'];
-const NATIVE_MODULES = ['globalShortcuts', 'setIconicThumbnail', 'wasapiExclusive'];
+const NATIVE_MODULES = ['globalShortcuts', 'taskbarSupport', 'wasapiExclusive'];
 const SHA = /^[a-f0-9]{40}$/i;
 
 function git(args) {

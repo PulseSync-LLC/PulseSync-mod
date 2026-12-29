@@ -2,7 +2,6 @@
     "name": "pulsesync-asar",
     "packageManager": "yarn@4.18.1",
     "workspaces": [
-        "native/setIconicThumbnail",
         "native/wasapiExclusive"
     ],
     "version": "2.3.5",

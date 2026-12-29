@@ -232,7 +232,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
 
 [[package]]
-name = "set_iconic_thumbnail"
+name = "taskbar_support"
 version = "1.0.0"
 dependencies = [
  "napi",

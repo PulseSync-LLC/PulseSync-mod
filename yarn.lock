@@ -2902,12 +2902,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"set-iconic-thumbnail@workspace:native/setIconicThumbnail":
-  version: 0.0.0-use.local
-  resolution: "set-iconic-thumbnail@workspace:native/setIconicThumbnail"
-  languageName: unknown
-  linkType: soft
-
 "sharp@npm:^0.35.5":
   version: 0.35.5
   resolution: "sharp@npm:0.35.5"

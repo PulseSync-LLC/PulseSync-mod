@@ -1543,6 +1543,9 @@ const sendNativeStoreUpdate = (key, value, window = undefined) => {
     if (win && win.webContents && typeof win.webContents.send === 'function') {
         sendToApplicationRenderer(win, events_js_1.Events.NATIVE_STORE_UPDATE, key, value);
         eventsLogger.info('Event sent', events_js_1.Events.NATIVE_STORE_UPDATE, key, key === CUSTOM_SHADER_SOURCE_KEY ? undefined : value);
+        if (key === 'modSettings' || key === 'modSettings.taskBarExtensions' || (typeof key === 'string' && key.startsWith('modSettings.taskBarExtensions.'))) {
+            taskBarExtension_js_1.onPlayerStateChange(win, undefined);
+        }
         if (key === 'modSettings' || key === 'modSettings.discordRPC' || (typeof key === 'string' && key.startsWith('modSettings.discordRPC.'))) {
             discordRichPresence_js_1.refreshSettings();
         }

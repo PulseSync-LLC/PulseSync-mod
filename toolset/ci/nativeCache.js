@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { getRustBuildConfig } = require('../../native/build-rust.js');
-const targets = require('./windowsNative.json');
+const { rust: targets } = require('./windowsNative.json');
 
 const cacheDir = path.resolve('temp', 'ci-native');
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -13,7 +13,9 @@ const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 // Compute keys before installing Rust or restoring target/. JS wrappers always come from this checkout.
 function modules() {
     const files = execFileSync('git', ['ls-files', '-z', '--', 'native', '.cargo'], { encoding: 'utf8' }).split('\0').filter(Boolean);
-    const configs = fs.readdirSync('native', { withFileTypes: true }).filter((entry) => entry.isDirectory());
+    const configs = fs
+        .readdirSync('native', { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && fs.existsSync(path.join('native', entry.name, 'native-build.json')));
     const expected = new Set(targets);
     const result = configs.map(({ name: moduleName }) => {
         const root = `native/${moduleName}`;

@@ -97,7 +97,9 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
     async function getNativeModuleBuildInfos() {
         if (process.platform !== 'win32') return [];
         const nativeDir = path.join(REPO_ROOT, 'native');
-        const modules = (await fsp.readdir(nativeDir, { withFileTypes: true })).filter((dirent) => dirent.isDirectory()).map((dirent) => dirent.name);
+        const modules = (await fsp.readdir(nativeDir, { withFileTypes: true }))
+            .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(nativeDir, entry.name, 'native-build.json')))
+            .map((entry) => entry.name);
         return modules.map(getNativeModuleBuildInfo);
     }
 
@@ -459,6 +461,8 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
         }
 
         if (workPath.includes('@pretty')) return;
+        // CI installs the package before signing. Re-linking it here could overwrite the signed prebuild.
+        if (process.env.GITHUB_ACTIONS === 'true' && process.env.PULSESYNC_SIGNED_SOURCE === path.resolve(workPath)) return;
         const manifest = JSON.parse(fs.readFileSync(path.join(workPath, 'package.json'), 'utf8'));
         const installCommand = manifest.packageManager?.startsWith('yarn@4.') ? 'yarn install --immutable' : 'corepack yarn@1.22.22 install --frozen-lockfile';
         execSync(installCommand, {
@@ -545,6 +549,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
     function getArchiveExclusions(workPath) {
         return [
             ...getDevelopmentDependencyPaths(workPath),
+            path.join(workPath, 'main', 'native_modules', 'set_iconic_thumbnail'),
             ...['.yarn', '.yarnrc.yml', 'yarn.lock', '.oxfmtrc.json', 'vendor'].map((name) => path.join(workPath, name)),
             ...(process.platform === 'win32' && process.arch === 'x64' ? [] : [path.join(workPath, 'main', 'native_modules', 'pulsesync_hotkeys')]),
         ];
@@ -567,7 +572,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
 
             const archivePath = stagingDirectory ? path.join(stagingDirectory, 'app.asar') : destDir;
             await fsp.rm(`${archivePath}.unpacked`, { recursive: true, force: true });
-            const unpackDir = '{**/node_modules/{sharp,@img},main/native_modules/pulsesync_hotkeys}';
+            const unpackDir = '{**/node_modules/{sharp,@img,@pulsesync/electron-taskbar-thumbnail/prebuilds},main/native_modules/pulsesync_hotkeys}';
             const pack = () => asar.createPackageWithOptions(workPath, archivePath, { unpackDir, globOptions: { ignore: ignoredPaths } });
             let rebuild;
             if (incremental) {

@@ -516,7 +516,7 @@ function buildTransitionInstances(fromState, toState, layout, t, direction = 'fo
     return instances.sort((a, b) => a.zIndex - b.zIndex);
 }
 
-async function renderInstances(width, height, instances, transparentColor = { r: 0, g: 0, b: 0, alpha: 0 }) {
+async function renderInstances(width, height, contentWidth, instances, transparentColor) {
     const preparedLayers = await Promise.all(
         instances.map(async (item) => {
             if (item.size <= 0) {
@@ -560,7 +560,7 @@ async function renderInstances(width, height, instances, transparentColor = { r:
 
             const cropLeft = Math.max(0, -left);
             const cropTop = Math.max(0, -top);
-            const layerWidth = Math.min(imageWidth - cropLeft, width - Math.max(0, left));
+            const layerWidth = Math.min(imageWidth - cropLeft, contentWidth - Math.max(0, left));
             const layerHeight = Math.min(imageHeight - cropTop, height - Math.max(0, top));
             if (layerWidth <= 0 || layerHeight <= 0) {
                 return null;
@@ -590,15 +590,24 @@ async function renderInstances(width, height, instances, transparentColor = { r:
         .toBuffer();
 }
 
-async function drawThumbnail(width, height, previousTrack, currentTrack, nextTrack, isPlaying = true, transparentColor = { r: 0, g: 0, b: 0, alpha: 0 }) {
+async function drawThumbnail(
+    width,
+    height,
+    previousTrack,
+    currentTrack,
+    nextTrack,
+    isPlaying = true,
+    transparentColor = { r: 0, g: 0, b: 0, alpha: 0 },
+    contentWidth = width,
+) {
     if (!sharp || !currentTrack || width <= 0 || height <= 0) {
         return null;
     }
 
-    const layout = getLayout(width, height, isPlaying);
+    const layout = getLayout(contentWidth, height, isPlaying);
     const instances = buildStaticInstances(previousTrack, currentTrack, nextTrack, layout);
 
-    return await renderInstances(width, height, instances, transparentColor);
+    return await renderInstances(width, height, contentWidth, instances, transparentColor);
 }
 
 async function drawThumbnailTransition(
@@ -610,17 +619,18 @@ async function drawThumbnailTransition(
     direction = 'forward',
     isPlaying = true,
     transparentColor = { r: 0, g: 0, b: 0, alpha: 0 },
+    contentWidth = width,
 ) {
     if (!sharp || !toState?.currentTrack || width <= 0 || height <= 0) {
         return null;
     }
 
-    const fromLayout = direction === 'play-state' ? getLayout(width, height, fromState?.isPlaying ?? isPlaying) : null;
-    const toLayout = getLayout(width, height, toState?.isPlaying ?? isPlaying);
+    const fromLayout = direction === 'play-state' ? getLayout(contentWidth, height, fromState?.isPlaying ?? isPlaying) : null;
+    const toLayout = getLayout(contentWidth, height, toState?.isPlaying ?? isPlaying);
     const layout = toLayout;
     const instances = buildTransitionInstances(fromState, toState, layout, progress, direction, fromLayout || layout, toLayout);
 
-    return await renderInstances(width, height, instances, transparentColor);
+    return await renderInstances(width, height, contentWidth, instances, transparentColor);
 }
 
 module.exports = {

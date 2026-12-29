@@ -9,45 +9,29 @@ const playerActions_js_1 = require('../../types/playerActions.js');
 const fs = require('node:fs');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
+const { release } = require('node:os');
+const { pulseSyncDevConfig } = require('../pulsesyncDevConfig.js');
 const Logger_js_1 = require('../../packages/logger/Logger.js');
 const thumbnailDrawner = require('./thumbnailDrawner.js');
 const taskBarExtensionLogger = new Logger_js_1.Logger('TaskBarExtension');
 
-const requireIfExists =
-    (typeof globalThis !== 'undefined' && globalThis.requireIfExists) ||
-    (typeof global !== 'undefined' && global.requireIfExists) ||
-    ((path) => {
-        try {
-            return require(path);
-        } catch (e) {
-            return false;
-        }
-    });
 const sharp = require('./sharp.js');
-
-let native;
-try {
-    native = requireIfExists('./native_modules/set_iconic_thumbnail');
-} catch (e) {
-    taskBarExtensionLogger.error('Error loading native module for thumbnails:', e);
-    native = null;
-}
-
-if (!native) {
-    taskBarExtensionLogger.warn("Native module for thumbnails is not available. Thumbnail won't work.");
-}
-
-const settings = store_js_1.getModSettings()?.taskBarExtensions;
+const WM_DWMSENDICONICLIVEPREVIEWBITMAP = 0x0326;
+let taskbarSupport;
+let ownsLivePreviewHook = false;
+let taskbarWindow;
+let thumbnail;
+let failedThumbnailMode = null;
 let playerState;
 let assets = { dark: {}, light: {} };
 let systemTheme = electron_1.nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark' : 'light';
-let initiated = false;
 
 const THUMBNAIL_TRANSITION_DURATION_MS = 300;
 const THUMBNAIL_PLAY_STATE_TRANSITION_DURATION_MS = 100;
 const TASKBAR_PLAY_STATE_SETTLE_MS = 50;
 const THUMBNAIL_TRANSITION_FPS = 60;
 const THUMBNAIL_ANIMATION_GRACE_MS = 5000;
+const usesModernWindowsTaskbar = process.platform === 'win32' && Number(release().split('.')[2]) >= 26100;
 const COVER_REQUEST_TIMEOUT_MS = 10000;
 
 let thumbnailRenderRequestId = 0;
@@ -200,11 +184,8 @@ const getImageBufferCached = async (url) => {
 const waitForThumbnailFrame = async (presentAt) => {
     const delayMs = presentAt - performance.now();
     if (delayMs <= 0) return;
-    if (typeof native?.waitForFrame === 'function') {
-        await native.waitForFrame(delayMs);
-    } else {
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
+    if (taskbarSupport) return taskbarSupport.waitForFrame(delayMs);
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
 };
 
 const getThumbnailTransitionDurationMs = (transitionDirection) => {
@@ -332,8 +313,17 @@ const getThumbnailRenderStateKey = (renderState) => {
     ].join(':');
 };
 
-const getRenderedThumbnailCacheKey = (width, height, renderState) => {
-    return `${systemTheme}:${width}x${height}:${getThumbnailRenderStateKey(renderState)}`;
+const getRenderedThumbnailCacheKey = ({ width, height, contentWidth }, renderState) => {
+    return `${systemTheme}:${width}x${height}:${contentWidth}:${getThumbnailRenderStateKey(renderState)}`;
+};
+
+const hasFullThumbar = (actions) => Boolean(actions?.shuffle || actions?.repeat);
+
+const getThumbnailFrame = (size, actions) => {
+    const { width, height } = size ?? {};
+    // Keep the full bitmap for the seven-button toolbar and reserve 8 transparent pixels on the right.
+    const contentWidth = usesModernWindowsTaskbar && width === 200 && height === 109 && hasFullThumbar(actions) ? 192 : width;
+    return { width, height, contentWidth };
 };
 
 const getThumbnailRequestStateKey = (playerState) => {
@@ -346,6 +336,7 @@ const getThumbnailRequestStateKey = (playerState) => {
 
     return [
         systemTheme,
+        hasFullThumbar(playerState.availableActions) ? '7' : '5',
         playerState.track?.id ?? '',
         getTrackCoverUrl(playerState.track) ?? '',
         isRepeatOne ? (playerState.track?.id ?? '') : (playerState.previousTrack?.id ?? ''),
@@ -428,13 +419,14 @@ const getThumbnailTransitionDirection = (fromRenderState, toRenderState) => {
     return null;
 };
 
-const renderThumbnailState = async (iconicThumbnail, width, height, renderState, isCurrent, presentAt = null) => {
-    const cacheKey = getRenderedThumbnailCacheKey(width, height, renderState);
+const renderThumbnailState = async (iconicThumbnail, frame, renderState, isCurrent, presentAt = null) => {
+    const { width, height, contentWidth } = frame;
+    const cacheKey = getRenderedThumbnailCacheKey(frame, renderState);
     let thumbnailBufferPromise = renderedThumbnailBufferCache.get(cacheKey);
 
     if (!thumbnailBufferPromise) {
         thumbnailBufferPromise = thumbnailDrawner
-            .drawThumbnail(width, height, renderState.previousTrack, renderState.currentTrack, renderState.nextTrack, renderState.isPlaying)
+            .drawThumbnail(width, height, renderState.previousTrack, renderState.currentTrack, renderState.nextTrack, renderState.isPlaying, undefined, contentWidth)
             .catch((error) => {
                 renderedThumbnailBufferCache.delete(cacheKey);
                 throw error;
@@ -450,17 +442,74 @@ const renderThumbnailState = async (iconicThumbnail, width, height, renderState,
     }
 
     if (!thumbnailBuffer) {
-        taskBarExtensionLogger.warn(`Thumbnail buffer is null fallbacking to cover image ${width}x${height}`);
+        iconicThumbnail.setImage(renderState.currentTrack);
+        return 'fallback';
     }
+    iconicThumbnail.setRaw(thumbnailBuffer, { width, height, format: 'rgba' });
+    return 'drawn';
+};
 
-    const result = thumbnailBuffer ? iconicThumbnail.setIconicThumbnailRaw(thumbnailBuffer) : iconicThumbnail.setIconicThumbnail(renderState.currentTrack);
-    taskBarExtensionLogger.log('Thumbnail set result:', result);
-    return thumbnailBuffer ? 'drawn' : 'fallback';
+const attachLivePreview = (window, controller) => {
+    if (!taskbarSupport || window.isWindowMessageHooked(WM_DWMSENDICONICLIVEPREVIEWBITMAP)) return;
+    // Peek uses the full window. Never send this capture to the thumbnail renderer.
+    window.hookWindowMessage(WM_DWMSENDICONICLIVEPREVIEWBITMAP, async () => {
+        try {
+            const image = await window.capturePage();
+            if (controller !== thumbnail || window.isDestroyed() || image.isEmpty()) return;
+            const { width, height } = image.getSize();
+            taskbarSupport.setLivePreview(window.getNativeWindowHandle(), image.toBitmap({ scaleFactor: 1 }), width, height);
+        } catch (error) {
+            if (controller === thumbnail) taskBarExtensionLogger.warn('Windows Peek failed:', error);
+        }
+    });
+    ownsLivePreviewHook = true;
+};
+
+const attachThumbnail = (window, mode) => {
+    const { TaskbarThumbnail } = require('@pulsesync/electron-taskbar-thumbnail');
+    const tabIcon = path.join(pulseSyncDevConfig.resourcesPath ?? process.resourcesPath, 'assets', 'icon.ico');
+    const controller = new TaskbarThumbnail(window, { mode, tabIcon });
+    let requestedSize;
+    try {
+        controller.on('error', (error) => taskBarExtensionLogger.error('Thumbnail request failed:', error));
+        controller.on('request', ({ width, height }) => {
+            if (controller !== thumbnail) return;
+            pushTransitionAnimationDeadline();
+            const needsTransition = lastThumbnailPresentationMode === 'fallback' && !activeThumbnailAnimation;
+            if (requestedSize?.width === width && requestedSize.height === height && !needsTransition) return;
+            requestedSize = { width, height };
+            // A transition captures its dimensions. Never present an old-size frame after a resize.
+            cancelThumbnailAnimation();
+            if (sharp) refreshIconicThumbnail();
+        });
+    } catch (error) {
+        controller.dispose();
+        throw error;
+    }
+    if (mode === 'direct') {
+        try {
+            attachLivePreview(window, controller);
+        } catch (error) {
+            taskBarExtensionLogger.warn('Windows Peek is unavailable:', error);
+        }
+    }
+    taskBarExtensionLogger.log('Thumbnail mode:', mode);
+    return controller;
 };
 
 const taskBarExtension = (window) => {
+    if (taskbarWindow === window) return;
     cancelPendingTaskbarPlayState();
-    initiated = true;
+    clearIconicThumbnail();
+    taskbarWindow = window;
+    failedThumbnailMode = null;
+    try {
+        taskbarSupport = require('../../native_modules/taskbar_support/taskbar_support.node');
+    } catch (error) {
+        taskbarSupport = null;
+        taskBarExtensionLogger.warn('Using standard frame timers. Direct mode Peek is unavailable:', error);
+    }
+    lastThumbarStateKey = null;
     loadAssets('dark');
     loadAssets('light');
 
@@ -475,18 +524,16 @@ const taskBarExtension = (window) => {
 
     electron_1.nativeTheme.on('updated', nativeThemeListener);
 
-    if (native) {
-        const iconicThumbnail = native.getDWMIconicThumbnailInstance(window);
-        iconicThumbnail.onIconicThumbnailRequested = ({ requiresRender = false } = {}) => {
-            pushTransitionAnimationDeadline();
-
-            if ((!requiresRender && lastThumbnailPresentationMode !== 'fallback') || !playerState?.track) {
-                return;
-            }
-
-            void setIconicThumbnail(playerState, { force: true });
-        };
-    }
+    window.once('closed', () => {
+        if (window !== taskbarWindow) return;
+        cancelPendingTaskbarPlayState();
+        clearIconicThumbnail();
+        electron_1.nativeTheme.removeListener('updated', nativeThemeListener);
+        nativeThemeListener = null;
+        taskbarWindow = null;
+        playerState = null;
+        lastThumbarStateKey = null;
+    });
 };
 exports.taskBarExtension = taskBarExtension;
 
@@ -518,15 +565,14 @@ const updateTaskbarPlayerState = (window, nextPlayerState) => {
     pending.timer = setTimeout(() => {
         if (pendingTaskbarPlayState !== pending) return;
         pendingTaskbarPlayState = null;
-        if (window.isDestroyed() || !playerState?.track || !(settings?.enable ?? true)) return;
+        if (window.isDestroyed() || !playerState?.track) return;
         playerState = { ...playerState, isPaused: nextIsPaused };
         updateTaskbarExtension(window);
     }, TASKBAR_PLAY_STATE_SETTLE_MS);
 };
 
 const onPlayerStateChange = (window, newPlayerState) => {
-    if (!initiated) return;
-    if (!(settings?.enable ?? true)) return;
+    if (window !== taskbarWindow || window.isDestroyed()) return;
 
     if (typeof newPlayerState !== 'undefined') {
         updateTaskbarPlayerState(window, newPlayerState);
@@ -620,6 +666,7 @@ const getThumbarStateKey = (state) => {
     const dislikeButtonPosition = store_js_1.getModSettings()?.playerBarEnhancement?.changeDislikeButtonPos ? 'changed' : 'default';
 
     return [
+        thumbnail?.mode ?? 'system',
         systemTheme,
         state?.track?.id ?? '',
         state?.track?.title ?? '',
@@ -640,6 +687,7 @@ const getThumbarStateKey = (state) => {
 
 const clearTaskbarExtension = (window) => {
     lastThumbarStateKey = null;
+    window.setThumbnailToolTip('');
     taskBarExtensionLogger.log(window.setThumbarButtons([]));
 };
 
@@ -669,13 +717,8 @@ const getArtist = () => {
 const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuffers, currentImageBuffer } = {}) => {
     const nextThumbnailRequestStateKey = getThumbnailRequestStateKey(playerState);
 
-    if (!playerState?.track) {
-        const renderRequestId = ++thumbnailRenderRequestId;
-        lastThumbnailRequestStateKey = null;
-        taskBarExtensionLogger.log('No track found, clearing iconic thumbnail.');
-        await clearIconicThumbnail();
-        return;
-    }
+    const iconicThumbnail = thumbnail;
+    if (!iconicThumbnail || !playerState?.track) return;
 
     if (!force && nextThumbnailRequestStateKey && nextThumbnailRequestStateKey === lastThumbnailRequestStateKey) {
         taskBarExtensionLogger.log('Skipping thumbnail update because visual state is unchanged.');
@@ -687,6 +730,7 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
     let pendingAdjacentImages;
     let displayedAdjacentImages;
     let displayedCurrentImage;
+    let animationToken;
 
     try {
         taskBarExtensionLogger.log('Setting thumbnail for track:', playerState.track.id ?? 'unknown');
@@ -712,7 +756,8 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
 
         if (!imageBuffer) {
             taskBarExtensionLogger.warn('Main cover image buffer is empty, clearing thumbnail.');
-            await clearIconicThumbnail();
+            clearIconicThumbnail();
+            if (taskbarWindow && !taskbarWindow.isDestroyed()) updateThumbarButtons(taskbarWindow);
             return;
         }
         displayedCurrentImage = imageBuffer;
@@ -737,19 +782,27 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
         displayedAdjacentImages = [nextImageBuffer, previousImageBuffer];
 
         const nextRenderState = createThumbnailRenderState(playerState, imageBuffer, previousImageBuffer, nextImageBuffer, isRepeatOne);
-        const iconicThumbnail = native.getDWMIconicThumbnailInstance();
-
-        const width = iconicThumbnail.maxWidth;
-        const height = iconicThumbnail.maxHeight;
+        const frame = getThumbnailFrame(iconicThumbnail.size, playerState.availableActions);
+        const { width, height, contentWidth } = frame;
+        if (!width || !height || !sharp) {
+            cancelThumbnailAnimation();
+            iconicThumbnail.setImage(imageBuffer);
+            lastThumbnailPresentationMode = 'fallback';
+            lastThumbnailRenderState = nextRenderState;
+            return;
+        }
 
         taskBarExtensionLogger.log(
-            `thumbnail draw call: ${width}x${height}, isRepeatOne: ${isRepeatOne}, hasPrevious: ${!!previousImageBuffer}, hasNext: ${!!nextImageBuffer}`,
+            `thumbnail draw call: ${width}x${height}, contentWidth: ${contentWidth}, isRepeatOne: ${isRepeatOne}, hasPrevious: ${!!previousImageBuffer}, hasNext: ${!!nextImageBuffer}`,
         );
 
         const nextRenderStateKey = getThumbnailRenderStateKey(nextRenderState);
 
         if (activeThumbnailAnimation) {
-            if (activeThumbnailAnimation.targetRenderStateKey === nextRenderStateKey || activeThumbnailAnimation.targetTrackId === nextRenderState.trackId) {
+            if (
+                activeThumbnailAnimation.contentWidth === contentWidth &&
+                (activeThumbnailAnimation.targetRenderStateKey === nextRenderStateKey || activeThumbnailAnimation.targetTrackId === nextRenderState.trackId)
+            ) {
                 activeThumbnailAnimation.targetRenderStateKey = nextRenderStateKey;
                 activeThumbnailAnimation.finalRenderState = nextRenderState;
                 if (
@@ -761,25 +814,23 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
                 return;
             }
 
-            thumbnailAnimationToken++;
-            activeThumbnailAnimation = null;
+            cancelThumbnailAnimation();
         }
 
         let transitionFromState = lastThumbnailRenderState;
         let transitionDirection = getThumbnailTransitionDirection(lastThumbnailRenderState, nextRenderState);
 
-        if (width > 0 && height > 0 && lastThumbnailPresentationMode === 'fallback' && nextRenderState.currentTrack) {
+        if (lastThumbnailPresentationMode === 'fallback' && nextRenderState.currentTrack) {
             transitionFromState = createFallbackThumbnailRenderState(nextRenderState);
             transitionDirection = nextRenderState.previousTrack || nextRenderState.nextTrack ? 'adjacent-appear' : null;
         }
 
         if (transitionDirection === 'adjacent-appear') pushTransitionAnimationDeadline();
 
-        const shouldAnimateTransition =
-            width > 0 && height > 0 && transitionFromState?.currentTrack && nextRenderState.currentTrack && transitionDirection && isInTransitionAnimationDeadline();
+        const shouldAnimateTransition = transitionFromState?.currentTrack && nextRenderState.currentTrack && transitionDirection && isInTransitionAnimationDeadline();
 
         if (shouldAnimateTransition) {
-            const animationToken = ++thumbnailAnimationToken;
+            animationToken = ++thumbnailAnimationToken;
             const transitionDurationMs = getThumbnailTransitionDurationMs(transitionDirection);
             const frameCount = getThumbnailTransitionFrameCount(transitionDurationMs);
             const frameDelayMs = transitionDurationMs / frameCount;
@@ -788,6 +839,7 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
 
             activeThumbnailAnimation = {
                 token: animationToken,
+                contentWidth,
                 targetTrackId: nextRenderState.trackId,
                 targetRenderStateKey: nextRenderStateKey,
                 finalRenderState: nextRenderState,
@@ -808,6 +860,8 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
                     frameIndex / frameCount,
                     transitionDirection,
                     animationIsPlaying,
+                    undefined,
+                    contentWidth,
                 );
             };
 
@@ -825,7 +879,7 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
                     const finalFrameState = { ...activeThumbnailAnimation.renderState, isPlaying: animationIsPlaying };
                     const finalFrameStateKey = getThumbnailRenderStateKey(finalFrameState);
                     const isCurrent = () => animationToken === thumbnailAnimationToken;
-                    finalFramePresentationMode = await renderThumbnailState(iconicThumbnail, width, height, finalFrameState, isCurrent, presentAt);
+                    finalFramePresentationMode = await renderThumbnailState(iconicThumbnail, frame, finalFrameState, isCurrent, presentAt);
                     if (!isCurrent()) return;
                     renderedFinalStateKey = finalFrameStateKey;
                 } else {
@@ -839,8 +893,7 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
                     if (animationToken !== thumbnailAnimationToken) return;
 
                     if (frameBuffer) {
-                        const result = iconicThumbnail.setIconicThumbnailRaw(frameBuffer);
-                        if (result < 0) taskBarExtensionLogger.warn('Failed to set thumbnail transition frame:', result);
+                        iconicThumbnail.setRaw(frameBuffer, { width, height, format: 'rgba' });
                     }
                 }
 
@@ -866,7 +919,7 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
             const presentationMode =
                 renderedFinalStateKey === getThumbnailRenderStateKey(presentedRenderState)
                     ? finalFramePresentationMode
-                    : await renderThumbnailState(iconicThumbnail, width, height, presentedRenderState, isCurrent);
+                    : await renderThumbnailState(iconicThumbnail, frame, presentedRenderState, isCurrent);
             if (!isCurrent()) return;
             lastThumbnailPresentationMode = presentationMode;
 
@@ -881,12 +934,13 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
         }
 
         const isCurrent = () => renderRequestId === thumbnailRenderRequestId;
-        const presentationMode = await renderThumbnailState(iconicThumbnail, width, height, nextRenderState, isCurrent);
+        const presentationMode = await renderThumbnailState(iconicThumbnail, frame, nextRenderState, isCurrent);
         if (!isCurrent()) return;
         lastThumbnailPresentationMode = presentationMode;
         lastThumbnailRenderState = nextRenderState;
     } catch (error) {
-        if (lastThumbnailRequestStateKey === nextThumbnailRequestStateKey) {
+        if (animationToken === thumbnailAnimationToken) activeThumbnailAnimation = null;
+        if (renderRequestId === thumbnailRenderRequestId && lastThumbnailRequestStateKey === nextThumbnailRequestStateKey) {
             lastThumbnailRequestStateKey = null;
         }
         taskBarExtensionLogger.error('Error setting thumbnail:', error);
@@ -905,32 +959,71 @@ const refreshIconicThumbnail = () => {
     if (playerState?.track) void setIconicThumbnail(playerState, { force: true });
 };
 
-const clearIconicThumbnail = async () => {
+const cancelThumbnailAnimation = () => {
+    thumbnailAnimationToken++;
+    activeThumbnailAnimation = null;
+};
+
+const clearIconicThumbnail = () => {
+    if (!thumbnail) return;
+    const controller = thumbnail;
+    thumbnailRenderRequestId++;
+    cancelThumbnailAnimation();
+    transitionAnimationDeadline = 0;
+    lastThumbnailRenderState = null;
+    lastThumbnailPresentationMode = null;
+    lastThumbnailRequestStateKey = null;
+    if (ownsLivePreviewHook) {
+        ownsLivePreviewHook = false;
+        try {
+            if (!taskbarWindow.isDestroyed()) taskbarWindow.unhookWindowMessage(WM_DWMSENDICONICLIVEPREVIEWBITMAP);
+        } catch (error) {
+            taskBarExtensionLogger.warn('Could not detach Windows Peek:', error);
+        }
+    }
     try {
-        thumbnailRenderRequestId++;
-        thumbnailAnimationToken++;
-        lastThumbnailRenderState = null;
-        lastThumbnailPresentationMode = null;
-        lastThumbnailRequestStateKey = null;
-        activeThumbnailAnimation = null;
-        taskBarExtensionLogger.log('Clearing thumbnail');
-        const result = native.getDWMIconicThumbnailInstance().clearIconicThumbnail();
-        taskBarExtensionLogger.log('Thumbnail cleared result:', result);
+        controller.dispose();
     } catch (error) {
-        taskBarExtensionLogger.error('Error setting thumbnail:', error);
+        taskBarExtensionLogger.error('Error clearing thumbnail:', error);
+    } finally {
+        if (controller.disposed && thumbnail === controller) thumbnail = null;
     }
 };
 
 const updateTaskbarExtension = (window) => {
-    if (!playerState?.availableActions) return;
-
-    const nextThumbarStateKey = getThumbarStateKey(playerState);
-    if (nextThumbarStateKey === lastThumbarStateKey) {
-        if ((settings?.coverAsThumbnail ?? true) && native) {
-            void setIconicThumbnail(playerState);
+    const settings = store_js_1.getModSettings()?.taskBarExtensions;
+    const enabled = settings?.enable ?? true;
+    const mode = settings?.thumbnailMode === 'direct' ? 'direct' : 'tab';
+    if (!enabled || !(settings?.coverAsThumbnail ?? true) || !playerState?.track) {
+        clearIconicThumbnail();
+        failedThumbnailMode = null;
+    } else if (failedThumbnailMode !== mode) {
+        // A mode change also replaces the Peek hook and cancels in-flight Sharp frames.
+        if (thumbnail && thumbnail.mode !== mode) {
+            clearIconicThumbnail();
+            if (thumbnail) return;
         }
+        try {
+            thumbnail ??= attachThumbnail(window, mode);
+            failedThumbnailMode = null;
+            void setIconicThumbnail(playerState);
+        } catch (error) {
+            failedThumbnailMode = mode;
+            taskBarExtensionLogger.error('Taskbar thumbnails are unavailable:', error);
+        }
+    }
+
+    if (!enabled || !playerState?.track) {
+        if (lastThumbarStateKey) clearTaskbarExtension(window);
         return;
     }
+    updateThumbarButtons(window);
+};
+
+const updateThumbarButtons = (window) => {
+    if (!playerState.availableActions) return;
+    const nextThumbarStateKey = getThumbarStateKey(playerState);
+    if (nextThumbarStateKey === lastThumbarStateKey) return;
     const availability = getActionsAvailabilityObject(playerState.availableActions);
     const store = getActionsStoreObject(playerState.actionsStore);
 
@@ -1054,18 +1147,15 @@ const updateTaskbarExtension = (window) => {
         },
     ];
 
-    if (availability.shuffleUnavailable && availability.repeatUnavailable) {
+    if (!hasFullThumbar(playerState.availableActions)) {
         buttons.shift();
         buttons.pop();
     }
 
-    const taskButtonStatus = window.setThumbarButtons(buttons);
+    const target = thumbnail ?? window;
+    const taskButtonStatus = target.setThumbarButtons(buttons);
     if (taskButtonStatus) lastThumbarStateKey = nextThumbarStateKey;
-    window.setThumbnailToolTip(getTooltipString());
-
-    if ((settings?.coverAsThumbnail ?? true) && native) {
-        void setIconicThumbnail(playerState);
-    }
+    target.setThumbnailToolTip(getTooltipString());
 
     taskBarExtensionLogger.log('ThumbarButtons set:', taskButtonStatus ? 'success' : 'failed');
 };

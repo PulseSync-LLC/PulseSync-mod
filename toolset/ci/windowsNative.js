@@ -7,10 +7,13 @@ const path = require('node:path');
 const { gunzipSync, zstdDecompressSync } = require('node:zlib');
 const asar = require('@electron/asar');
 const sevenZip = require('7zip-min');
-const targets = require('./windowsNative.json');
+const { rust: targets, prebuilt } = require('./windowsNative.json');
 
 async function buildWindowsNative() {
     const core = await require('../core.js').createToolsetCore();
+    core.buildUtils.installSourceDependencies(core.constants.SRC_PATH);
+    const addon = await fs.readFile(path.join(core.constants.SRC_PATH, prebuilt.directory, prebuilt.name));
+    if (createHash('sha256').update(addon).digest('hex') !== prebuilt.sha256) throw new Error('Review the PulseSync thumbnail prebuild before signing.');
     if (process.env.PULSESYNC_NATIVE_HITS) return require('./nativeCache.js').prepare(core.buildUtils);
     const modules = await core.buildUtils.getNativeModuleBuildInfos();
     const outputs = new Set(modules.map(({ destArtifact }) => path.basename(destArtifact)));
@@ -31,10 +34,10 @@ async function verifyWindowsPackage(archive, { dev = false } = {}) {
 
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'pulsesync-authenticode-'));
     try {
-        for (const name of targets) {
-            const relative = path.join('main', 'native_modules', path.parse(name).name, name);
+        for (const name of [...targets, prebuilt.name]) {
+            const relative = name === prebuilt.name ? path.join(prebuilt.directory, name) : path.join('main', 'native_modules', path.parse(name).name, name);
             const entry = asar.statFile(archive, relative, false);
-            const unpacked = name.endsWith('.exe');
+            const unpacked = name.endsWith('.exe') || name === prebuilt.name;
             if (entry.link || Boolean(entry.unpacked) !== unpacked || entry.integrity?.algorithm !== 'SHA256') {
                 throw new Error(`Invalid ASAR entry for ${name}.`);
             }
