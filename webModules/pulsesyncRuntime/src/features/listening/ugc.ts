@@ -29,14 +29,18 @@ type Request = Extract<ListeningUgcLink, { type: 'request' }>;
 type Attempt = {
     request: Request;
     nativeState: NativeUploadState;
-    phase: 'waiting' | 'pending' | 'sent' | 'loading';
+    phase: 'offer' | 'pending' | 'sent' | 'loading';
+    offerTimer?: number;
     retryAt?: number;
     deadline: number;
+    expiresAt: number;
     output?: UploadOutput;
 };
 
 const owner = 'pulsesync-listening-ugc';
 const playbackError = 'Не удалось воспроизвести трек по ссылке. Повторить можно в меню комнаты.';
+const connectionError = 'Не удалось связаться с ведущим. Повторить можно в меню комнаты.';
+const offerWaitMs = 1000;
 
 function source(scope: Scope, status: string, position: number, duration: number | null, rate: number) {
     const durationMs = duration && Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null;
@@ -64,8 +68,22 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
     let unwatch: (() => void) | undefined;
     let sharing: AbortController | undefined;
     let resolving: Promise<UploadResolution> | undefined;
+    let releaseTimer: number | undefined;
     let attempt: Attempt | undefined;
-    const requests = new Map<string, string>();
+    const requests = new Map<string, Omit<Request, 'type' | 'transport'>>();
+    const offered = new Set<string>();
+
+    function listenerStream(frame: ListeningFrame) {
+        const streamId = frame.ugc?.streamId;
+        const marker = 'ugc-' + streamId;
+
+        return frame.role === 'listener' &&
+            streamId &&
+            frame.queue.some((item) => item.trackId === marker) &&
+            (!frame.target || frame.target.item.trackId === marker)
+            ? streamId
+            : null;
+    }
 
     function valid(session: Scope, frame = currentFrame()) {
         return Boolean(
@@ -77,7 +95,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
             !ownedByOtherDevice() &&
             (session.upload
                 ? frame.role === 'host' && sameUpload(session.upload)
-                : frame.role === 'listener' && frame.ugc.streamId === session.streamId),
+                : listenerStream(frame) === session.streamId),
         );
     }
 
@@ -85,6 +103,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         const previous = attempt;
 
         attempt = undefined;
+        window.clearTimeout(previous?.offerTimer);
         previous?.output?.close();
         previous?.nativeState.close();
     }
@@ -98,8 +117,11 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         unwatch = undefined;
         sharing?.abort();
         sharing = undefined;
+        window.clearTimeout(releaseTimer);
+        releaseTimer = undefined;
         resolving = undefined;
         requests.clear();
+        offered.clear();
         stopPlayback();
     }
 
@@ -137,6 +159,10 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
                         update();
                     }
                 });
+
+                if (currentFrame()?.ugc?.listenerIds.length) {
+                    void rawLink(session.upload, sharing);
+                }
             } catch {
                 fail(session, 'Не удалось поделиться треком. Повторить можно в меню комнаты.');
             }
@@ -147,30 +173,45 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         if (!resolving) {
             const signal = AbortSignal.any([grant.signal, AbortSignal.timeout(8000)]);
 
-            resolving = resolveUploadLink(upload, signal)
-                .catch((): UploadResolution => ({ diagnostic: { active: 'lookup_error' } }))
-                .finally(() => {
-                    if (sharing === grant) {
+            resolving = resolveUploadLink(upload, signal).catch((): UploadResolution => ({
+                diagnostic: { active: 'lookup_error' },
+            }));
+            void resolving.then(({ url }) => {
+                if (grant.signal.aborted) {
+                    return;
+                }
+
+                if (url) {
+                    releaseTimer = window.setTimeout(() => {
                         resolving = undefined;
-                    }
-                });
+                        releaseTimer = undefined;
+                    }, 5000);
+                } else {
+                    resolving = undefined;
+                }
+            });
         }
 
         return resolving;
     }
 
-    async function respond(session: Scope, request: Request) {
-        const { roomId, epoch, streamId, peerId, requestId } = request;
+    async function respond(session: Scope, peerId: string, requestId?: string) {
         const grant = sharing;
-        const { upload } = session;
+        const { upload, roomId, epoch, streamId } = session;
+        const audience = currentFrame()?.ugc;
 
-        if (!grant || !upload || !currentFrame()?.ugc?.listenerIds.includes(peerId)) {
+        if (!grant || !upload || audience?.streamId !== streamId || !audience.listenerIds.includes(peerId)) {
             return;
         }
 
-        requests.set(peerId, requestId);
+        const base = { roomId, epoch, streamId, peerId, requestId: requestId ?? streamId };
+        const retry = requestId && offered.has(peerId) && !requests.has(peerId);
 
-        const { url, diagnostic } = await rawLink(upload, grant);
+        offered.add(peerId);
+        requests.set(peerId, base);
+
+        const { url: primaryUrl, alternateUrl, diagnostic } = await rawLink(upload, grant);
+        const url = retry && alternateUrl ? alternateUrl : primaryUrl;
         const frame = currentFrame();
 
         if (
@@ -179,31 +220,31 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
             session.state !== 'active' ||
             frame?.ugc?.streamId !== streamId ||
             !frame.ugc.listenerIds.includes(peerId) ||
-            requests.get(peerId) !== requestId
+            requests.get(peerId) !== base
         ) {
             return;
         }
 
         requests.delete(peerId);
 
-        const base = { roomId, epoch, streamId, peerId, requestId };
-
-        await desktop.sendListeningUgcLink!(
-            url ? { ...base, type: 'link', url } : { ...base, type: 'unavailable' },
-            diagnostic,
-        );
+        if (url) {
+            await desktop.sendListeningUgcLink!({ ...base, type: requestId ? 'link' : 'offer', url }, diagnostic);
+        } else if (requestId) {
+            await desktop.sendListeningUgcLink!({ ...base, type: 'unavailable' }, diagnostic);
+        }
     }
 
-    function start(session: Scope, retryAt?: number) {
+    function start(session: Scope, waitForOffer: boolean) {
         stopPlayback();
 
+        const now = performance.now();
         const { roomId, epoch, streamId, hostUserId } = session;
         const request: Request = {
             roomId,
             epoch,
             streamId,
             peerId: hostUserId,
-            requestId: crypto.randomUUID(),
+            requestId: waitForOffer ? streamId : crypto.randomUUID(),
             type: 'request',
             transport: 'raw',
         };
@@ -211,22 +252,32 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         attempt = {
             request,
             nativeState: new NativeUploadState(),
-            retryAt,
-            phase: 'waiting',
-            deadline: performance.now() + 15000,
+            phase: waitForOffer ? 'offer' : 'pending',
+            offerTimer: waitForOffer ? window.setTimeout(update, offerWaitMs) : undefined,
+            deadline: now + offerWaitMs,
+            expiresAt: now + 15000,
         };
     }
 
-    function retryRequest(session: Scope, current: Attempt) {
+    function queueRequest(current: Attempt, retryAt?: number) {
+        window.clearTimeout(current.offerTimer);
+        current.phase = 'pending';
+        current.request = { ...current.request, requestId: crypto.randomUUID() };
+        current.retryAt = retryAt;
+    }
+
+    function retryRequest(session: Scope, current: Attempt, delayMs: number) {
         if (attempt !== current || current.phase !== 'sent' || !valid(session)) {
             return;
         }
 
-        if (current.retryAt === undefined) {
-            start(session, performance.now() + 500);
+        const retryAt = performance.now() + delayMs;
+
+        if (current.retryAt === undefined && retryAt < current.expiresAt) {
+            queueRequest(current, retryAt);
             update();
         } else {
-            fail(session, 'Не удалось связаться с ведущим. Повторить можно в меню комнаты.');
+            fail(session, connectionError);
         }
     }
 
@@ -239,18 +290,22 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
             !current ||
             current.phase !== 'pending' ||
             performance.now() < (current.retryAt ?? 0) ||
-            !valid(session) ||
-            !currentFrame()?.target
+            !valid(session)
         ) {
             return;
         }
 
+        const request = current.request;
+        const rejected = () => {
+            if (request === current.request) {
+                retryRequest(session, current, 500);
+            }
+        };
+
         current.phase = 'sent';
-        current.deadline = performance.now() + 15000;
-
-        const rejected = () => retryRequest(session, current);
-
-        void desktop.sendListeningUgcLink!(current.request).then((result) => {
+        current.deadline =
+            current.retryAt === undefined ? Math.min(performance.now() + 3000, current.expiresAt) : current.expiresAt;
+        void desktop.sendListeningUgcLink!(request).then((result) => {
             if (!result.ok) {
                 rejected();
             }
@@ -265,18 +320,37 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         }
 
         if (!isUploadLink(reply.url)) {
-            fail(session, playbackError);
+            if (reply.type !== 'offer') {
+                fail(session, playbackError);
+            }
 
             return;
         }
 
+        window.clearTimeout(current.offerTimer);
         current.phase = 'loading';
         current.deadline = performance.now() + 12000;
 
         try {
-            current.output = new UploadOutput(reply.url, () => {
-                if (attempt === current && valid(session)) {
+            const active = () => attempt === current && current.phase === 'loading' && valid(session);
+            const failed = () => {
+                if (!active()) {
+                    return;
+                }
+
+                if (reply.type === 'offer' && performance.now() < current.expiresAt) {
+                    current.output?.close();
+                    current.output = undefined;
+                    queueRequest(current);
+                    update();
+                } else {
                     fail(session, playbackError);
+                }
+            };
+
+            current.output = new UploadOutput(reply.url, failed, () => {
+                if (active()) {
+                    update();
                 }
             });
             update();
@@ -302,12 +376,13 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         }
 
         if (link.type === 'request' && link.transport === 'raw' && session.upload) {
-            void respond(session, link).catch(() => undefined);
+            void respond(session, link.peerId, link.requestId).catch(() => undefined);
         } else if (
-            (link.type === 'link' || link.type === 'unavailable') &&
+            link.type !== 'request' &&
             !session.upload &&
             link.peerId === session.hostUserId &&
-            attempt?.phase === 'sent' &&
+            attempt &&
+            (link.type === 'offer' ? attempt.phase === 'offer' : attempt.phase === 'sent') &&
             link.requestId === attempt.request.requestId &&
             performance.now() < attempt.deadline
         ) {
@@ -342,7 +417,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         );
     }
 
-    function sync(frame: ListeningFrame, snapshot: YnisonLocalSnapshot | undefined, receivedAt: number) {
+    function prepare(frame: ListeningFrame, snapshot?: YnisonLocalSnapshot) {
         if (scope && !valid(scope, frame)) {
             reset();
         }
@@ -357,10 +432,9 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
             const upload =
                 frame.role === 'host' && snapshot?.localTrackId ? currentUpload(snapshot.localTrackId) : null;
 
-            if (
-                !upload &&
-                !(frame.role === 'listener' && ugc.streamId && frame.target?.item.trackId === 'ugc-' + ugc.streamId)
-            ) {
+            const streamId = listenerStream(frame);
+
+            if (!upload && !streamId) {
                 return null;
             }
 
@@ -376,7 +450,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
                 roomId,
                 epoch,
                 hostUserId: ugc.hostUserId,
-                streamId: upload ? '' : ugc.streamId!,
+                streamId: streamId ?? '',
                 upload,
                 state: resume?.state ?? 'active',
             };
@@ -384,27 +458,45 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
 
             if (scope.state === 'active') {
                 activate(scope, resume?.streamId);
+
+                if (!upload) {
+                    start(scope, !resume);
+                }
             }
         }
 
-        const session = scope;
+        return scope;
+    }
+
+    function sync(frame: ListeningFrame, snapshot: YnisonLocalSnapshot | undefined, receivedAt: number) {
+        const session = prepare(frame, snapshot);
+        const { roomId, epoch, ugc } = frame;
+
+        if (!session || !roomId || !ugc) {
+            return null;
+        }
 
         if (session.upload) {
-            for (const id of requests.keys()) {
+            for (const id of offered) {
                 if (!ugc.listenerIds.includes(id) || session.streamId !== ugc.streamId) {
+                    offered.delete(id);
                     requests.delete(id);
+                }
+            }
+
+            if (session.state === 'active' && session.streamId === ugc.streamId) {
+                for (const id of ugc.listenerIds) {
+                    if (!offered.has(id)) {
+                        void respond(session, id).catch(() => undefined);
+                    }
                 }
             }
 
             return hostSource(snapshot);
         }
 
-        const target = frame.target?.item.trackId === 'ugc-' + session.streamId ? frame.target : null;
+        const target = frame.target?.confirmationId ? frame.target : null;
         const silent = ['idle', 'paused', 'stopped', 'ended'].includes(localPlaybackStatus(snapshot) ?? '');
-
-        if (session.state === 'active' && !attempt && target) {
-            start(session);
-        }
 
         let actual: ReturnType<UploadOutput['sync']> = null;
         const current = attempt;
@@ -412,21 +504,23 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         if (current) {
             const output = uploadOutputState(silent);
 
-            if (current.phase === 'waiting' || current.phase === 'pending') {
-                current.phase = output.error || !target ? 'waiting' : 'pending';
-            }
-
             try {
                 actual = current.output?.sync(frame, receivedAt, target ? output.volume : null) ?? null;
 
-                if (current.phase === 'sent') {
-                    if (performance.now() >= current.deadline) {
-                        retryRequest(session, current);
+                const now = performance.now();
+
+                if (current.phase === 'loading') {
+                    if (actual || !target || target.status === 'buffering') {
+                        current.deadline = now + 12000;
+                    } else if (now >= current.deadline) {
+                        fail(session, output.error ?? playbackError);
                     }
-                } else if (actual || !target || target.status === 'buffering') {
-                    current.deadline = performance.now() + 12000;
-                } else if (performance.now() >= current.deadline) {
-                    fail(session, output.error ?? playbackError);
+                } else if (now >= current.expiresAt) {
+                    fail(session, connectionError);
+                } else if (current.phase === 'offer' && now >= current.deadline) {
+                    queueRequest(current);
+                } else if (current.phase === 'sent' && now >= current.deadline) {
+                    retryRequest(session, current, 0);
                 }
             } catch {
                 fail(session, playbackError);
@@ -457,6 +551,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
     }
 
     return {
+        prepare,
         sync,
         sendRequest,
         reset,
@@ -506,6 +601,10 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
                 stop();
             } else {
                 activate(scope);
+
+                if (!scope.upload) {
+                    start(scope, false);
+                }
             }
 
             update();

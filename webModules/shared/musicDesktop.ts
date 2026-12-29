@@ -11,7 +11,7 @@ export type ListeningUgcLink = {
     streamId: string;
     peerId: string;
     requestId: string;
-} & ({ type: 'request'; transport: 'raw' } | { type: 'link'; url: string } | { type: 'unavailable' });
+} & ({ type: 'request'; transport: 'raw' } | { type: 'link' | 'offer'; url: string } | { type: 'unavailable' });
 
 export type ListeningUgcSourceStatus =
     | 'ok'

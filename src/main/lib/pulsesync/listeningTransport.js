@@ -47,6 +47,7 @@ function ugcLink(value) {
         !uuid(roomId) ||
         !uuid(streamId) ||
         !uuid(requestId) ||
+        (type === 'offer' ? requestId !== streamId : requestId.toLowerCase() === streamId.toLowerCase()) ||
         !Number.isSafeInteger(epoch) ||
         epoch < 1 ||
         typeof peerId !== 'string' ||
@@ -58,7 +59,7 @@ function ugcLink(value) {
         return null;
     const base = { roomId, epoch, streamId, peerId, requestId, type };
     if (type === 'request' && transport === 'raw') return { ...base, transport };
-    if (type === 'link' && typeof url === 'string' && url.length <= 4096 && url.startsWith('https://')) return { ...base, url };
+    if ((type === 'offer' || type === 'link') && typeof url === 'string' && url.length <= 4096 && url.startsWith('https://')) return { ...base, url };
     return type === 'unavailable' ? base : null;
 }
 

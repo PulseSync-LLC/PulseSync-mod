@@ -2,7 +2,7 @@ import { getPlayerInstance } from '../../core/values';
 import type { ListeningUgcDiagnostic, ListeningUgcSourceStatus } from '../../../../shared/musicDesktop';
 import type { Upload } from './ugcAudio';
 
-export type UploadResolution = { url?: string; diagnostic: ListeningUgcDiagnostic };
+export type UploadResolution = { url?: string; alternateUrl?: string; diagnostic: ListeningUgcDiagnostic };
 
 const storageUrl = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+storage\.yandex\.net\/[^/?#]/i;
 const streamUrl =
@@ -59,7 +59,7 @@ function audioProvider() {
 function readSource(
     info: Record<string, unknown> | undefined,
     trackId: string,
-): { status: ListeningUgcSourceStatus; url?: string } {
+): { status: ListeningUgcSourceStatus; url?: string; alternateUrl?: string } {
     if (!info) {
         return { status: 'missing' };
     }
@@ -98,7 +98,9 @@ function readSource(
     const url = candidates.find(isUploadLink);
 
     if (url) {
-        return { status: 'ok', url };
+        const alternateUrl = candidates.find((value): value is string => value !== url && isUploadLink(value));
+
+        return { status: 'ok', url, alternateUrl };
     }
 
     return { status: candidates.length ? 'invalid_url' : 'no_url' };
@@ -168,7 +170,7 @@ export async function resolveUploadLink(upload: Upload, signal: AbortSignal): Pr
         active = source.status;
 
         if (source.url) {
-            return { url: source.url, diagnostic: { active } };
+            return { url: source.url, alternateUrl: source.alternateUrl, diagnostic: { active } };
         }
     } catch {
         active = 'lookup_error';
@@ -198,7 +200,7 @@ export async function resolveUploadLink(upload: Upload, signal: AbortSignal): Pr
 
         const source = readSource(response?.downloadInfo, trackId);
 
-        return { url: source.url, diagnostic: { active, online: source.status } };
+        return { url: source.url, alternateUrl: source.alternateUrl, diagnostic: { active, online: source.status } };
     } catch (error) {
         return { diagnostic: { active, online: signal.aborted ? 'timeout' : requestFailure(error) } };
     }

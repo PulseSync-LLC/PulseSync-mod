@@ -147,17 +147,33 @@ export class UploadOutput {
     private readonly audio = new Audio();
     private readonly events = new AbortController();
     private readonly failed: () => void;
+    private readonly update: () => void;
     private starting = false;
     private playing = false;
+    private nextSeekAt = 0;
 
-    constructor(url: string, failed: () => void) {
+    constructor(url: string, failed: () => void, update: () => void) {
         this.failed = failed;
+        this.update = update;
 
         this.audio.muted = true;
         this.audio.preload = 'auto';
-        this.audio.addEventListener('error', failed, { signal: this.events.signal });
+
+        const { signal } = this.events;
+
+        this.audio.addEventListener('error', failed, { signal });
+        this.audio.addEventListener('loadedmetadata', update, { signal });
+        this.audio.addEventListener('seeked', update, { signal });
+        this.audio.addEventListener('playing', () => this.didPlay(), { signal });
         this.audio.crossOrigin = 'anonymous';
         this.audio.src = url;
+    }
+
+    private didPlay() {
+        if (!this.events.signal.aborted && !this.audio.paused && !this.audio.ended) {
+            this.playing = true;
+            this.update();
+        }
     }
 
     private play() {
@@ -169,7 +185,7 @@ export class UploadOutput {
         void this.audio.play().then(
             () => {
                 this.starting = false;
-                this.playing = !this.audio.paused;
+                this.didPlay();
             },
             (error: unknown) => {
                 this.starting = false;
@@ -188,7 +204,7 @@ export class UploadOutput {
 
         audio.volume = volume ?? 0;
 
-        if (volume === null || !target || target.status === 'buffering') {
+        if (volume === null || !target || target.status === 'buffering' || audio.error) {
             audio.muted = true;
             this.playing = false;
 
@@ -215,7 +231,8 @@ export class UploadOutput {
             audio.playbackRate = target.playbackRate;
         }
 
-        if (audio.readyState >= 1 && !aligned && !audio.seeking) {
+        if (audio.readyState >= 1 && !aligned && !audio.seeking && performance.now() >= this.nextSeekAt) {
+            this.nextSeekAt = performance.now() + 250;
             audio.currentTime = expected / 1000;
         }
 

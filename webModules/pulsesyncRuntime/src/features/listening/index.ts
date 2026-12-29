@@ -252,12 +252,18 @@ export function installListeningRuntime(): void {
         if (latest?.roomId !== frame.roomId || latest?.epoch !== frame.epoch) {
             commands.clear();
             lastSource = null;
+            waitingForUpload = null;
             reason = null;
             allowTakeover = false;
         }
 
         latest = frame;
         receivedAt = performance.now();
+
+        if (frame.role === 'listener' && frame.roomId !== leavingRoomId && currentFrame()) {
+            ugc.prepare(frame);
+        }
+
         trackSuggestions.sync();
         publishRole(frame);
         lockListeningControls(frame.role === 'listener' ? receivedAt + frame.validForMs : 0);
@@ -306,18 +312,26 @@ export function installListeningRuntime(): void {
         const marked = frame.queue.some((item) => isUgcTrack(item.trackId));
         const receiving = frame.role === 'listener' && marked;
         const uploadSource = leavingRoomId === frame.roomId ? null : ugc.sync(frame, snapshot, receivedAt);
-        const pendingUpload = localTrack && snapshot?.localTrackId && frame.ugc && !ugc.hasUpload;
+        const pendingUpload =
+            localTrack &&
+            snapshot?.localTrackId &&
+            frame.ugc &&
+            !ugc.hasUpload &&
+            !remote &&
+            leavingRoomId !== frame.roomId;
 
-        if (!pendingUpload || snapshot.playbackStatus !== 'playing') {
+        if (!pendingUpload || ['error', 'failed', 'stopped', 'ended'].includes(snapshot.playbackStatus)) {
             waitingForUpload = null;
         } else if (waitingForUpload?.id !== localTrack) {
             waitingForUpload = { id: localTrack, since: performance.now() };
         }
 
+        const preparing = waitingForUpload && performance.now() - waitingForUpload.since < 2000;
         const unavailable =
             localTrack &&
             !ugc.hasUpload &&
-            (!pendingUpload || (waitingForUpload && performance.now() - waitingForUpload.since >= 2000));
+            !remote &&
+            (!pendingUpload || (!preparing && snapshot?.playbackStatus === 'playing'));
 
         updateButton();
 
@@ -351,7 +365,7 @@ export function installListeningRuntime(): void {
                       durationMs: null,
                       playbackRate: 1,
                       reason: 'track_unavailable' as const,
-                      synchronization: null,
+                      synchronization: preparing ? ('preparing' as const) : null,
                       confirmedTargetId: null,
                   }
                 : null);
@@ -436,6 +450,10 @@ export function installListeningRuntime(): void {
                 reason = null;
                 synchronization = null;
                 confirmedTargetId = targetId;
+
+                if (receiving && localPlaybackStatus(getYnison()?.getLocalPlaybackSnapshot?.()) !== 'playing') {
+                    scheduleProcess();
+                }
 
                 if (frame.command) {
                     commands.add(frame.command.commandId);
