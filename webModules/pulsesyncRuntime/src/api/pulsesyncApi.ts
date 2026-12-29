@@ -45,8 +45,9 @@ import {
     clearTrackDownloads,
 } from '../features/downloads';
 import type { DownloadsClient } from '../../../shared/downloads';
-import type { PulseSyncApi as PublicPulseSyncApi, PulseSyncToastOptions } from '@pulsesync/yamusic-types';
-import type { AddonSettings, PulseSyncApi, PulseSyncPlayer, RuntimeServices } from '../contracts';
+import { notifySubscriptionListeners, type SubscriptionListener } from '../../../shared/subscription';
+import type { PulseSyncToastOptions } from '@pulsesync/yamusic-types';
+import type { AddonSettings, PulseSyncApi, PulseSyncClient, PulseSyncPlayer, RuntimeServices } from '../contracts';
 import { clamp, cloneValue, createEntityId, getPlayerInstance, normalizeAddonId } from '../core/values';
 import { callWithPlayer, tryStoreMethod } from '../features/player';
 import { enableNativeSlotTooltips } from '../features/nativeUi';
@@ -143,7 +144,10 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         return window.pulsesyncApi;
     }
 
-    const client: PublicPulseSyncApi &
+    const subscriptionListeners = new Set<SubscriptionListener>();
+    let unsubscribeSubscription: (() => void) | undefined;
+
+    const client: PulseSyncClient &
         DownloadsClient & {
             navigate: typeof navigate;
             setNativeLyricsOverride: typeof setNativeLyricsOverride;
@@ -357,6 +361,31 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         },
         async getPremiumStatus() {
             return Boolean(await getDesktopBridge().app.isPremiumUser());
+        },
+        getSubscription() {
+            return getDesktopBridge().app.getSubscription();
+        },
+        onSubscriptionChange(listener) {
+            if (typeof listener !== 'function') {
+                return () => {};
+            }
+
+            unsubscribeSubscription ??= getDesktopBridge().app.onSubscriptionChange((subscription) => {
+                notifySubscriptionListeners(subscriptionListeners, subscription, (error) =>
+                    console.error('[PulseSync] Subscription listener failed', error),
+                );
+            });
+
+            const callback: SubscriptionListener = (subscription) => listener(subscription);
+
+            subscriptionListeners.add(callback);
+
+            return () => {
+                if (subscriptionListeners.delete(callback) && subscriptionListeners.size === 0) {
+                    unsubscribeSubscription?.();
+                    unsubscribeSubscription = undefined;
+                }
+            };
         },
         async showToast(message: string, options: PulseSyncToastOptions | null = {}, ownerId?: string) {
             await getDesktopBridge().notifications.show({

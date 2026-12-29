@@ -31,7 +31,8 @@ export function createAddonApi(
     lifetime: AbortSignal,
 ): PulseSyncAddonApi {
     const identity = createAddonIdentity(addon)
-    const client = createAddonClient(getPulseSyncApi, identity.id, lifetime)
+    const lifecycle = createAddonLifecycle(lifetime)
+    const client = createAddonClient(getPulseSyncApi, identity.id, lifecycle)
     const namespaces = createAddonNamespaces(client, identity.id, lifetime)
 
     lifetime.addEventListener(
@@ -94,7 +95,7 @@ export function createAddonApi(
         client,
         pulsesyncApi: client,
         ...namespaces,
-        ...createAddonLifecycle(lifetime),
+        ...lifecycle,
         settings: createAddonSettingsStore(identity.id, getPulseSyncApi, lifetime),
         modSettings: Object.freeze({
             get: async (key: string) => {

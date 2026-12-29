@@ -265,10 +265,14 @@ export class IsolatedWebHostRuntime {
 
         const generation = ++this.definitionGeneration
         const signal = AbortSignal.any([activation.signal, this.bridge.addonApi.signal])
+        const lifecycle = createAddonLifecycle(signal)
+        const client = this.bridge.createActivationClient(lifecycle)
         const api = Object.freeze({
             ...this.bridge.addonApi,
-            ...this.bridge.diagnostics.instrument(createAddonLifecycle(signal), 'lifecycle', 'lifecycle'),
-            ...createAddonNamespaces(this.bridge.pulsesyncApi, undefined, signal, this.bridge.diagnostics),
+            client,
+            pulsesyncApi: client,
+            ...this.bridge.diagnostics.instrument(lifecycle, 'lifecycle', 'lifecycle'),
+            ...createAddonNamespaces(client, undefined, signal, this.bridge.diagnostics),
             assets: this.bridge.diagnostics.instrument(createAddonAssets(addonId, signal), 'assets'),
             net: this.bridge.diagnostics.instrument(createAddonNet(signal), 'net'),
         })

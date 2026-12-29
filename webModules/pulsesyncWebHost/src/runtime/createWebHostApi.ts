@@ -56,6 +56,10 @@ export function createWebHostApi(): PulseSyncWebHostApi {
                 capabilities.push('local-tracks-v1')
             }
 
+            if (['getSubscription', 'onSubscriptionChange'].every(method => typeof api?.[method] === 'function')) {
+                capabilities.push('subscription-v1')
+            }
+
             if (typeof api?.startTrackDownloads === 'function') {
                 capabilities.push('downloads-v1')
             }

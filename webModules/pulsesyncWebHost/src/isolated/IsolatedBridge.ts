@@ -1,5 +1,10 @@
 import type { PulseSyncResourceReadTarget } from '../../../pulsesyncRuntime/src/features/resourceReads'
 import type { DownloadOperation } from '../../../shared/downloads'
+import {
+    notifySubscriptionListeners,
+    type PulseSyncSubscription,
+    type SubscriptionListener,
+} from '../../../shared/subscription'
 import type {
     PulseSyncResourceHooks,
     PulseSyncResourceTarget,
@@ -200,6 +205,7 @@ export class IsolatedBridge {
     private readonly nativeLyricsListeners = new Set<(snapshot: NativeLyricsSnapshot) => void>()
     private readonly fullscreenPlayerListeners = new Set<(snapshot: FullscreenPlayerSnapshot) => void>()
     private readonly localTracksListeners = new Set<(change: LocalTracksChange) => void>()
+    private readonly subscriptionListeners = new Set<SubscriptionListener>()
     private readonly observedListeners = new WeakMap<object, WeakMap<object, unknown>>()
     private currentSettings: Record<string, unknown>
     private nextRequestId = 0
@@ -333,6 +339,18 @@ export class IsolatedBridge {
                             this.subscribeEvent('local-tracks', this.localTracksListeners, listener)
                     }
 
+                    if (property === 'onSubscriptionChange' && this.clientMethods.has(property)) {
+                        return (listener: SubscriptionListener) => {
+                            if (typeof listener !== 'function') {
+                                return () => {}
+                            }
+
+                            return this.subscribeEvent('subscription', this.subscriptionListeners, value =>
+                                listener(value),
+                            )
+                        }
+                    }
+
                     if (property === 'then' || typeof property !== 'string' || !this.clientMethods.has(property)) {
                         return undefined
                     }
@@ -423,6 +441,23 @@ export class IsolatedBridge {
                 warn: (...args: unknown[]) => this.log('warn', args),
                 error: (...args: unknown[]) => this.log('error', args),
             }),
+        })
+    }
+
+    createActivationClient(lifecycle: Pick<PulseSyncAddonApi, 'signal' | 'onCleanup'>) {
+        if (!this.clientMethods.has('onSubscriptionChange')) {
+            return this.pulsesyncApi
+        }
+
+        const onSubscriptionChange = (listener: SubscriptionListener) => {
+            lifecycle.signal.throwIfAborted()
+
+            return lifecycle.onCleanup(this.pulsesyncApi.onSubscriptionChange(listener))
+        }
+
+        return new Proxy(this.pulsesyncApi, {
+            get: (target, property) =>
+                property === 'onSubscriptionChange' ? onSubscriptionChange : Reflect.get(target, property),
         })
     }
 
@@ -972,6 +1007,14 @@ export class IsolatedBridge {
         if (message.type === 'local-tracks-change' && message.value && typeof message.value === 'object') {
             this.localTracksListeners.forEach(listener => listener(message.value as LocalTracksChange))
         }
+
+        if (message.type === 'subscription-change' && typeof message.value === 'object') {
+            notifySubscriptionListeners(
+                this.subscriptionListeners,
+                message.value as PulseSyncSubscription | null,
+                error => this.log('error', ['Subscription listener failed', error]),
+            )
+        }
     }
 
     private readonly handleWindowError = (event: ErrorEvent) => {
@@ -1049,6 +1092,7 @@ export class IsolatedBridge {
         this.nativeLyricsListeners.clear()
         this.fullscreenPlayerListeners.clear()
         this.localTracksListeners.clear()
+        this.subscriptionListeners.clear()
         this.flushDiagnostics()
     }
 }

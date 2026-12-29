@@ -69,6 +69,8 @@ const createPulseSyncDesktopBridge = (subscribe) => ({
         restart: () => ipcRenderer.send(Events.APPLICATION_RESTART),
         cancelStallRestart: () => ipcRenderer.send(Events.APP_STALL_CANCEL_RESTART),
         isPremiumUser: () => ipcRenderer.invoke('isPremiumUser'),
+        getSubscription: () => ipcRenderer.invoke(Events.PULSESYNC_SUBSCRIPTION_SNAPSHOT),
+        onSubscriptionChange: (listener) => subscribe(Events.PULSESYNC_SUBSCRIPTION_CHANGED, listener),
         onGpuStall: (listener) => subscribe(Events.GPU_STALL, listener),
         onStall: (listener) => subscribe(Events.APP_STALL, listener),
     },

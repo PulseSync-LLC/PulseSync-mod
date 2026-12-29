@@ -24,6 +24,17 @@ const ADDON_RECOVERY_STORE_KEY = 'pulsesyncAddonRecovery';
 const LEGACY_RECOVERY_MAX_JOURNAL = 128;
 const LEGACY_RECOVERY_MAX_AGE_MS = 60 * 1000;
 
+function normalizeSubscription(value) {
+    if (!value || !['free', 'basic', 'infinite'].includes(value.type) || typeof value.name !== 'string') return null;
+    if (value.expireAt === null && value.type !== 'free') {
+        return Object.freeze({ type: value.type, name: value.name, expireAt: null });
+    }
+    if (typeof value.expireAt !== 'string') return null;
+    const expiry = Date.parse(value.expireAt);
+    if (!Number.isFinite(expiry)) return null;
+    return Object.freeze({ type: value.type, name: value.name, expireAt: new Date(expiry).toISOString() });
+}
+
 function createEmptyAddonRecoveryState() {
     return {
         legacy: { active: null, journal: [], quarantine: {} },
@@ -188,6 +199,7 @@ class PulseSyncManager extends EventEmitter {
         this.isConnecting = false;
         this.clientAuthorizationKnown = false;
         this.clientAuthorized = false;
+        this.validationContext = store_js_1.get(store_js_2.StoreKeys.USER_VALIDATION_TOKEN)?.validationContext;
         this.userValidationRequired = store_js_1.get(store_js_2.StoreKeys.USER_VALIDATION_TOKEN) !== undefined;
         this.userValidationTokenValidated = false;
         this.userValidationConnectionError = false;
@@ -195,8 +207,13 @@ class PulseSyncManager extends EventEmitter {
         this.userValidationRefreshTimer = null;
         this.userValidationRevision = 0;
         this.legacyPremiumTimer = null;
+        this.legacyValidationTimer = null;
         this.isAuthorized = false;
         this.isPremium = false;
+        this.subscription = null;
+        this.subscriptionFallback = null;
+        this.premiumAfterExpiry = false;
+        this.subscriptionTimer = null;
         this._addonSettingsSnapshot = {};
         this._addonSettingsActions = new Map();
         this._allowedUrls = [];
@@ -583,10 +600,56 @@ class PulseSyncManager extends EventEmitter {
         }
     }
 
-    async updatePremiumState(isPremium, source = 'unknown') {
-        const nextValue = Boolean(isPremium);
+    getSubscription() {
+        this.expireSubscription();
+        return this.subscription;
+    }
+
+    expireSubscription() {
+        if (this.subscription?.expireAt && Date.parse(this.subscription.expireAt) <= Date.now()) {
+            void this.updatePremiumState(this.premiumAfterExpiry, 'SUBSCRIPTION_EXPIRED', this.subscriptionFallback);
+        }
+    }
+
+    updateSubscription(next) {
+        const previous = this.subscription;
+        if (previous?.type === next?.type && previous?.name === next?.name && previous?.expireAt === next?.expireAt) return;
+
+        this.subscription = next;
+        if (this.subscriptionTimer) clearTimeout(this.subscriptionTimer);
+        this.subscriptionTimer = null;
+        if (next?.expireAt) {
+            const expiresAt = Date.parse(next.expireAt);
+            const checkExpiry = () => {
+                if (this.subscription !== next) return;
+                const remaining = expiresAt - Date.now();
+                if (remaining <= 0) {
+                    this.expireSubscription();
+                    return;
+                }
+                scheduleExpiry(remaining);
+            };
+            // Long plans can outlive the maximum Node.js timeout.
+            const scheduleExpiry = (remaining) => {
+                this.subscriptionTimer = setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647));
+                this.subscriptionTimer.unref();
+            };
+            scheduleExpiry(expiresAt - Date.now());
+        }
+        if (!this.webContents.isDestroyed()) this.webContents.send(Events.PULSESYNC_SUBSCRIPTION_CHANGED, this.subscription);
+    }
+
+    async updatePremiumState(isPremium, source = 'unknown', subscription = null) {
+        const plan = normalizeSubscription(subscription);
+        const fallback = plan?.expireAt && subscription.fallback?.expireAt === null ? normalizeSubscription(subscription.fallback) : null;
+        const expired = plan?.expireAt && Date.parse(plan.expireAt) <= Date.now();
+        const keepPremium = Boolean(isPremium && (fallback || subscription?.premiumAfterExpiry === true));
+        const nextValue = expired ? keepPremium : Boolean(isPremium);
         const changed = this.isPremium !== nextValue;
         this.isPremium = nextValue;
+        this.subscriptionFallback = expired ? null : fallback;
+        this.premiumAfterExpiry = keepPremium;
+        this.updateSubscription(expired ? fallback : plan);
 
         if (!changed) return;
 
@@ -652,6 +715,10 @@ class PulseSyncManager extends EventEmitter {
     }
 
     requireUserValidation() {
+        if (this.legacyValidationTimer) {
+            clearTimeout(this.legacyValidationTimer);
+            this.legacyValidationTimer = null;
+        }
         this.userValidationRequired = true;
         // Keep the modern authorization requirement across logout and restart.
         if (store_js_1.get(store_js_2.StoreKeys.USER_VALIDATION_TOKEN) === undefined) {
@@ -661,7 +728,7 @@ class PulseSyncManager extends EventEmitter {
 
     async revokeUserValidation(source, forgetStoredToken = true) {
         this.clearUserValidationToken(forgetStoredToken);
-        await Promise.all([this.syncAuthorizationState(source), this.updatePremiumState(false, source)]);
+        await Promise.all([this.updatePremiumState(false, source), this.syncAuthorizationState(source)]);
     }
 
     clearUserValidationToken(forgetStoredToken = false) {
@@ -709,6 +776,7 @@ class PulseSyncManager extends EventEmitter {
     }
 
     async validateUserValidationToken(payload, source = 'USER_VALIDATION_TOKEN') {
+        if (this.clientAuthorizationKnown && !this.clientAuthorized) return;
         this.requireUserValidation();
         const token = typeof payload?.token === 'string' ? payload.token.trim() : '';
         if (!token) {
@@ -716,6 +784,10 @@ class PulseSyncManager extends EventEmitter {
             return;
         }
 
+        if (this.userValidationRefreshTimer) {
+            clearTimeout(this.userValidationRefreshTimer);
+            this.userValidationRefreshTimer = null;
+        }
         const revision = ++this.userValidationRevision;
         if (!this.userValidationTokenValidated) await this.syncAuthorizationState(`${source}_PENDING`);
         if (revision !== this.userValidationRevision) return;
@@ -742,10 +814,10 @@ class PulseSyncManager extends EventEmitter {
 
             this.userValidationTokenValidated = true;
             this.setUserValidationConnectionError(false);
-            store_js_1.set(store_js_2.StoreKeys.USER_VALIDATION_TOKEN, { token, expiresAt });
+            store_js_1.set(store_js_2.StoreKeys.USER_VALIDATION_TOKEN, { token, expiresAt, validationContext: this.validationContext });
             this.scheduleUserValidationTokenExpiration(expiresAt);
             this.scheduleUserValidationTokenRefresh({ token, expiresAt });
-            await this.updatePremiumState(data.isPremium === true, source);
+            await this.updatePremiumState(data.isPremium === true, source, data.subscription);
             await this.syncAuthorizationState(`${source}_VALID`);
         } catch (error) {
             if (revision !== this.userValidationRevision) return;
@@ -757,11 +829,11 @@ class PulseSyncManager extends EventEmitter {
             this.setUserValidationConnectionError(true);
             const tokenData = store_js_1.get(store_js_2.StoreKeys.USER_VALIDATION_TOKEN);
             const expiresAt = Number(tokenData?.expiresAt);
-            if (this.userValidationTokenValidated && tokenData?.token && Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+            if (this.userValidationTokenValidated && tokenData?.token === token && Number.isFinite(expiresAt) && expiresAt > Date.now()) {
                 this.scheduleUserValidationTokenRefresh(tokenData, USER_VALIDATION_RETRY_DELAY_MS);
                 return;
             }
-            const revoked = this.revokeUserValidation('USER_VALIDATION_TOKEN_ERROR', false);
+            const revoked = this.revokeUserValidation('USER_VALIDATION_TOKEN_ERROR', Boolean(tokenData?.token && tokenData.token !== token));
             this.scheduleUserValidationTokenRefresh(payload, USER_VALIDATION_RETRY_DELAY_MS);
             await revoked;
         }
@@ -952,22 +1024,7 @@ class PulseSyncManager extends EventEmitter {
                 token: args.token,
                 expiresAt: args.expiresAt,
             });
-            try {
-                const res = await fetch('https://ru-node-1.pulsesync.dev/user/subscription/validate', {
-                    method: 'GET',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        Authorization: `Bearer ${args.token}`,
-                    },
-                });
-                const data = await res.json();
-                if (this.userValidationRequired) return;
-                await this.updatePremiumState(Boolean(data?.ok && data?.isPremium), 'PREMIUM_CHECK_TOKEN');
-            } catch (error) {
-                if (this.userValidationRequired) return;
-                this.logger.warn(`PREMIUM_CHECK_TOKEN: validation error (${error.message})`);
-                await this.updatePremiumState(false, 'PREMIUM_CHECK_TOKEN_ERROR');
-            }
+            await this.validatePremium(args.token, 'PREMIUM_CHECK_TOKEN');
         });
 
         this.socket.on('AUTH_STATUS', async (payload) => {
@@ -976,10 +1033,14 @@ class PulseSyncManager extends EventEmitter {
                 clearTimeout(this.legacyPremiumTimer);
                 this.legacyPremiumTimer = null;
             }
+            const context = typeof payload?.validationContext === 'string' && /^[a-f0-9]{64}$/.test(payload.validationContext) ? payload.validationContext : undefined;
+            const switched = context && this.validationContext !== context;
+            const legacy = !this.userValidationRequired;
             this.requireUserValidation();
             this.clientAuthorizationKnown = true;
             this.clientAuthorized = payload?.authorized === true;
-            if (!this.clientAuthorized) {
+            this.validationContext = this.clientAuthorized ? context : undefined;
+            if (!this.clientAuthorized || switched || legacy) {
                 await this.revokeUserValidation('CLIENT_AUTH_STATUS');
                 return;
             }
@@ -1359,7 +1420,9 @@ class PulseSyncManager extends EventEmitter {
     async setAddonSetting(addonId, key, value) {
         if (!this.isAuthorized || !this.socket?.connected) throw new Error('PulseSync desktop client is unavailable');
         if (
-            typeof key !== 'string' || !key || key.length > 128 ||
+            typeof key !== 'string' ||
+            !key ||
+            key.length > 128 ||
             !['boolean', 'number', 'string'].includes(typeof value) ||
             (typeof value === 'number' && !Number.isFinite(value)) ||
             (typeof value === 'string' && value.length > 8192)
@@ -1367,8 +1430,12 @@ class PulseSyncManager extends EventEmitter {
             throw new TypeError('Invalid addon setting');
         }
 
-        const result = await this.socket.timeout(5000).emitWithAck('ADDON_SETTINGS_SET', { addonId, key, value })
-            .catch(() => { throw new Error('PulseSync desktop client did not acknowledge the settings write'); });
+        const result = await this.socket
+            .timeout(5000)
+            .emitWithAck('ADDON_SETTINGS_SET', { addonId, key, value })
+            .catch(() => {
+                throw new Error('PulseSync desktop client did not acknowledge the settings write');
+            });
         if (result?.ok !== true) throw new Error(result?.error || 'Could not save addon setting');
         return true;
     }
@@ -1697,12 +1764,17 @@ class PulseSyncManager extends EventEmitter {
         }
     }
 
-    async validatePremium() {
+    async validatePremium(token, source = 'validatePremium') {
         if (this.userValidationRequired || this.userValidationTokenValidated) return;
-        const tokenData = store_js_1.get(store_js_2.StoreKeys.PREMIUM_CHECK_TOKEN);
-        if (!tokenData?.token) {
+        if (this.legacyValidationTimer) {
+            clearTimeout(this.legacyValidationTimer);
+            this.legacyValidationTimer = null;
+        }
+        const revision = ++this.userValidationRevision;
+        const checkToken = token ?? store_js_1.get(store_js_2.StoreKeys.PREMIUM_CHECK_TOKEN)?.token;
+        if (!checkToken) {
             this.logger.warn('validatePremium: no token available');
-            this.isPremium = false;
+            await this.updatePremiumState(false, 'validatePremium_missing');
             return;
         }
         try {
@@ -1710,21 +1782,36 @@ class PulseSyncManager extends EventEmitter {
                 method: 'GET',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${tokenData.token}`,
+                    Authorization: `Bearer ${checkToken}`,
                 },
+                signal: AbortSignal.timeout(5000),
             });
-            const data = await res.json();
-            if (this.userValidationRequired) return;
-            if (data.ok) {
-                await this.updatePremiumState(data.isPremium, 'validatePremium');
+            const data = res.ok ? await res.json() : null;
+            if (this.userValidationRequired || revision !== this.userValidationRevision) return;
+            const expiresAt = Number(data?.expiresAt);
+            if (data?.ok === true && Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+                this.legacyValidationTimer = setTimeout(
+                    () => {
+                        this.legacyValidationTimer = null;
+                        if (this.userValidationRequired || revision !== this.userValidationRevision) return;
+                        if (Date.now() >= expiresAt) {
+                            void this.updatePremiumState(false, 'PREMIUM_CHECK_TOKEN_EXPIRED');
+                        } else {
+                            void this.validatePremium(checkToken, 'PREMIUM_CHECK_TOKEN_REFRESH');
+                        }
+                    },
+                    Math.min(USER_VALIDATION_REFRESH_INTERVAL_MS, expiresAt - Date.now()),
+                );
+                this.legacyValidationTimer.unref();
+                await this.updatePremiumState(data.isPremium === true, source, data.subscription);
             } else {
-                this.logger.warn(`validatePremium: validation failed (${data.message || 'no message'})`);
-                await this.updatePremiumState(false, 'validatePremium_failed');
+                this.logger.warn(`${source}: validation failed (HTTP ${res.status})`);
+                await this.updatePremiumState(false, `${source}_failed`);
             }
         } catch (e) {
-            if (this.userValidationRequired) return;
-            this.logger.warn(`validatePremium: error during validation (${e.message})`);
-            await this.updatePremiumState(false, 'validatePremium_error');
+            if (this.userValidationRequired || revision !== this.userValidationRevision) return;
+            this.logger.warn(`${source}: error during validation (${e.message})`);
+            await this.updatePremiumState(false, `${source}_error`);
         }
     }
 
@@ -1733,6 +1820,7 @@ class PulseSyncManager extends EventEmitter {
     }
 
     get isPremiumUser() {
+        this.expireSubscription();
         return this.isPremium;
     }
 }

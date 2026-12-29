@@ -24,6 +24,7 @@ import type {
 } from '@pulsesync/yamusic-types'
 
 import type { NativeLyricsOverride } from '../../shared/nativeLyrics'
+import type { PulseSyncSubscriptionApi } from '../../shared/subscription'
 import type { ModSettingValue } from './runtime/addonModSettings'
 import type { NativeLyricsResult, PulseSyncResourceReadTarget } from '../../pulsesyncRuntime/src/features/resourceReads'
 export type PulseSyncResourcesApi = ResourceHooksApi & {
@@ -35,6 +36,7 @@ export type PulseSyncResourcesApi = ResourceHooksApi & {
 export type Cleanup = () => void
 export type PulseSyncApi = Record<string, unknown>
 export type PulseSyncWebHostClient = PulseSyncWebHostApiV1 &
+    PulseSyncSubscriptionApi &
     DownloadsClient & {
         setNativeLyricsOverride?: (lyrics: NativeLyricsOverride) => Promise<boolean>
         clearNativeLyricsOverride?: () => Promise<boolean>

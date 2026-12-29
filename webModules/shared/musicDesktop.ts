@@ -1,4 +1,5 @@
 import type { DownloadOperation } from './downloads';
+import type { PulseSyncSubscriptionApi } from './subscription';
 
 type Cleanup = () => void;
 type Subscription<Args extends unknown[]> = (listener: (...args: Args) => void) => Cleanup;
@@ -137,7 +138,7 @@ export type PulseSyncDesktopBridge = {
         install: () => void;
         onAvailable: Subscription<[currentVersion: string, newVersion: string, nonce?: number]>;
     };
-    app: {
+    app: PulseSyncSubscriptionApi & {
         restart: () => void;
         cancelStallRestart: () => void;
         isPremiumUser: () => Promise<unknown>;

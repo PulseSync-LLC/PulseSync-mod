@@ -122,8 +122,10 @@ export function createAddonSettingsStore(
 export function createAddonClient(
     getApi: () => PulseSyncApi | undefined,
     ownerId?: string,
-    lifetime?: AbortSignal,
+    lifecycle?: Pick<PulseSyncAddonApi, 'signal' | 'onCleanup'>,
 ): PulseSyncWebHostClient {
+    const lifetime = lifecycle?.signal
+
     return Object.freeze(
         new Proxy(Object.create(null) as PulseSyncWebHostClient, {
             get: (_target, property) => {
@@ -168,6 +170,8 @@ export function createAddonClient(
                             'setFullscreenPlayerMode',
                             'listLocalTracks',
                             'onLocalTracksChange',
+                            'getSubscription',
+                            'onSubscriptionChange',
                         ].includes(property)
                     ) {
                         lifetime?.throwIfAborted()
@@ -230,6 +234,10 @@ export function createAddonClient(
                     }
 
                     const result = Reflect.apply(value, api, args)
+
+                    if (property === 'onSubscriptionChange' && lifecycle && typeof result === 'function') {
+                        return lifecycle.onCleanup(result as Cleanup)
+                    }
 
                     if (property === 'getModSettingSnapshot' || typeof result === 'function') {
                         return result

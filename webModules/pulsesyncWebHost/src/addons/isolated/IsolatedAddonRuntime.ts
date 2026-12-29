@@ -83,6 +83,7 @@ const ISOLATED_SUBSCRIPTIONS = {
     'native-lyrics': { methodName: 'onNativeLyricsChange', eventType: 'native-lyrics-change' },
     'fullscreen-player': { methodName: 'onFullscreenPlayerChange', eventType: 'fullscreen-player-change' },
     'local-tracks': { methodName: 'onLocalTracksChange', eventType: 'local-tracks-change' },
+    subscription: { methodName: 'onSubscriptionChange', eventType: 'subscription-change' },
 } as const
 
 function toTransportValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {

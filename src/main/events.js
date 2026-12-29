@@ -785,6 +785,7 @@ const handleApplicationEvents = (window) => {
         return await electron_1.shell.openPath(electron_1.app.getPath('userData') + '/config.json');
     });
     ipcRegistry.handle('setPathWithNativeDialog', async (event, key, defaultPath = undefined, properties = undefined) => {
+        if (!store_js_1.isRendererStoreKey(key)) return;
         const { canceled, filePaths } = await electron_1.dialog.showOpenDialog({
             defaultPath: defaultPath,
             properties: properties,
@@ -1319,10 +1320,12 @@ const handleApplicationEvents = (window) => {
         return value;
     };
     ipcRegistry.handle(events_js_1.Events.NATIVE_STORE_GET, (event, key) => {
+        if (!store_js_1.isRendererStoreKey(key)) return undefined;
         eventsLogger.info(`Event received`, events_js_1.Events.NATIVE_STORE_GET, key);
         return store_js_1.get(key);
     });
     ipcRegistry.handle(events_js_1.Events.NATIVE_STORE_SET, (event, key, value) => {
+        if (!store_js_1.isRendererStoreKey(key)) return undefined;
         if (key === CUSTOM_SHADER_SOURCE_KEY && (typeof value !== 'string' || Buffer.byteLength(value, 'utf8') > 64 * 1024)) {
             throw new Error('Некорректный исходный код пользовательского шейдера');
         }
@@ -1330,7 +1333,7 @@ const handleApplicationEvents = (window) => {
         return setNativeStoreValue(key, value);
     });
     ipcRegistry.on(events_js_1.Events.NATIVE_STORE_SET, (event, key, value) => {
-        if (key === CUSTOM_SHADER_SOURCE_KEY) return;
+        if (!store_js_1.isRendererStoreKey(key) || key === CUSTOM_SHADER_SOURCE_KEY) return;
         eventsLogger.info(`Event received`, events_js_1.Events.NATIVE_STORE_SET, key, value);
         setNativeStoreValue(key, value);
     });
@@ -1531,6 +1534,7 @@ const sendRefreshRepositoryMeta = (window) => {
 exports.sendRefreshRepositoryMeta = sendRefreshRepositoryMeta;
 
 const sendNativeStoreUpdate = (key, value, window = undefined) => {
+    if (!store_js_1.isRendererStoreKey(key)) return;
     if (
         key === 'modSettings' ||
         key === 'modSettings.miniplayer' ||
@@ -1842,6 +1846,7 @@ const registerGlobalApplicationEvents = () => {
     ipcRegistry.handle('get-zoom-level', getZoomLevel);
     ipcRegistry.handle('set-zoom-level', setZoomLevel);
 
+    ipcRegistry.handle(events_js_1.Events.PULSESYNC_SUBSCRIPTION_SNAPSHOT, () => getPulseSyncManager()?.getSubscription() ?? null);
     ipcRegistry.handle('isPremiumUser', () => {
         eventsLogger.info('Event handle', 'isPremiumUser');
         return getPulseSyncManager().isPremiumUser;

@@ -1,4 +1,5 @@
 import type { MusicDesktopBridge, ShortcutsHelperAction, ShortcutsHelperResult } from '../../shared/musicDesktop';
+import type { PulseSyncSubscriptionApi } from '../../shared/subscription';
 import type { DownloadsClient } from '../../shared/downloads';
 import type { PulseSyncApi as PublicPulseSyncApi } from '@pulsesync/yamusic-types';
 import type { NativeControlTools, NativeControlsRenderer } from './features/nativeControls';
@@ -30,10 +31,12 @@ export type PulseSyncPlayer = Record<string, any> & {
     togglePause?: (...args: unknown[]) => unknown;
 };
 
-export type PulseSyncApi = PublicPulseSyncApi &
+export type PulseSyncClient = PublicPulseSyncApi & PulseSyncSubscriptionApi;
+
+export type PulseSyncApi = PulseSyncClient &
     DownloadsClient &
     UnknownRecord & {
-        readonly client: Readonly<PublicPulseSyncApi>;
+        readonly client: Readonly<PulseSyncClient>;
         _addonSettings: AddonSettingsSnapshot;
         _addonSettingsListeners: Map<string, Set<(settings: AddonSettings) => void>>;
         _modSettingsListeners: Map<string, Set<ModSettingListener>>;
