@@ -63,18 +63,18 @@ runs:
           uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ${{ env.YARN_CACHE_FOLDER }}
-              key: mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-${{ hashFiles('yarn.lock', 'src/yarn.lock', 'src/vendor/**', 'webModules/*/yarn.lock') }}
+              key: mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.19.0-${{ hashFiles('yarn.lock', 'src/yarn.lock', 'src/vendor/**', 'webModules/*/yarn.lock') }}
               restore-keys: |
-                  mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-
+                  mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.19.0-
 
         - name: Restore release recovery Yarn package cache
           if: inputs.build == 'false'
           uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ${{ env.YARN_CACHE_FOLDER }}
-              key: mod-yarn-recovery-v1-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-${{ hashFiles('yarn.lock') }}
+              key: mod-yarn-recovery-v1-${{ runner.os }}-${{ runner.arch }}-yarn4.19.0-${{ hashFiles('yarn.lock') }}
               restore-keys: |
-                  mod-yarn-recovery-v1-${{ runner.os }}-${{ runner.arch }}-yarn4.18.1-
+                  mod-yarn-recovery-v1-${{ runner.os }}-${{ runner.arch }}-yarn4.19.0-
 
         - name: Install toolset dependencies
           shell: pwsh

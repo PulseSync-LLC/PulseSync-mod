@@ -1,6 +1,6 @@
 {
     "name": "@pulsesync/runtime",
-    "packageManager": "yarn@4.18.1",
+    "packageManager": "yarn@4.19.0",
     "private": true,
     "version": "0.1.0",
     "type": "module",
