@@ -13,6 +13,7 @@ const { release } = require('node:os');
 const { pulseSyncDevConfig } = require('../pulsesyncDevConfig.js');
 const Logger_js_1 = require('../../packages/logger/Logger.js');
 const thumbnailDrawner = require('./thumbnailDrawner.js');
+const { durations: reactionDurations, dislikeSkipDelay, getReaction } = require('./thumbnailReactions.js');
 const taskBarExtensionLogger = new Logger_js_1.Logger('TaskBarExtension');
 
 const sharp = require('./sharp.js');
@@ -40,6 +41,7 @@ let lastThumbnailRenderState = null;
 let lastThumbnailPresentationMode = null;
 let lastThumbnailRequestStateKey = null;
 let activeThumbnailAnimation = null;
+let pendingDislike = null;
 let pendingTaskbarPlayState = null;
 let nativeThemeListener = null;
 let lastThumbarStateKey = null;
@@ -193,7 +195,7 @@ const getThumbnailTransitionDurationMs = (transitionDirection) => {
         return THUMBNAIL_PLAY_STATE_TRANSITION_DURATION_MS;
     }
 
-    return THUMBNAIL_TRANSITION_DURATION_MS;
+    return reactionDurations[transitionDirection] ?? THUMBNAIL_TRANSITION_DURATION_MS;
 };
 
 const getThumbnailTransitionFrameCount = (transitionDurationMs) => {
@@ -279,6 +281,9 @@ const createThumbnailRenderState = (playerState, currentTrackBuffer, previousTra
         previousTrack,
         currentTrack: currentTrackBuffer,
         nextTrack,
+        rating: playerState.rating,
+        previousDisliked: isRepeatOne ? playerState.rating === 'disliked' : playerState.previousDisliked,
+        nextDisliked: isRepeatOne ? playerState.rating === 'disliked' : playerState.nextDisliked,
         isPlaying: !playerState.isPaused,
         isRepeatOne,
         isShuffled: !!playerState.actionsStore?.shuffle,
@@ -307,6 +312,9 @@ const getThumbnailRenderStateKey = (renderState) => {
         renderState.previousTrackImageKey ?? '',
         renderState.nextTrackId ?? '',
         renderState.nextTrackImageKey ?? '',
+        renderState.rating === 'disliked' ? '1' : '0',
+        renderState.previousDisliked ? '1' : '0',
+        renderState.nextDisliked ? '1' : '0',
         renderState.isPlaying ? '1' : '0',
         renderState.isRepeatOne ? '1' : '0',
         renderState.isShuffled ? '1' : '0',
@@ -344,6 +352,9 @@ const getThumbnailRequestStateKey = (playerState) => {
         isRepeatOne ? (playerState.track?.id ?? '') : (playerState.nextTrack?.id ?? ''),
         isRepeatOne ? (getTrackCoverUrl(playerState.track) ?? '') : (getTrackCoverUrl(playerState.nextTrack) ?? ''),
         playerState.isPaused ? '0' : '1',
+        playerState.rating ?? '',
+        playerState.previousDisliked ? '1' : '0',
+        playerState.nextDisliked ? '1' : '0',
         isRepeatOne ? '1' : '0',
         store.shuffle ? '1' : '0',
     ].join(':');
@@ -357,6 +368,7 @@ const createFallbackThumbnailRenderState = (renderState) => {
     return {
         previousTrack: null,
         currentTrack: renderState.currentTrack,
+        rating: renderState.rating,
         nextTrack: null,
         isPlaying: renderState.isPlaying,
         isRepeatOne: renderState.isRepeatOne,
@@ -426,7 +438,17 @@ const renderThumbnailState = async (iconicThumbnail, frame, renderState, isCurre
 
     if (!thumbnailBufferPromise) {
         thumbnailBufferPromise = thumbnailDrawner
-            .drawThumbnail(width, height, renderState.previousTrack, renderState.currentTrack, renderState.nextTrack, renderState.isPlaying, undefined, contentWidth)
+            .drawThumbnail(
+                width,
+                height,
+                renderState.previousTrack,
+                renderState.currentTrack,
+                renderState.nextTrack,
+                renderState.isPlaying,
+                undefined,
+                contentWidth,
+                renderState,
+            )
             .catch((error) => {
                 renderedThumbnailBufferCache.delete(cacheKey);
                 throw error;
@@ -499,6 +521,7 @@ const attachThumbnail = (window, mode) => {
 
 const taskBarExtension = (window) => {
     if (taskbarWindow === window) return;
+    cancelPendingDislike();
     cancelPendingTaskbarPlayState();
     clearIconicThumbnail();
     taskbarWindow = window;
@@ -526,6 +549,7 @@ const taskBarExtension = (window) => {
 
     window.once('closed', () => {
         if (window !== taskbarWindow) return;
+        cancelPendingDislike();
         cancelPendingTaskbarPlayState();
         clearIconicThumbnail();
         electron_1.nativeTheme.removeListener('updated', nativeThemeListener);
@@ -571,11 +595,50 @@ const updateTaskbarPlayerState = (window, nextPlayerState) => {
     }, TASKBAR_PLAY_STATE_SETTLE_MS);
 };
 
+const cancelPendingDislike = () => {
+    if (pendingDislike) clearTimeout(pendingDislike.timer);
+    pendingDislike = null;
+};
+
+// Only a dislike initiated by this toolbar owns a skip. The player can publish the rating asynchronously.
+const syncPendingDislike = (window) => {
+    const pending = pendingDislike;
+    if (!pending) return;
+    if (pending.trackId !== playerState.track?.id || (pending.confirmed && playerState.rating !== 'disliked')) {
+        cancelPendingDislike();
+        return;
+    }
+    if (pending.confirmed || playerState.rating !== 'disliked') return;
+    clearTimeout(pending.timer);
+    pending.confirmed = true;
+    pending.timer = setTimeout(() => {
+        if (pending !== pendingDislike) return;
+        pendingDislike = null;
+        if (taskbarWindow !== window || window.isDestroyed() || playerState?.track?.id !== pending.trackId || playerState.rating !== 'disliked') return;
+        events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.MOVE_FORWARD);
+    }, dislikeSkipDelay);
+};
+
 const onPlayerStateChange = (window, newPlayerState) => {
     if (window !== taskbarWindow || window.isDestroyed()) return;
 
     if (typeof newPlayerState !== 'undefined') {
+        const previous = playerState;
         updateTaskbarPlayerState(window, newPlayerState);
+        syncPendingDislike(window);
+        if (previous?.track?.id && previous.track.id === playerState.track?.id) {
+            if (playerState.rating === 'disliked') {
+                playerState.dislikedAt = getReaction(previous.rating, playerState.rating) === 'dislike' ? performance.now() : previous.dislikedAt;
+            }
+            // Queue details may arrive in several reports while Sharp is waiting for the new cover.
+            playerState.dislikeFromId = previous.dislikeFromId;
+        } else if (
+            previous?.dislikedAt != null &&
+            performance.now() - previous.dislikedAt < reactionDurations.dislike &&
+            (previous.nextTrack?.id === playerState.track?.id || (!previous.nextTrack && playerState.previousTrack?.id === previous.track.id))
+        ) {
+            playerState.dislikeFromId = previous.track.id;
+        }
     }
 
     updateTaskbarExtension(window);
@@ -635,9 +698,28 @@ const createTaskbarTrackSnapshot = (track) => {
     };
 };
 
+// The bridge reports ratings only for the current song. Carry known neighbours by ID, never by cover URL.
+const wasDisliked = (id) => {
+    if (!id || !playerState) return false;
+    if (id === playerState.track?.id) return playerState.rating === 'disliked';
+    if (id === playerState.previousTrack?.id) return playerState.previousDisliked;
+    if (id === playerState.nextTrack?.id) return playerState.nextDisliked;
+    return false;
+};
+
+const getTrackRating = (actions) => {
+    if (actions?.isDisliked === true) return 'disliked';
+    if (actions?.isLiked === true) return 'liked';
+    // The player omits isLiked until the library has loaded.
+    return actions?.isLiked === false && actions.isDisliked === false ? 'none' : null;
+};
+
 const createTaskbarPlayerStateSnapshot = (nextPlayerState) => {
     return {
         status: nextPlayerState?.status,
+        rating: getTrackRating(nextPlayerState?.actionsStore),
+        previousDisliked: wasDisliked(nextPlayerState?.previousTrack?.id),
+        nextDisliked: wasDisliked(nextPlayerState?.nextTrack?.id),
         isPaused: !(typeof nextPlayerState?.isPlaying === 'boolean' ? nextPlayerState.isPlaying : nextPlayerState?.status === 'playing'),
         track: createTaskbarTrackSnapshot(nextPlayerState?.track),
         previousTrack: createTaskbarTrackSnapshot(nextPlayerState?.previousTrack),
@@ -798,8 +880,12 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
 
         const nextRenderStateKey = getThumbnailRenderStateKey(nextRenderState);
 
+        const previousState = activeThumbnailAnimation?.renderState ?? lastThumbnailRenderState;
+        const sameTrack = previousState?.trackId && previousState.trackId === nextRenderState.trackId;
+        const reaction = !force && sameTrack ? getReaction(previousState.rating, nextRenderState.rating) : null;
         if (activeThumbnailAnimation) {
             if (
+                !reaction &&
                 activeThumbnailAnimation.contentWidth === contentWidth &&
                 (activeThumbnailAnimation.targetRenderStateKey === nextRenderStateKey || activeThumbnailAnimation.targetTrackId === nextRenderState.trackId)
             ) {
@@ -817,8 +903,11 @@ const setIconicThumbnail = async (playerState, { force = false, adjacentImageBuf
             cancelThumbnailAnimation();
         }
 
-        let transitionFromState = lastThumbnailRenderState;
-        let transitionDirection = getThumbnailTransitionDirection(lastThumbnailRenderState, nextRenderState);
+        let transitionFromState = previousState;
+        let transitionDirection = reaction ?? getThumbnailTransitionDirection(transitionFromState, nextRenderState);
+        if (!sameTrack && playerState.dislikeFromId && previousState?.trackId === playerState.dislikeFromId) {
+            transitionDirection = 'dislike-forward';
+        }
 
         if (lastThumbnailPresentationMode === 'fallback' && nextRenderState.currentTrack) {
             transitionFromState = createFallbackThumbnailRenderState(nextRenderState);
@@ -1014,6 +1103,7 @@ const updateTaskbarExtension = (window) => {
     }
 
     if (!enabled || !playerState?.track) {
+        cancelPendingDislike();
         if (lastThumbarStateKey) clearTaskbarExtension(window);
         return;
     }
@@ -1042,6 +1132,37 @@ const updateThumbarButtons = (window) => {
     }
 
     const isGenerative = playerState.track?.id.startsWith('generative');
+    const swapRatings = store_js_1.getModSettings()?.playerBarEnhancement?.changeDislikeButtonPos;
+    const likeButton = {
+        tooltip: 'Like',
+        icon: store.liked ? assets[systemTheme].liked : assets[systemTheme].like,
+        flags: isGenerative ? ['disabled'] : undefined,
+        click() {
+            cancelPendingDislike();
+            pushTransitionAnimationDeadline();
+            taskBarExtensionLogger.log('Like Toggled');
+            events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.TOGGLE_LIKE);
+        },
+    };
+    const dislikeButton = {
+        tooltip: 'Dislike',
+        icon: store.disliked ? assets[systemTheme].disliked : assets[systemTheme].dislike,
+        flags: isGenerative ? ['disabled'] : undefined,
+        click() {
+            pushTransitionAnimationDeadline();
+            taskBarExtensionLogger.log('Dislike Toggled');
+            const shouldSkip = !pendingDislike && !playerState?.actionsStore?.isDisliked;
+            cancelPendingDislike();
+            if (shouldSkip && playerState?.track?.id) {
+                pendingDislike = {
+                    trackId: playerState.track.id,
+                    confirmed: false,
+                    timer: setTimeout(cancelPendingDislike, THUMBNAIL_ANIMATION_GRACE_MS),
+                };
+            }
+            events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.TOGGLE_DISLIKE);
+        },
+    };
 
     let buttons = [
         {
@@ -1054,37 +1175,13 @@ const updateThumbarButtons = (window) => {
                 events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.TOGGLE_SHUFFLE);
             },
         },
-        store_js_1.getModSettings().playerBarEnhancement.changeDislikeButtonPos
-            ? {
-                  tooltip: 'Dislike',
-                  icon: store.disliked ? assets[systemTheme].disliked : assets[systemTheme].dislike,
-                  flags: isGenerative ? ['disabled'] : undefined,
-                  click() {
-                      pushTransitionAnimationDeadline();
-                      taskBarExtensionLogger.log('Dislike Toggled');
-                      events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.TOGGLE_DISLIKE);
-                      if (!store.disliked) {
-                          setTimeout(() => {
-                              events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.MOVE_FORWARD);
-                          }, 200);
-                      }
-                  },
-              }
-            : {
-                  tooltip: 'Like',
-                  icon: store.liked ? assets[systemTheme].liked : assets[systemTheme].like,
-                  flags: isGenerative ? ['disabled'] : undefined,
-                  click() {
-                      pushTransitionAnimationDeadline();
-                      taskBarExtensionLogger.log('Like Toggled');
-                      events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.TOGGLE_LIKE);
-                  },
-              },
+        swapRatings ? dislikeButton : likeButton,
         {
             tooltip: 'Previous',
             icon: assets[systemTheme].previous,
             flags: availability.previousUnavailable ? ['disabled'] : undefined,
             click() {
+                cancelPendingDislike();
                 pushTransitionAnimationDeadline();
                 taskBarExtensionLogger.log('Previous');
                 events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.MOVE_BACKWARD);
@@ -1104,37 +1201,13 @@ const updateThumbarButtons = (window) => {
             icon: assets[systemTheme].next,
             flags: availability.nextUnavailable ? ['disabled'] : undefined,
             click() {
+                cancelPendingDislike();
                 pushTransitionAnimationDeadline();
                 taskBarExtensionLogger.log('Next Toggled');
                 events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.MOVE_FORWARD);
             },
         },
-        store_js_1.getModSettings().playerBarEnhancement.changeDislikeButtonPos
-            ? {
-                  tooltip: 'Like',
-                  icon: store.liked ? assets[systemTheme].liked : assets[systemTheme].like,
-                  flags: isGenerative ? ['disabled'] : undefined,
-                  click() {
-                      pushTransitionAnimationDeadline();
-                      taskBarExtensionLogger.log('Like Toggled');
-                      events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.TOGGLE_LIKE);
-                  },
-              }
-            : {
-                  tooltip: 'Dislike',
-                  icon: store.disliked ? assets[systemTheme].disliked : assets[systemTheme].dislike,
-                  flags: isGenerative ? ['disabled'] : undefined,
-                  click() {
-                      pushTransitionAnimationDeadline();
-                      taskBarExtensionLogger.log('Dislike Toggled');
-                      events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.TOGGLE_DISLIKE);
-                      if (!store.disliked) {
-                          setTimeout(() => {
-                              events_js_1.sendPlayerAction(window, playerActions_js_1.PlayerActions.MOVE_FORWARD);
-                          }, 200);
-                      }
-                  },
-              },
+        swapRatings ? likeButton : dislikeButton,
         {
             tooltip: 'Repeat',
             icon: repeatAsset,

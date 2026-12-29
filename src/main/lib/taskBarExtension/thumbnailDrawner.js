@@ -1,4 +1,5 @@
 const sharp = require('./sharp.js');
+const { durations, dislikedGray, getReactionLayer, tintLayer } = require('./thumbnailReactions.js');
 
 const roundedMaskCache = new Map();
 const preparedTrackImageCache = new WeakMap();
@@ -101,17 +102,20 @@ async function prepareTrackImage(trackBuffer, size) {
 }
 
 function getLayout(width, height, isPlaying = true) {
-    const currentSize = isPlaying ? height : Math.floor(height * 0.9);
+    const fullSize = isPlaying ? height : Math.floor(height * 0.9);
+    const inset = (3 * height) / 109;
+    const currentSize = fullSize - 2 * inset;
     const smallSize = Math.floor(height * 0.9);
     const gap = Math.floor(height * 0.15);
 
-    const currentLeft = Math.floor(width / 2) - Math.floor(currentSize / 2);
-    const currentTop = isPlaying ? 0 : Math.floor(height / 2) - Math.floor(currentSize / 2);
+    const currentLeft = Math.floor(width / 2) - Math.floor(fullSize / 2);
+    const currentTop = Math.floor(height / 2) - Math.floor(fullSize / 2);
 
     const sideTop = Math.floor(height / 2) - Math.floor(smallSize / 2);
 
     return {
         canvasWidth: width,
+        height,
         currentSize,
         smallSize,
         gap,
@@ -122,12 +126,12 @@ function getLayout(width, height, isPlaying = true) {
                 size: smallSize,
             },
             current: {
-                left: currentLeft,
-                top: currentTop,
+                left: currentLeft + inset,
+                top: currentTop + inset,
                 size: currentSize,
             },
             next: {
-                left: currentLeft + currentSize + gap,
+                left: currentLeft + fullSize + gap,
                 top: sideTop,
                 size: smallSize,
             },
@@ -488,9 +492,30 @@ function buildPlayStateTransitionInstances(fromState, toState, fromLayout, toLay
     return instances;
 }
 
+function buildDislikeForwardInstances(fromState, toState, layout, t, progress) {
+    const { prev, current, next } = layout.slots;
+    const offset = Math.round(prev.size * 0.55);
+    const instances = [
+        { track: fromState.previousTrack, ...prev, left: prev.left - offset * progress, zIndex: 1 },
+        { track: toState.previousTrack, ...prev, left: prev.left - offset * (1 - progress), opacity: progress, zIndex: 1 },
+        { track: toState.nextTrack, ...next, left: next.left + offset * (1 - progress), zIndex: 1 },
+        { track: fromState.currentTrack, ...getReactionLayer(current, 'dislike-forward', t, true, layout.height), zIndex: 2 },
+        { track: toState.currentTrack, ...interpolateSlot(next, current, progress), zIndex: 3 },
+    ];
+    return instances.filter((item) => item.track && item.opacity !== 0);
+}
+
 function buildTransitionInstances(fromState, toState, layout, t, direction = 'forward', fromLayout = layout, toLayout = layout) {
     const progress = easeOutCubic(clamp(t, 0, 1));
     let instances;
+
+    if (direction === 'dislike-forward') return buildDislikeForwardInstances(fromState, toState, layout, t, progress);
+    if (durations[direction]) {
+        instances = buildStaticInstances(toState.previousTrack, toState.currentTrack, toState.nextTrack, layout);
+        const current = instances.find((item) => item.track === toState.currentTrack);
+        Object.assign(current, getReactionLayer(layout.slots.current, direction, clamp(t, 0, 1), fromState.rating === 'disliked', layout.height));
+        return instances;
+    }
 
     switch (direction) {
         case 'backward':
@@ -524,7 +549,7 @@ async function renderInstances(width, height, contentWidth, instances, transpare
             }
 
             // Reuse one source raster per cover and preview height throughout the transition.
-            const img = await prepareTrackImage(item.track, height);
+            const img = await prepareTrackImage(item.track.image, height);
             if (!img) {
                 return null;
             }
@@ -533,21 +558,23 @@ async function renderInstances(width, height, contentWidth, instances, transpare
             if (img.width * scale < 1 || img.height * scale < 1) {
                 return null;
             }
-            const imageLeft = item.left - TRACK_IMAGE_PADDING * scale;
-            const imageTop = item.top - TRACK_IMAGE_PADDING * scale;
-            const left = Math.floor(imageLeft);
-            const top = Math.floor(imageTop);
+            // Affine rotation is around the raster origin. Keep the sleeve's centre fixed during the shake.
+            const a = scale * Math.cos(item.angle ?? 0);
+            const b = scale * Math.sin(item.angle ?? 0);
+            const imageLeft = item.left + (item.size - img.width * (a - b)) / 2;
+            const imageTop = item.top + (item.size - img.height * (a + b)) / 2;
+            const left = Math.floor(imageLeft) + Math.round(Math.min(0, -b * img.height));
+            const top = Math.floor(imageTop) + Math.round(Math.min(0, b * img.width));
             let data = img.data;
             let imageWidth = img.width;
             let imageHeight = img.height;
 
-            if (scale !== 1 || imageLeft !== left || imageTop !== top) {
+            if (scale !== 1 || b || imageLeft !== left || imageTop !== top) {
                 // Align pixel centres while retaining the fractional position and scale.
-                const pixelOffset = (scale - 1) / 2;
                 const transformed = await sharp(img.data, { raw: { width: img.width, height: img.height, channels: img.channels } })
-                    .affine([scale, 0, 0, scale], {
-                        odx: imageLeft - left + pixelOffset,
-                        ody: imageTop - top + pixelOffset,
+                    .affine([a, -b, b, a], {
+                        odx: imageLeft - Math.floor(imageLeft) + (a - b - 1) / 2,
+                        ody: imageTop - Math.floor(imageTop) + (a + b - 1) / 2,
                         background: { r: 0, g: 0, b: 0, alpha: 0 },
                         interpolator: sharp.interpolators.bicubic,
                     })
@@ -576,7 +603,7 @@ async function renderInstances(width, height, contentWidth, instances, transpare
             }
 
             return {
-                input,
+                input: tintLayer(input, { ...item, gray: item.gray ?? item.track.gray }),
                 raw: { width: layerWidth, height: layerHeight, channels: img.channels },
                 left: Math.max(0, left),
                 top: Math.max(0, top),
@@ -590,6 +617,17 @@ async function renderInstances(width, height, contentWidth, instances, transpare
         .toBuffer();
 }
 
+// Keep slot metadata separate even when multiple tracks share the same cached image.
+function withCoverState(state) {
+    const cover = (image, disliked) => (image ? { image, gray: disliked ? dislikedGray : 0 } : null);
+    return {
+        ...state,
+        previousTrack: cover(state.previousTrack, state.previousDisliked),
+        currentTrack: cover(state.currentTrack, state.rating === 'disliked'),
+        nextTrack: cover(state.nextTrack, state.nextDisliked),
+    };
+}
+
 async function drawThumbnail(
     width,
     height,
@@ -599,13 +637,15 @@ async function drawThumbnail(
     isPlaying = true,
     transparentColor = { r: 0, g: 0, b: 0, alpha: 0 },
     contentWidth = width,
+    ratings = {},
 ) {
     if (!sharp || !currentTrack || width <= 0 || height <= 0) {
         return null;
     }
 
     const layout = getLayout(contentWidth, height, isPlaying);
-    const instances = buildStaticInstances(previousTrack, currentTrack, nextTrack, layout);
+    const covers = withCoverState({ ...ratings, previousTrack, currentTrack, nextTrack });
+    const instances = buildStaticInstances(covers.previousTrack, covers.currentTrack, covers.nextTrack, layout);
 
     return await renderInstances(width, height, contentWidth, instances, transparentColor);
 }
@@ -628,7 +668,7 @@ async function drawThumbnailTransition(
     const fromLayout = direction === 'play-state' ? getLayout(contentWidth, height, fromState?.isPlaying ?? isPlaying) : null;
     const toLayout = getLayout(contentWidth, height, toState?.isPlaying ?? isPlaying);
     const layout = toLayout;
-    const instances = buildTransitionInstances(fromState, toState, layout, progress, direction, fromLayout || layout, toLayout);
+    const instances = buildTransitionInstances(withCoverState(fromState), withCoverState(toState), layout, progress, direction, fromLayout || layout, toLayout);
 
     return await renderInstances(width, height, contentWidth, instances, transparentColor);
 }
