@@ -5,6 +5,8 @@ import type { Upload } from './ugcAudio';
 export type UploadResolution = { url?: string; diagnostic: ListeningUgcDiagnostic };
 
 const storageUrl = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+storage\.yandex\.net\/[^/?#]/i;
+const streamUrl =
+    /^https:\/\/strm-[a-z0-9]+-\d+\.strm\.yandex\.net\/music-v2\/raw\/ysign\d+=[\w,=.-]+\/[\w-]+(?:\.\d+)?\/\d+\.mp3(?:\?|$)/;
 const forbiddenKey = /^(?:token|oauth|oauth_token|access_token|authorization|cookie|credentials|key)$/i;
 
 export function isUploadLink(value: unknown): value is string {
@@ -13,7 +15,7 @@ export function isUploadLink(value: unknown): value is string {
         value.length > 4096 ||
         !/^[!-~]+$/u.test(value) ||
         /[#\\]/u.test(value) ||
-        !storageUrl.test(value)
+        (!storageUrl.test(value) && !streamUrl.test(value))
     ) {
         return false;
     }
@@ -74,6 +76,13 @@ function readSource(
         return { status: 'track_mismatch' };
     }
 
+    const urls: unknown[] = Array.isArray(info.urls) ? info.urls : [];
+    const candidates = info.url ? [...urls, info.url] : urls;
+
+    if (candidates.length && candidates.every((value) => typeof value === 'string' && value.startsWith('blob:'))) {
+        return { status: 'local_only' };
+    }
+
     if (info.transport !== 'raw') {
         return { status: 'not_raw' };
     }
@@ -86,27 +95,22 @@ function readSource(
         return { status: 'has_key' };
     }
 
-    const urls = Array.isArray(info.urls) ? info.urls : [];
-    const url = urls.find(isUploadLink) ?? (isUploadLink(info.url) ? info.url : undefined);
+    const url = candidates.find(isUploadLink);
 
     if (url) {
         return { status: 'ok', url };
     }
 
-    if (!urls.length && !info.url) {
-        return { status: 'no_url' };
-    }
-
-    if (String(urls[0] ?? info.url).startsWith('blob:')) {
-        return { status: 'local_only' };
-    }
-
-    return { status: 'invalid_url' };
+    return { status: candidates.length ? 'invalid_url' : 'no_url' };
 }
 
 function requestFailure(error: unknown): ListeningUgcDiagnostic['online'] {
-    const failure = error as { code?: string; cause?: { response?: { status?: number }; status?: number } };
-    const status = failure?.cause?.response?.status ?? failure?.cause?.status;
+    const failure = error as {
+        code?: string;
+        cause?: { statusCode?: number; response?: { status?: number }; status?: number };
+    };
+    const cause = failure?.cause;
+    const status = cause?.statusCode ?? cause?.response?.status ?? cause?.status;
 
     if (failure?.code === 'E_CREATE_SIGN') {
         return 'signing_failed';
@@ -118,6 +122,10 @@ function requestFailure(error: unknown): ListeningUgcDiagnostic['online'] {
 
     if (status === 404) {
         return 'not_found';
+    }
+
+    if (status === 408) {
+        return 'timeout';
     }
 
     if (status === 429) {
