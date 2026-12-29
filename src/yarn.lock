@@ -513,9 +513,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@pulsesync/electron-taskbar-thumbnail@npm:0.1.1":
-  version: 0.1.1
-  resolution: "@pulsesync/electron-taskbar-thumbnail@npm:0.1.1"
+"@pulsesync/electron-taskbar-thumbnail@npm:0.2.0":
+  version: 0.2.0
+  resolution: "@pulsesync/electron-taskbar-thumbnail@npm:0.2.0"
   peerDependencies:
     electron: ">=38"
   dependenciesMeta:
@@ -524,7 +524,7 @@ __metadata:
   peerDependenciesMeta:
     electron:
       optional: true
-  checksum: 10c0/78d99bd48c2db7381f916b9b4aca89ae9cea6e5546c6ec2753bf5eb094129f20055f620f0d5fae55c0d9cf4105887144439d94ad351b0e229327bfd99c2c5c55
+  checksum: 10c0/12567d89cccab035a1e384f4f24e54c7f3fccdea8db3213b7e0ecf9b1abe2811a151b1c33c9f476f4ec7837e983c102f0df8c8b2cd34cd8869b66acdb1438052
   languageName: node
   linkType: hard
 
@@ -600,7 +600,7 @@ __metadata:
   dependencies:
     "@babel/parser": "npm:^8.1.2"
     "@formatjs/icu-messageformat-parser": "npm:~3.5.23"
-    "@pulsesync/electron-taskbar-thumbnail": "npm:0.1.1"
+    "@pulsesync/electron-taskbar-thumbnail": "npm:0.2.0"
     "@xhayper/discord-rpc": "npm:^1.5.1"
     "@yandex-music-int/electron-certificate-verification": "file:vendor/electron-certificate-verification-0.0.1-canary-7cde337ab64229053db49b22b436a9788aac602b.tgz"
     axios: "npm:^1.21.1"
