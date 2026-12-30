@@ -1578,7 +1578,7 @@ class PulseSyncManager extends EventEmitter {
                     delete quarantine[addon.id];
                     recoveryChanged = true;
                 }
-                addons.push({ ...addon, ...(addon.type === 'web-addon' ? { fingerprint } : {}) });
+                addons.push(Object.freeze({ ...addon, ...(addon.type === 'web-addon' ? { fingerprint } : {}) }));
             }
 
             if (recoveryChanged) this.persistAddonRecoveryState();
@@ -1594,7 +1594,7 @@ class PulseSyncManager extends EventEmitter {
         return {
             runtime: 'isolated',
             hash: cached.hash,
-            addons: cached.addons.map((addon) => ({ ...addon })),
+            addons: [...cached.addons],
             clientCapabilities: source.clientCapabilities ?? [],
             ...(Array.isArray(source.allowedUrls) ? { allowedUrls: [...source.allowedUrls] } : {}),
         };

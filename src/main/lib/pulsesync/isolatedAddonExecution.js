@@ -175,6 +175,8 @@ const validateCanonicalAddonCode = (addonId, code) => {
     return code;
 };
 
+const validatedCode = new WeakMap();
+
 const resolveCanonicalAddon = (snapshot, requestedAddonId) => {
     const addonId = validateAddonId(requestedAddonId);
     const addons = Array.isArray(snapshot?.addons) ? snapshot.addons : [];
@@ -190,7 +192,10 @@ const resolveCanonicalAddon = (snapshot, requestedAddonId) => {
     if (normalizeAssetType(addon.type) !== 'web-addon') {
         throw createBlockedAddonError(addonId, 'non-executable-asset', 'CSS-only themes cannot be executed');
     }
-    const code = validateCanonicalAddonCode(addonId, addon.code);
+    const code = addon.code;
+    if (typeof code !== 'string' || validatedCode.get(addon) !== code) {
+        validatedCode.set(addon, validateCanonicalAddonCode(addonId, code));
+    }
     return Object.freeze({
         id: addonId,
         name: typeof addon.name === 'string' && addon.name.trim() ? addon.name : addonId,
@@ -205,18 +210,18 @@ const resolveCanonicalAddon = (snapshot, requestedAddonId) => {
     });
 };
 
+const sortBySerializedValue = (addons) => {
+    if (addons.length < 2) return addons;
+    return addons
+        .map((addon) => (addon === undefined ? undefined : { addon, key: JSON.stringify(addon) }))
+        .sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0))
+        .map((entry) => entry?.addon);
+};
+
 const hashCanonicalAddons = (addons) =>
     crypto
         .createHash('sha256')
-        .update(
-            JSON.stringify(
-                [...addons].sort((left, right) => {
-                    const leftKey = JSON.stringify(left);
-                    const rightKey = JSON.stringify(right);
-                    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-                }),
-            ),
-        )
+        .update(JSON.stringify(sortBySerializedValue(addons)))
         .digest('hex');
 
 const normalizeAllowedUrls = (value) => {
@@ -250,6 +255,7 @@ const normalizeCanonicalSnapshot = (payload, onBlocked = () => {}) => {
         if (addonId) idCounts.set(addonId, (idCounts.get(addonId) || 0) + 1);
     }
 
+    const allowedUrls = normalizeAllowedUrls(payload.allowedUrls);
     const addons = [];
     for (const sourceAddon of sourceAddons) {
         try {
@@ -286,7 +292,7 @@ const normalizeCanonicalSnapshot = (payload, onBlocked = () => {}) => {
                     ...baseAsset,
                     css: validateCanonicalCss(addonId, sourceAddon?.css),
                     code: validateCanonicalAddonCode(addonId, sourceAddon?.code),
-                    allowedUrls: normalizeAllowedUrls(sourceAddon?.allowedUrls) ?? normalizeAllowedUrls(payload?.allowedUrls) ?? [],
+                    allowedUrls: normalizeAllowedUrls(sourceAddon?.allowedUrls) ?? allowedUrls ?? [],
                     requirements: normalizeWebHostRequirements(sourceAddon?.requirements),
                     cssScope: resolveAddonCssScope(sourceAddon),
                     ...moduleFields,
@@ -300,31 +306,28 @@ const normalizeCanonicalSnapshot = (payload, onBlocked = () => {}) => {
     }
 
     const suppliedHash = typeof payload?.hash === 'string' ? payload.hash : '';
-    const transportHash = crypto
-        .createHash('sha256')
-        .update(
-            JSON.stringify({
-                addons: [...sourceAddons].sort((left, right) => {
-                    const a = JSON.stringify(left);
-                    const b = JSON.stringify(right);
-                    return a < b ? -1 : a > b ? 1 : 0;
+    if (suppliedHash) {
+        const transportHash = crypto
+            .createHash('sha256')
+            .update(
+                JSON.stringify({
+                    addons: sortBySerializedValue(sourceAddons),
+                    allowedUrls: [...(Array.isArray(payload.allowedUrls) ? payload.allowedUrls : [])].sort(),
+                    ...(Array.isArray(payload.clientCapabilities) ? { clientCapabilities: [...payload.clientCapabilities].sort() } : {}),
                 }),
-                allowedUrls: [...(Array.isArray(payload?.allowedUrls) ? payload.allowedUrls : [])].sort(),
-                ...(Array.isArray(payload?.clientCapabilities) ? { clientCapabilities: [...payload.clientCapabilities].sort() } : {}),
-            }),
-        )
-        .digest('hex');
+            )
+            .digest('hex');
+        if (suppliedHash !== transportHash) {
+            try {
+                onBlocked(new Error(`[PulseSync Addons] Incoming snapshot hash mismatch: expected ${transportHash}, received ${suppliedHash}`));
+            } catch {}
+        }
+    }
     const clientCapabilities = Array.isArray(payload?.clientCapabilities) ? payload.clientCapabilities.filter((value) => typeof value === 'string') : [];
     const calculatedHash = crypto
         .createHash('sha256')
         .update(JSON.stringify([hashCanonicalAddons(addons), clientCapabilities]))
         .digest('hex');
-    if (suppliedHash && suppliedHash !== transportHash) {
-        try {
-            onBlocked(new Error(`[PulseSync Addons] Incoming snapshot hash mismatch: expected ${transportHash}, received ${suppliedHash}`));
-        } catch {}
-    }
-    const allowedUrls = normalizeAllowedUrls(payload?.allowedUrls);
     return Object.freeze({
         runtime: 'isolated',
         hash: calculatedHash,
