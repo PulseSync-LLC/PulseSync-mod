@@ -27,6 +27,7 @@ export class IsolatedWebHostRuntime {
     private addonCleanup?: Cleanup
     private activation?: AbortController
     private activationApi?: typeof this.bridge.addonApi
+    private readonly moduleModals = new Map<string, typeof this.bridge.addonApi.modals>()
     private currentDefinition?: PulseSyncAddonDefinition
     private definitionGeneration = 0
     private reactRoot?: Root
@@ -77,7 +78,7 @@ export class IsolatedWebHostRuntime {
             this.modules = new IsolatedModuleRuntime(
                 moduleBridge,
                 this.init.modules,
-                this.bridge.addonApi,
+                (alias, signal) => this.createModuleApi(alias, signal),
                 this.bridge.diagnostics,
             )
             this.defineGlobal(
@@ -97,11 +98,26 @@ export class IsolatedWebHostRuntime {
         document.addEventListener(this.bridge.eventName('dispose'), this.dispose)
         this.defineGlobal('__PULSESYNC_ISOLATED_RUNTIME_READY__', true)
 
-        if (this.modules) {
-            this.renderDefinition()
-        }
-
         this.started = true
+    }
+
+    private createModuleApi(alias: string, signal: AbortSignal) {
+        const api = this.bridge.createActivationApi(signal)
+
+        this.moduleModals.set(alias, api.modals)
+        signal.addEventListener(
+            'abort',
+            () => {
+                if (this.moduleModals.get(alias) === api.modals) {
+                    this.moduleModals.delete(alias)
+                    this.renderDefinition()
+                }
+            },
+            { once: true },
+        )
+        this.renderDefinition()
+
+        return api
     }
 
     private defineGlobal(name: keyof IsolatedWindow, value: unknown) {
@@ -192,7 +208,9 @@ export class IsolatedWebHostRuntime {
 
         this.ensureReactRoot().render(
             <>
-                {this.modules && <AddonModals modals={this.bridge.addonApi.modals} addonId={addonId} />}
+                {Array.from(this.moduleModals, ([alias, modals]) => (
+                    <AddonModals key={`module:${alias}`} modals={modals} addonId={addonId} />
+                ))}
                 {this.activationApi && (
                     <AddonModals key={this.definitionGeneration} modals={this.activationApi.modals} addonId={addonId} />
                 )}
@@ -425,7 +443,9 @@ export class IsolatedWebHostRuntime {
         }
 
         if (hadDefinition || this.disposed) {
-            runAddonCleanup(() => clearAddonModalSessions(this.bridge.addonApi.modals))
+            for (const modals of this.moduleModals.values()) {
+                runAddonCleanup(() => clearAddonModalSessions(modals))
+            }
         }
 
         if (cleanup) {

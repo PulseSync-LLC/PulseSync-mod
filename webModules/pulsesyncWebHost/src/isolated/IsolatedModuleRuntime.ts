@@ -22,6 +22,7 @@ type Definition = {
     }) => { exports: unknown; dispose?: () => void } | Promise<{ exports: unknown; dispose?: () => void }>
 }
 type Options = { fetch: (context: { descriptor: Descriptor; signal: AbortSignal }) => Promise<Uint8Array> }
+type CreateModuleApi = (alias: string, signal: AbortSignal) => PulseSyncAddonApi
 export type ModuleBridge = {
     load: (alias: string, bytes?: Uint8Array) => Promise<{ kind: 'javascript' | 'wasm'; bytes?: Uint8Array }>
     dispose: () => Promise<unknown>
@@ -46,18 +47,18 @@ export class IsolatedModuleRuntime {
 
     private readonly bridge: ModuleBridge | undefined
     private readonly init: ModuleInit
-    private readonly api: PulseSyncAddonApi
+    private readonly createApi: CreateModuleApi
     private readonly diagnostics: AddonDiagnostics
 
     constructor(
         bridge: ModuleBridge | undefined,
         init: ModuleInit,
-        api: PulseSyncAddonApi,
+        createApi: CreateModuleApi,
         diagnostics: AddonDiagnostics,
     ) {
         this.bridge = bridge
         this.init = init
-        this.api = api
+        this.createApi = createApi
         this.diagnostics = diagnostics
         this.exportsGuard = new ModuleExportsGuard(
             () => this.assertActive(),
@@ -221,31 +222,40 @@ export class IsolatedModuleRuntime {
         }
 
         const definition = pending.definition
-        const instance = await this.diagnostics.invoke(`modules.${alias}.create`, 'module', () =>
-            definition.create({ api: this.api, signal: this.abort.signal }),
-        )
-
-        const dispose = instance?.dispose
-
-        if (!instance || (dispose !== undefined && typeof dispose !== 'function')) {
-            throw new Error('PulseSync modules: initialization-failed')
-        }
-
-        const cleanup = dispose?.bind(instance)
-
-        if (cleanup) {
-            this.cleanups.add(cleanup)
-        }
+        const attempt = new AbortController()
+        const signal = AbortSignal.any([this.abort.signal, attempt.signal])
+        let cleanup: (() => void) | undefined
 
         try {
+            const api = this.createApi(alias, signal)
+            const instance = await this.diagnostics.invoke(`modules.${alias}.create`, 'module', () =>
+                definition.create({ api, signal }),
+            )
+            const dispose = instance?.dispose
+
+            if (!instance || (dispose !== undefined && typeof dispose !== 'function')) {
+                throw new Error('PulseSync modules: initialization-failed')
+            }
+
+            if (dispose) {
+                cleanup = dispose.bind(instance)
+                this.cleanups.add(cleanup)
+            }
+
             this.assertActive()
 
             if (!Object.hasOwn(instance, 'exports')) {
                 throw new Error('PulseSync modules: initialization-failed')
             }
 
-            return await this.exportsGuard.wrap(instance.exports)
+            const exports = await this.exportsGuard.wrap(instance.exports)
+
+            this.assertActive()
+
+            return exports
         } catch (error) {
+            attempt.abort()
+
             if (cleanup) {
                 this.releaseInstance(cleanup)
             }
