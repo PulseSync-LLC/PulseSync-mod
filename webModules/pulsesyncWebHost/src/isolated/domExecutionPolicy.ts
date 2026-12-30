@@ -39,17 +39,15 @@ function assertSafeMarkup(value: unknown, sink: string): void {
     }
 }
 
-function assertSafeNode(value: unknown): void {
-    if (!value || typeof value !== 'object') {
-        return
-    }
+type InspectableNode = {
+    attributes?: Iterable<{ name?: unknown; value?: unknown }>
+    localName?: unknown
+    nodeName?: unknown
+    childElementCount?: number
+    querySelectorAll?: (selector: string) => Iterable<InspectableNode>
+}
 
-    const node = value as {
-        attributes?: Iterable<{ name?: unknown; value?: unknown }>
-        localName?: unknown
-        nodeName?: unknown
-        querySelectorAll?: (selector: string) => Iterable<unknown>
-    }
+function assertSafeElement(node: InspectableNode): void {
     const tagName = String(node.localName ?? node.nodeName ?? '').toLowerCase()
 
     if (tagName === 'script') {
@@ -61,10 +59,20 @@ function assertSafeNode(value: unknown): void {
             assertSafeAttribute(attribute.name, attribute.value)
         }
     }
+}
 
-    if (typeof node.querySelectorAll === 'function') {
+function assertSafeNode(value: unknown): void {
+    if (!value || typeof value !== 'object') {
+        return
+    }
+
+    const node = value as InspectableNode
+
+    assertSafeElement(node)
+
+    if (node.childElementCount !== 0 && typeof node.querySelectorAll === 'function') {
         for (const descendant of node.querySelectorAll('*')) {
-            assertSafeNode(descendant)
+            assertSafeElement(descendant)
         }
     }
 }
