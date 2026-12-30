@@ -8,6 +8,7 @@ import type {
     PulseSyncWebHostClient,
 } from '../contracts'
 import { createAddonModals } from './addonModals'
+import { getAddonClientArgs } from './addonClientPolicy'
 import type { PulseSyncRouteSnapshot } from '@pulsesync/yamusic-types'
 import type { AddonDiagnostics } from './addonDiagnostics'
 
@@ -121,10 +122,10 @@ export function createAddonSettingsStore(
 
 export function createAddonClient(
     getApi: () => PulseSyncApi | undefined,
-    ownerId?: string,
-    lifecycle?: Pick<PulseSyncAddonApi, 'signal' | 'onCleanup'>,
+    ownerId: string,
+    lifecycle: Pick<PulseSyncAddonApi, 'signal' | 'onCleanup'>,
 ): PulseSyncWebHostClient {
-    const lifetime = lifecycle?.signal
+    const lifetime = lifecycle.signal
 
     return Object.freeze(
         new Proxy(Object.create(null) as PulseSyncWebHostClient, {
@@ -159,83 +160,13 @@ export function createAddonClient(
                 }
 
                 return (...args: unknown[]) => {
-                    if (
-                        [
-                            'getNativeLyricsSnapshot',
-                            'onNativeLyricsChange',
-                            'getFullscreenPlayerSnapshot',
-                            'onFullscreenPlayerChange',
-                            'openFullscreenPlayer',
-                            'closeFullscreenPlayer',
-                            'setFullscreenPlayerMode',
-                            'listLocalTracks',
-                            'onLocalTracksChange',
-                            'getSubscription',
-                            'onSubscriptionChange',
-                        ].includes(property)
-                    ) {
-                        lifetime?.throwIfAborted()
+                    if (property !== 'closeModal') {
+                        lifetime.throwIfAborted()
                     }
 
-                    if (property === 'setNativeLyricsTimings' || property === 'setNativeLyricsOverride') {
-                        lifetime?.throwIfAborted()
-                        args = [args[0], ownerId]
-                    }
+                    const result = Reflect.apply(value, api, getAddonClientArgs(property, args, ownerId))
 
-                    if (property === 'clearNativeLyricsTimings' || property === 'clearNativeLyricsOverride') {
-                        lifetime?.throwIfAborted()
-                        args = [ownerId]
-                    }
-
-                    if (
-                        [
-                            'startTrackDownloads',
-                            'getTrackDownload',
-                            'cancelTrackDownload',
-                            'onTrackDownloadProgress',
-                            'clearTrackDownloads',
-                        ].includes(property)
-                    ) {
-                        lifetime?.throwIfAborted()
-                        args =
-                            property === 'startTrackDownloads'
-                                ? [args[0], args[1] ?? {}, ownerId]
-                                : property === 'clearTrackDownloads'
-                                  ? [ownerId]
-                                  : [args[0], ownerId]
-                    }
-
-                    if (
-                        property === 'setMetadataOverrides' ||
-                        property === 'removeMetadataOverride' ||
-                        property === 'clearMetadataOverrides'
-                    ) {
-                        lifetime?.throwIfAborted()
-                        args =
-                            property === 'setMetadataOverrides'
-                                ? [args[0], ownerId]
-                                : property === 'removeMetadataOverride'
-                                  ? [args[0], args[1], ownerId]
-                                  : [ownerId]
-                    }
-
-                    if (
-                        property === 'setLibraryOverrides' ||
-                        property === 'removeLibraryOverride' ||
-                        property === 'clearLibraryOverrides'
-                    ) {
-                        lifetime?.throwIfAborted()
-                        args =
-                            property === 'setLibraryOverrides'
-                                ? [args[0], ownerId]
-                                : property === 'removeLibraryOverride'
-                                  ? [args[0], args[1], ownerId]
-                                  : [ownerId]
-                    }
-
-                    const result = Reflect.apply(value, api, args)
-
-                    if (property === 'onSubscriptionChange' && lifecycle && typeof result === 'function') {
+                    if (property.startsWith('on') && typeof result === 'function') {
                         return lifecycle.onCleanup(result as Cleanup)
                     }
 

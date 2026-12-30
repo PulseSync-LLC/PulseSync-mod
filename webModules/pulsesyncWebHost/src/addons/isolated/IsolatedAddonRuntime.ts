@@ -1,5 +1,5 @@
 import { copyResourceData } from '../../../../pulsesyncRuntime/src/features/resourceData'
-import { getPulseSyncApi, getPulseSyncClient } from '../../runtime/pulsesyncApi'
+import { clearAddonEffects, getPulseSyncApi, getPulseSyncClient } from '../../runtime/pulsesyncApi'
 import { scopeAddonCss } from './scopedStyle'
 import { setAddonSetting } from '../../runtime/addonResources'
 import { createStorageHandler } from '../../runtime/addonStorage'
@@ -10,7 +10,7 @@ import {
     subscribeAddonModSetting,
 } from '../../runtime/addonModSettings'
 import type { WebHostAddonAsset } from '../contracts'
-import { ISOLATED_ADDON_SCOPED_API_METHOD_SET } from './apiPolicy'
+import { getAddonClientArgs } from '../../runtime/addonClientPolicy'
 import { createAddonDiagnosticConsole } from './addonDiagnostics'
 import {
     describeDiagnosticError,
@@ -536,7 +536,8 @@ export class IsolatedAddonRuntime {
     }
 
     private removeResourceHook(hookId: number) {
-        this.resourceHooks.get(hookId)?.()
+        const cleanup = this.resourceHooks.get(hookId)
+
         this.resourceHooks.delete(hookId)
 
         for (const [callId, pending] of this.resourceCalls) {
@@ -547,6 +548,8 @@ export class IsolatedAddonRuntime {
                 pending.reject(new Error('Resource hook disposed'))
             }
         }
+
+        cleanup?.()
     }
 
     private handleResourceControl(method: string, args: unknown[]) {
@@ -645,8 +648,8 @@ export class IsolatedAddonRuntime {
         }
 
         try {
-            if (!Array.isArray(request.args)) {
-                throw new Error('PulseSync addon API arguments are invalid')
+            if (typeof request.method !== 'string' || !Array.isArray(request.args)) {
+                throw new Error('PulseSync addon API method or arguments are invalid')
             }
 
             this.checkApiRateLimit(request)
@@ -699,10 +702,7 @@ export class IsolatedAddonRuntime {
             }
 
             const api = getPulseSyncClient()
-            const method =
-                typeof request.method === 'string' && api
-                    ? Object.getOwnPropertyDescriptor(api, request.method)?.value
-                    : undefined
+            const method = api && Object.getOwnPropertyDescriptor(api, request.method)?.value
 
             if (typeof method !== 'function') {
                 throw diagnosticError(new Error(`PulseSync addon API method is unavailable: ${request.method}`), {
@@ -712,71 +712,10 @@ export class IsolatedAddonRuntime {
                 })
             }
 
-            let args =
-                request.method === 'showToast'
-                    ? [request.args[0], request.args[1], this.addon.id]
-                    : ISOLATED_ADDON_SCOPED_API_METHOD_SET.has(request.method)
-                      ? [...request.args, this.addon.id]
-                      : request.args
+            const args = getAddonClientArgs(request.method, request.args, this.addon.id)
 
             if (request.method === 'setNativeLyricsTimings' || request.method === 'setNativeLyricsOverride') {
-                args = [copyResourceData(request.args[0], 4 * 1024 * 1024), this.addon.id]
-            }
-
-            if (request.method === 'clearNativeLyricsTimings' || request.method === 'clearNativeLyricsOverride') {
-                args = [this.addon.id]
-            }
-
-            if (request.method === 'setLibraryOverrides') {
-                args = [request.args[0], this.addon.id]
-            }
-
-            if (request.method === 'removeLibraryOverride') {
-                args = [request.args[0], request.args[1], this.addon.id]
-            }
-
-            if (request.method === 'clearLibraryOverrides') {
-                args = [this.addon.id]
-            }
-
-            if (request.method === 'setMetadataOverrides') {
-                args = [request.args[0], this.addon.id]
-            }
-
-            if (request.method === 'removeMetadataOverride') {
-                args = [request.args[0], request.args[1], this.addon.id]
-            }
-
-            if (request.method === 'clearMetadataOverrides') {
-                args = [this.addon.id]
-            }
-
-            if (request.method === 'startTrackDownloads') {
-                args = [request.args[0], request.args[1] ?? {}, this.addon.id]
-            }
-
-            if (request.method === 'getTrackDownload' || request.method === 'cancelTrackDownload') {
-                args = [request.args[0], this.addon.id]
-            }
-
-            if (request.method === 'clearTrackDownloads') {
-                args = [this.addon.id]
-            }
-
-            if (request.method === 'showNotification') {
-                args = [request.args[0], request.args[1], request.args[2], this.addon.id]
-            }
-
-            if (request.method === 'showModal') {
-                args = [request.args[0], request.args[1], this.addon.id, request.args[3]]
-            }
-
-            if (request.method === 'showFormModal') {
-                args = [request.args[0], this.addon.id, request.args[2]]
-            }
-
-            if (request.method === 'closeModal') {
-                args = [request.args[0], this.addon.id]
+                args[0] = copyResourceData(args[0], 4 * 1024 * 1024)
             }
 
             stage = 'host'
@@ -1056,15 +995,17 @@ export class IsolatedAddonRuntime {
     private readonly handleSubscriptionBound = (event: Event) => this.handleSubscription(event)
     private readonly handleStatusBound = (event: Event) => this.handleStatus(event)
 
+    private readonly reportCleanupError = (resource: string, error: unknown) => {
+        this.diagnostics.record({
+            operation: `cleanup.${resource}`,
+            stage: 'lifecycle',
+            status: 'failed',
+            error: describeDiagnosticError(error, { operation: `cleanup.${resource}`, stage: 'lifecycle' }),
+        })
+    }
+
     private runCleanup(resource: string, cleanup: () => unknown) {
-        const reportError = (error: unknown) => {
-            this.diagnostics.record({
-                operation: `cleanup.${resource}`,
-                stage: 'lifecycle',
-                status: 'failed',
-                error: describeDiagnosticError(error, { operation: `cleanup.${resource}`, stage: 'lifecycle' }),
-            })
-        }
+        const reportError = (error: unknown) => this.reportCleanupError(resource, error)
 
         try {
             void Promise.resolve(cleanup()).catch(reportError)
@@ -1093,17 +1034,9 @@ export class IsolatedAddonRuntime {
         document.removeEventListener(this.eventName('resource-result'), this.handleResourceResult)
 
         for (const hookId of this.resourceHooks.keys()) {
-            this.removeResourceHook(hookId)
+            this.runCleanup('resource hook', () => this.removeResourceHook(hookId))
         }
 
-        this.runCleanup('library overrides', () => {
-            const api = getPulseSyncApi(),
-                clear = api?.clearLibraryOverrides
-
-            if (typeof clear === 'function') {
-                Reflect.apply(clear, api, [this.addon.id])
-            }
-        })
         document.removeEventListener(this.eventName('request'), this.handleApiRequestBound)
         document.removeEventListener(this.eventName('subscription'), this.handleSubscriptionBound)
         this.runCleanup('isolated runtime', () => this.dispatch('dispose', {}))
@@ -1133,55 +1066,7 @@ export class IsolatedAddonRuntime {
             this.runCleanup(`${event} subscription`, cleanup)
         }
 
-        this.runCleanup('native lyrics', () => {
-            const api = getPulseSyncApi()
-
-            for (const clear of [api?.clearNativeLyricsOverride, api?.clearNativeLyricsTimings]) {
-                if (typeof clear === 'function') {
-                    Reflect.apply(clear, api, [this.addon.id])
-                }
-            }
-        })
-        this.runCleanup('metadata overrides', () => {
-            const api = getPulseSyncApi()
-            const clear = api?.clearMetadataOverrides
-
-            if (typeof clear === 'function') {
-                return Reflect.apply(clear, api, [this.addon.id])
-            }
-        })
-        this.runCleanup('downloads', () => {
-            const api = getPulseSyncApi()
-            const clear = api?.clearTrackDownloads
-
-            if (typeof clear === 'function') {
-                Reflect.apply(clear, api, [this.addon.id])
-            }
-        })
-        this.runCleanup('track replacements', () => {
-            const api = getPulseSyncApi()
-            const clearTrackReplacements = api?.clearTrackReplacements
-
-            if (typeof clearTrackReplacements === 'function') {
-                return Reflect.apply(clearTrackReplacements, api, [this.addon.id])
-            }
-        })
-        this.runCleanup('notifications', () => {
-            const api = getPulseSyncApi()
-            const clear = api?.clearAddonNotifications
-
-            if (typeof clear === 'function') {
-                return Reflect.apply(clear, api, [this.addon.id])
-            }
-        })
-        this.runCleanup('modals', () => {
-            const api = getPulseSyncApi()
-            const clear = api?.clearAddonModals
-
-            if (typeof clear === 'function') {
-                return Reflect.apply(clear, api, [this.addon.id])
-            }
-        })
+        clearAddonEffects(this.addon.id, this.reportCleanupError)
 
         const style = this.style
 

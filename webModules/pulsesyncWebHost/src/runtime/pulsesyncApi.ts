@@ -26,6 +26,32 @@ export function installNativeSlotTooltips() {
     return api?.enableNativeSlotTooltips?.() ?? (() => {})
 }
 
+export function clearAddonEffects(addonId: string, reportError: (method: string, error: unknown) => void) {
+    const api = getPulseSyncApi()
+
+    for (const method of [
+        'clearNativeLyricsOverride',
+        'clearNativeLyricsTimings',
+        'clearTrackDownloads',
+        'clearTrackReplacements',
+        'clearLibraryOverrides',
+        'clearResourceHooks',
+        'clearMetadataOverrides',
+        'clearAddonNotifications',
+        'clearAddonModals',
+    ]) {
+        try {
+            const clear = api?.[method]
+
+            if (typeof clear === 'function') {
+                void Promise.resolve(Reflect.apply(clear, api, [addonId])).catch(error => reportError(method, error))
+            }
+        } catch (error) {
+            reportError(method, error)
+        }
+    }
+}
+
 export function createAddonApi(
     addon: Partial<PulseSyncAddonIdentity> & Pick<PulseSyncAddonIdentity, 'id'>,
     lifetime: AbortSignal,
@@ -35,58 +61,14 @@ export function createAddonApi(
     const client = createAddonClient(getPulseSyncApi, identity.id, lifecycle)
     const namespaces = createAddonNamespaces(client, identity.id, lifetime)
 
-    lifetime.addEventListener(
-        'abort',
-        () => {
-            const api = getPulseSyncApi()
-
-            for (const clear of [api?.clearNativeLyricsOverride, api?.clearNativeLyricsTimings]) {
-                if (typeof clear === 'function') {
-                    Reflect.apply(clear, api, [identity.id])
-                }
-            }
-
-            const clearDownloads = api?.clearTrackDownloads
-
-            if (typeof clearDownloads === 'function') {
-                Reflect.apply(clearDownloads, api, [identity.id])
-            }
-
-            const clearLibrary = api?.clearLibraryOverrides
-
-            if (typeof clearLibrary === 'function') {
-                Reflect.apply(clearLibrary, api, [identity.id])
-            }
-
-            const clearHooks = api?.clearResourceHooks
-
-            if (typeof clearHooks === 'function') {
-                Reflect.apply(clearHooks, api, [identity.id])
-            }
-
-            const clearMetadata = api?.clearMetadataOverrides
-
-            if (typeof clearMetadata === 'function') {
-                Reflect.apply(clearMetadata, api, [identity.id])
-            }
-
-            const clear = api?.clearAddonNotifications
-
-            if (typeof clear === 'function') {
-                Reflect.apply(clear, api, [identity.id])
-            }
-
-            const clearModals = api?.clearAddonModals
-
-            if (typeof clearModals === 'function') {
-                Reflect.apply(clearModals, api, [identity.id])
-            }
-        },
-        { once: true },
-    )
-
     const log = (method: 'info' | 'warn' | 'error', args: unknown[]) =>
         console[method](`[PulseSync addon: ${identity.id}]`, ...args)
+
+    lifetime.addEventListener(
+        'abort',
+        () => clearAddonEffects(identity.id, (method, error) => log('error', [`Cleanup failed: ${method}`, error])),
+        { once: true },
+    )
 
     return Object.freeze({
         addonId: identity.id,
