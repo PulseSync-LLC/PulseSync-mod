@@ -581,6 +581,8 @@ const handleApplicationEvents = (window) => {
             addonOperation.snapshot.progress = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : addonOperation.snapshot.progress;
             if (error) addonOperation.snapshot.error = error;
             sendToApplicationRenderer(window, events_js_1.Events.ADDON_DOWNLOAD_PROGRESS, addonOperation.ownerId, { ...addonOperation.snapshot });
+            if (status === 'queued' || status === 'downloading') return;
+            delete addonOperation.publish;
             const finished = [...addonTrackDownloads.values()].filter((operation) => ['completed', 'failed', 'cancelled'].includes(operation.snapshot.status));
             while (finished.length > 128) addonTrackDownloads.delete(finished.shift().snapshot.id);
         };
@@ -710,7 +712,7 @@ const handleApplicationEvents = (window) => {
     });
     ipcRegistry.handle(events_js_1.Events.ADDON_DOWNLOAD_CANCEL, (_event, request) => {
         const operation = addonTrackDownloads.get(request?.operationId);
-        if (!operation || operation.ownerId !== request?.ownerId || operation.windowId !== window.webContents.id) return false;
+        if (!operation?.publish || operation.ownerId !== request?.ownerId || operation.windowId !== window.webContents.id) return false;
         const controller = activeTrackDownloadControllers.get(operation.nonce);
         if (!controller || controller.signal.aborted) return false;
         controller.abort(new Error('Addon track download cancelled'));
@@ -731,7 +733,7 @@ const handleApplicationEvents = (window) => {
         eventsLogger.info('Canceling multiple track download:', toastID);
         abortController.abort(new Error('Multiple track download canceled by user'));
         const addonOperation = [...addonTrackDownloads.values()].find((operation) => operation.nonce === operationNonce);
-        addonOperation?.publish('cancelled', addonOperation.snapshot.progress);
+        addonOperation?.publish?.('cancelled', addonOperation.snapshot.progress);
         sendProgressBarChange(window, toastID, -1, 'Отменено', operationNonce);
         window.setProgressBar(-1);
         activeTrackDownloadControllers.delete(operationNonce);

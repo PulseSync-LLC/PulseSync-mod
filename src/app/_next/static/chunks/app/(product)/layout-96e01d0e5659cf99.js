@@ -5181,14 +5181,18 @@
                                     available: Boolean(p.isAuthorized && p.hasPlus && p.account.data.uid && !y.isOfflineModeEnabled),
                                     start: (id) => controller.download(id),
                                     cancel: (id) => controller.stopDownload(id),
-                                    get: (id) => {
+                                    pendingIds: () => {
+                                        const downloader = controller.trackManager?.downloader;
+                                        const pending = new Set();
+                                        for (const tasks of [downloader?.queue, downloader?.activeTasks]) {
+                                            for (const task of tasks ?? []) pending.add(String(task.id).split(':')[0]);
+                                        }
+                                        return pending;
+                                    },
+                                    get: (id, pending = registration.source.pendingIds()) => {
                                         const key = String(id).split(':')[0];
                                         const state = tracks.state[key];
-                                        const downloader = controller.trackManager?.downloader;
-                                        const pending = [...(downloader?.queue ?? []), ...(downloader?.activeTasks ?? [])].some(
-                                            (task) => String(task.id).split(':')[0] === key,
-                                        );
-                                        return pending && state?.loadingState !== 'DOWNLOADED' ? { ...state, loadingState: 'DOWNLOADING' } : state;
+                                        return pending.has(key) && state?.loadingState !== 'DOWNLOADED' ? { ...state, loadingState: 'DOWNLOADING' } : state;
                                     },
                                     subscribe: (listener) => {
                                         const handler = ({ id, state }) => listener(id, state);
