@@ -50,6 +50,7 @@ import type { PulseSyncToastOptions } from '@pulsesync/yamusic-types';
 import type { AddonSettings, PulseSyncApi, PulseSyncClient, PulseSyncPlayer, RuntimeServices } from '../contracts';
 import { clamp, cloneValue, createEntityId, getPlayerInstance, normalizeAddonId } from '../core/values';
 import { callWithPlayer, flushPlayerCalls, tryStoreMethod } from '../features/player';
+import { wouldPauseOnToggle } from '../features/playerMethods';
 import { enableNativeSlotTooltips } from '../features/nativeUi';
 import { injectNativeSlotItems } from '../features/nativeSlots';
 import { createNativeControlsRenderer } from '../features/nativeControls';
@@ -193,10 +194,21 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         togglePlayPause: () => callWithPlayer((player) => player.togglePause?.()),
         next: () => callWithPlayer((player) => player.moveForward?.()),
         previous: () => callWithPlayer((player) => player.moveBackward?.()),
-        setRepeatMode: (mode: unknown) => callWithPlayer((player) => player.setRepeatMode?.(mode)),
+        setRepeatMode: (mode: unknown) =>
+            callWithPlayer((player) => player.setRepeatMode?.(mode === 'all' ? 'context' : mode)),
         toggleShuffle: () => callWithPlayer((player) => player.toggleShuffle?.()),
-        setVolume: (volume: number) => callWithPlayer((player) => player.setExponentVolume?.(clamp(volume, 0, 100))),
-        setProgress: (progress: number) => callWithPlayer((player) => player.setProgress?.(Math.max(progress, 0))),
+        setVolume(volume: number) {
+            if (Number.isFinite(volume)) {
+                const normalized = clamp(volume > 1 ? volume / 100 : volume, 0, 1);
+
+                callWithPlayer((player) => player.setExponentVolume?.(normalized));
+            }
+        },
+        setProgress(progress: number) {
+            if (Number.isFinite(progress)) {
+                callWithPlayer((player) => player.setProgress?.(Math.max(progress, 0)));
+            }
+        },
         async reloadPlayer(trackId?: string) {
             const state = getPlayerInstance()?.state;
             const entity = state?.queueState?.currentEntity?.value?.entity;
@@ -216,22 +228,26 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
             return true;
         },
         playTrackById(trackId: unknown, options: Record<string, any> = {}) {
+            if (trackId == null || !String(trackId).trim()) {
+                return;
+            }
+
             callWithPlayer((player) => {
-                const entityId = createEntityId(trackId, options.albumId);
-                const queue = player.state?.queueState?.entityList?.value ?? [];
-                const currentId = player.state?.queueState?.currentEntity?.value?.entity?.entityData?.meta?.id;
+                const entityId = String(createEntityId(trackId, options.albumId));
+                const queue = player.state?.queueState;
+                const matches = (item: any) => {
+                    const meta = item?.entity?.entityData?.meta ?? item?.entity?.data?.meta;
 
-                if (currentId === entityId) {
-                    player.setProgress?.(0);
+                    return meta?.id != null && String(meta.id) === entityId;
+                };
 
-                    if (player.state?.playerState?.status?.value !== 'playing') {
-                        player.togglePause?.();
-                    }
+                if (matches(queue?.currentEntity?.value)) {
+                    const seek = player.setProgress?.(0);
 
-                    return;
+                    return wouldPauseOnToggle(player) ? seek : Promise.all([seek, player.togglePause?.()]);
                 }
 
-                const trackIndex = queue.findIndex((item: any) => item?.entity?.entityData?.meta?.id === entityId);
+                const trackIndex = queue?.entityList?.value?.findIndex(matches) ?? -1;
 
                 if (trackIndex !== -1) {
                     return player.setEntityByIndex?.(trackIndex);
@@ -239,7 +255,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
 
                 const from = options.from || player.state?.currentContext?.value?.contextData?.from || 'external';
 
-                player.playContext?.({
+                return player.playContext?.({
                     contextData: { type: 'various', meta: { id: entityId }, from },
                     queueParams: { entityId },
                     loadContextMeta: true,
@@ -252,7 +268,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
                 const from = options.from || player.state?.currentContext?.value?.contextData?.from || 'external';
                 const meta = options.uuid ? { id: playlistId, uuid: options.uuid } : { id: playlistId };
 
-                player.playContext?.({
+                return player.playContext?.({
                     contextData: {
                         type: 'playlist',
                         meta,
@@ -271,7 +287,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
                     return player.injectNext({ entitiesData });
                 }
 
-                player.injectLast?.({ entitiesData });
+                return player.injectLast?.({ entitiesData });
             });
         },
         likeTrack: (trackId?: unknown, options?: Record<string, any>) =>
