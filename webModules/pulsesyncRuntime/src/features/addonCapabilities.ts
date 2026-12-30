@@ -26,13 +26,12 @@ type TrackReplacement = {
 type ArtistBriefResolver = {
     artistId: string;
     resolve: () => Promise<unknown>;
+    pending?: Promise<void>;
 };
 
 const PAGE_ENTITY_TYPES = new Set<PageEntityType>(['album', 'playlist', 'artist']);
 const trackReplacements = new Map<string, TrackReplacement>();
 const pageEntityListeners = new Set<(snapshot: PageEntitySnapshot) => void>();
-const artistBriefCache = new Map<string, unknown>();
-const pendingArtistBriefRequests = new Map<string, Promise<void>>();
 
 let pageEntityRevision = 0;
 let lastPageEntity: PageEntitySnapshot | undefined;
@@ -151,15 +150,15 @@ type Observable = { onChange?: (callback: () => void, options: { skipFirstChange
 
 const bindings = new Set<PlayerBinding>();
 
-function reportPlayerError(error: unknown) {
-    console.error('[PulseSync] Player callback failed', error);
+function reportCallbackError(error: unknown) {
+    console.error('[PulseSync] Addon callback failed', error);
 }
 
 function invoke(callback: () => unknown) {
     const result = callback();
 
     if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
-        void Promise.resolve(result).catch(reportPlayerError);
+        void Promise.resolve(result).catch(reportCallbackError);
     }
 }
 
@@ -167,7 +166,7 @@ function safelyInvoke(callback: () => unknown) {
     try {
         invoke(callback);
     } catch (error) {
-        reportPlayerError(error);
+        reportCallbackError(error);
     }
 }
 
@@ -284,7 +283,12 @@ function emitRouteChange() {
     }
 
     lastRouteKey = nextKey;
-    routeListeners.forEach((listener) => listener(snapshot));
+
+    for (const listener of [...routeListeners]) {
+        if (routeListeners.has(listener)) {
+            safelyInvoke(() => listener(snapshot));
+        }
+    }
 }
 
 function installRouteTracking() {
@@ -322,10 +326,29 @@ export function onRouteChange(listener: (snapshot: PulseSyncRouteSnapshot) => vo
     }
 
     installRouteTracking();
-    routeListeners.add(listener);
-    listener(getRouteSnapshot());
 
-    return () => routeListeners.delete(listener);
+    return subscribeSnapshot(routeListeners, listener, getRouteSnapshot());
+}
+
+function subscribeSnapshot<T>(
+    listeners: Set<(snapshot: T) => void>,
+    listener: (snapshot: T) => void,
+    current: T | null,
+) {
+    const callback = (snapshot: T) => listener(snapshot);
+
+    listeners.add(callback);
+
+    if (current) {
+        try {
+            invoke(() => callback(current));
+        } catch (error) {
+            listeners.delete(callback);
+            throw error;
+        }
+    }
+
+    return () => listeners.delete(callback);
 }
 
 function normalizePageEntityType(value: unknown): PageEntityType {
@@ -367,10 +390,18 @@ function getCurrentPageEntity() {
 
 function storePageEntity(type: PageEntityType, entity: unknown) {
     pageEntityRevision += 1;
-    lastPageEntity = { revision: pageEntityRevision, type, entity };
-    pageEntityListeners.forEach((listener) => listener(lastPageEntity!));
 
-    return lastPageEntity;
+    const snapshot = { revision: pageEntityRevision, type, entity };
+
+    lastPageEntity = snapshot;
+
+    for (const listener of [...pageEntityListeners]) {
+        if (lastPageEntity === snapshot && pageEntityListeners.has(listener)) {
+            safelyInvoke(() => listener(cloneValue(snapshot)));
+        }
+    }
+
+    return snapshot;
 }
 
 export function publishPageEntity(
@@ -385,54 +416,37 @@ export function publishPageEntity(
         throw new TypeError('Page entity is required');
     }
 
-    if (type !== 'artist') {
-        if (!isCurrentPageEntity(type, entity)) {
-            return getCurrentPageEntity();
-        }
-
-        artistBriefResolver = undefined;
-
-        return storePageEntity(type, entity);
-    }
-
-    const artistId = getArtistId(entity);
-
-    if (artistBriefComplete && artistId) {
-        artistBriefCache.set(artistId, entity);
-    }
-
     if (!isCurrentPageEntity(type, entity)) {
         return getCurrentPageEntity();
     }
 
-    if (artistBriefResolver?.artistId !== artistId) {
-        artistBriefResolver = undefined;
-    }
+    artistBriefResolver =
+        type === 'artist' && !artistBriefComplete && typeof resolveArtistBrief === 'function'
+            ? { artistId: getArtistId(entity), resolve: resolveArtistBrief as () => Promise<unknown> }
+            : undefined;
 
-    if (typeof resolveArtistBrief === 'function' && artistId) {
-        artistBriefResolver = { artistId, resolve: resolveArtistBrief as () => Promise<unknown> };
-    }
-
-    return storePageEntity(type, artistBriefCache.get(artistId) ?? entity);
+    return storePageEntity(type, entity);
 }
 
 async function requestArtistBrief() {
     const request = artistBriefResolver;
 
-    if (!request || artistBriefCache.has(request.artistId)) {
+    if (!request) {
         return;
     }
 
-    let pending = pendingArtistBriefRequests.get(request.artistId);
+    request.pending ??= Promise.resolve()
+        .then(() => request.resolve())
+        .then((entity) => {
+            if (request === artistBriefResolver && getArtistId(entity) === request.artistId) {
+                publishPageEntity('artist', entity, undefined, true);
+            }
+        })
+        .finally(() => {
+            request.pending = undefined;
+        });
 
-    if (!pending) {
-        pending = Promise.resolve(request.resolve())
-            .then(() => undefined)
-            .finally(() => pendingArtistBriefRequests.delete(request.artistId));
-        pendingArtistBriefRequests.set(request.artistId, pending);
-    }
-
-    await pending;
+    await request.pending;
 }
 
 export async function getPageEntity(options: unknown) {
@@ -443,7 +457,7 @@ export async function getPageEntity(options: unknown) {
         await requestArtistBrief();
     }
 
-    return getCurrentPageEntity();
+    return cloneValue(getCurrentPageEntity());
 }
 
 export function onPageEntityChange(listener: (snapshot: PageEntitySnapshot) => void) {
@@ -451,15 +465,7 @@ export function onPageEntityChange(listener: (snapshot: PageEntitySnapshot) => v
         return () => {};
     }
 
-    pageEntityListeners.add(listener);
-
-    const snapshot = getCurrentPageEntity();
-
-    if (snapshot) {
-        listener(snapshot);
-    }
-
-    return () => pageEntityListeners.delete(listener);
+    return subscribeSnapshot(pageEntityListeners, listener, cloneValue(getCurrentPageEntity()));
 }
 
 function normalizeTrackId(value: unknown) {

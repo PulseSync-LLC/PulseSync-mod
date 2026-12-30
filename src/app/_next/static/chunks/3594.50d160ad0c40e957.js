@@ -3011,7 +3011,9 @@
                         )
                     ).json();
                 }
-                async getBriefInfo(t, e) {
+                // for PulseSync: BEGIN let the active page resolver publish requested artist details
+                async getBriefInfo(t, e, pulseSyncPublish = !0) {
+                    // for PulseSync: END let the active page resolver publish requested artist details
                     // for PulseSync: BEGIN intercept artists.getBriefInfo and publish artist metadata
                     // for PulseSync: BEGIN wrap the upstream entity request for addon interception and publication
                     const pulseSyncOriginal = async (t, e) => {
@@ -3040,7 +3042,7 @@
                               this[method](request, options),
                           )
                         : await pulseSyncOriginal(t, e);
-                    if (!window.pulsesyncApi?.isInternalResourceCall?.(e)) window.pulsesyncApi?.publishPageEntity?.('artist', pulseSyncResponse, void 0, !0);
+                    if (pulseSyncPublish && !window.pulsesyncApi?.isInternalResourceCall?.(e)) window.pulsesyncApi?.publishPageEntity?.('artist', pulseSyncResponse, void 0, !0);
                     return pulseSyncResponse;
                     // for PulseSync: END intercept artists.getBriefInfo and publish artist metadata
                 }
@@ -3207,7 +3209,7 @@
                           )
                         : await pulseSyncOriginal(t, e);
                     if (!window.pulsesyncApi?.isInternalResourceCall?.(e))
-                        window.pulsesyncApi?.publishPageEntity?.('artist', pulseSyncResponse, () => this.getBriefInfo(t, e));
+                        window.pulsesyncApi?.publishPageEntity?.('artist', pulseSyncResponse, () => this.getBriefInfo(t, e, !1));
                     return pulseSyncResponse;
                     // for PulseSync: END intercept artists.getInfo and publish artist metadata
                 }
