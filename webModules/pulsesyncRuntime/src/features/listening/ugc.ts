@@ -371,7 +371,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
                 }
             };
 
-            current.output = new NativeUploadPlayer(reply.url, active, failed, update);
+            current.output = new NativeUploadPlayer(reply, active, failed, update);
             update();
         } catch {
             reportUploadPlayback('operation_error', 'failed', 'install');

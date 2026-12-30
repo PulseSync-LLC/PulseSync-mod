@@ -1,5 +1,5 @@
 'use strict';
-const { registerListeningIpc } = require('./lib/pulsesync/listeningTransport.js');
+const { getListeningUpload, registerListeningIpc } = require('./lib/pulsesync/listeningTransport.js');
 var __importDefault =
     (this && this.__importDefault) ||
     function (mod) {
@@ -414,7 +414,6 @@ const handleApplicationEvents = (window) => {
             }
         },
     });
-    ipcRegistry.handle(events_js_1.Events.GET_UGC_LOUDNESS, (_event, track) => ugcLoudness.get(track));
     window.once('closed', () => ugcLoudness.dispose());
     const yandexStationRuntime = getYandexStationRuntime({
         logger: yandexStationLogger,
@@ -461,6 +460,12 @@ const handleApplicationEvents = (window) => {
     unsubscribePulseSyncValidationConnectionError?.();
     const pulseSyncManager = pulseSyncManager_js_1;
     registerListeningIpc(ipcRegistry, pulseSyncManager, window);
+    ipcRegistry.handle(events_js_1.Events.GET_UGC_LOUDNESS, (event, track) => {
+        if (track?.sharedRequestId === undefined) return ugcLoudness.get(track);
+        if (window.isDestroyed() || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return null;
+        const upload = getListeningUpload(pulseSyncManager, track.sharedRequestId);
+        return upload ? ugcLoudness.get(track, upload) : null;
+    });
     const canApplyIdleUpdate = () =>
         !state_js_1.state.willQuit &&
         !window.isDestroyed() &&

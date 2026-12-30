@@ -92,7 +92,7 @@ async function hasPartialFile(file, offset) {
  * @param {(progress: number, downloadedBytes: number, totalBytes: number | null) => void} [onProgress] - Колбэк прогресса (0..1)
  * @param {(() => import('stream').Transform | Promise<import('stream').Transform>)} [transformStream] - Опциональная функция-трансформер
  * @param {{ signal?: AbortSignal, retrySignal?: AbortSignal, beforeRetry?: () => Promise<void>, headersTimeoutMs?: number, idleTimeoutMs?: number,
- * allowResume?: boolean, limitBytes?: Function, destination?: import('stream').Writable }} [options] - Опции выполнения
+ * allowResume?: boolean, redirect?: RequestRedirect, limitBytes?: Function, destination?: import('stream').Writable }} [options] - Опции выполнения
  */
 async function downloadFileWithProgress(url, outputPath, onProgress, transformStream, options = {}, previous) {
     const { signal, headersTimeoutMs = 20000, idleTimeoutMs = 20000 } = options;
@@ -124,7 +124,7 @@ async function downloadFileWithProgress(url, outputPath, onProgress, transformSt
         armTimeout('headers', headersTimeoutMs);
         if (previous) {
             const headers = { Range: `bytes=${previous.offset}-`, 'If-Range': previous.etag, 'Accept-Encoding': 'identity' };
-            response = await fetch(url, { headers, signal: downloadSignal });
+            response = await fetch(url, { headers, signal: downloadSignal, redirect: options.redirect });
             if (response.status === 206 && samePartialFile(response, previous)) {
                 resumedFrom = downloaded = previous.offset;
             } else if (
@@ -138,7 +138,7 @@ async function downloadFileWithProgress(url, outputPath, onProgress, transformSt
                 armTimeout('headers', headersTimeoutMs);
             }
         }
-        response ??= await fetch(url, { signal: downloadSignal });
+        response ??= await fetch(url, { signal: downloadSignal, redirect: options.redirect });
         if (!response.ok) {
             await response.body?.cancel();
             throw downloadHttpError(response, `HTTP error: ${response.status}`);

@@ -101,6 +101,8 @@ export type UgcLoudnessTrack = {
     title: string;
     version?: string | null;
     trackSource: string;
+    sharedRequestId?: string;
+    cacheOnly?: boolean;
 };
 
 export type UgcLoudnessProgress = {

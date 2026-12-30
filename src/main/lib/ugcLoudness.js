@@ -19,6 +19,20 @@ const isR128 = (value) => value && Number.isFinite(value.i) && Number.isFinite(v
 const hashKey = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const trackCacheKey = (identity, track, version) => hashKey([version, identity, String(track.id), track.durationMs, track.title, track.version ?? '']);
 
+function sharedCacheKey(value) {
+    if (!URL.canParse(value) || /[^\x21-\x7e]|[#\\]/u.test(value)) return null;
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+    for (const key of url.searchParams.keys()) if (/^(?:token|oauth|oauth_token|access_token|authorization|cookie|credentials|key)$/i.test(key)) return null;
+    if (/^strm-[a-z0-9]+-\d+\.strm\.yandex\.net$/.test(url.hostname)) {
+        const file = /^\/music-v2\/raw\/ysign\d+=[\w,=.-]+\/([\w-]+(?:\.\d+)?\/\d+\.mp3)$/.exec(url.pathname);
+        return file && hashKey(['room-mp3', file[1]]);
+    }
+    if (/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+storage\.yandex\.net$/.test(url.hostname) && url.pathname.length > 1)
+        return hashKey(['room-mp3', url.hostname, url.pathname]);
+    return null;
+}
+
 function parseR128Summary(stderr) {
     const integrated = /Integrated loudness:\s*I:\s*([+-]?(?:\d+(?:\.\d+)?|inf))\s+LUFS/gi;
     const peak = /True peak:\s*Peak:\s*([+-]?(?:\d+(?:\.\d+)?|inf))\s+dBFS/gi;
@@ -29,7 +43,7 @@ function parseR128Summary(stderr) {
     return isR128(result) ? result : null;
 }
 
-function analyzeFile(ffmpegPath, inputPath, signal, durationMs, onProgress) {
+function analyzeFile(ffmpegPath, inputPath, signal, durationMs, onProgress, shared) {
     return new Promise((resolve, reject) => {
         signal.throwIfAborted();
         const child = spawn(
@@ -44,6 +58,7 @@ function analyzeFile(ffmpegPath, inputPath, signal, durationMs, onProgress) {
                 'info',
                 '-threads',
                 '1',
+                ...(shared ? ['-protocol_whitelist', 'file', '-f', 'mp3'] : []),
                 '-i',
                 inputPath,
                 '-map',
@@ -72,7 +87,7 @@ function analyzeFile(ffmpegPath, inputPath, signal, durationMs, onProgress) {
             progressBuffer = lines.pop().slice(-1024);
             for (const line of lines) {
                 const match = /^out_time_us=(\d+)$/.exec(line);
-                if (match) onProgress(Math.min(99, (Number(match[1]) / (durationMs * 1000)) * 100));
+                if (match && durationMs > 0) onProgress(Math.min(99, (Number(match[1]) / (durationMs * 1000)) * 100));
             }
         });
         child.stderr.on('data', (chunk) => {
@@ -107,7 +122,7 @@ class UgcLoudness {
         this.cache = new Map();
         this.accounts = new Map();
         this.cacheUpdates = Promise.resolve();
-        this.pending = new Set();
+        this.pending = new Map();
         this.failures = new Map();
         this.queue = [];
         this.controller = null;
@@ -179,13 +194,24 @@ class UgcLoudness {
         return uid;
     }
 
-    async get(track) {
+    async get(track, upload) {
         if (this.disposed || !this.isEnabled() || !track || typeof track !== 'object') return null;
         if (!['UGC', 'OWN_REPLACED_TO_UGC'].includes(track.trackSource)) return null;
         const id = String(track.id ?? '');
-        if (!/^[\w.:-]{1,200}$/.test(id) || !Number.isFinite(track.durationMs) || track.durationMs <= 0) return null;
+        if (!/^[\w.:-]{1,200}$/.test(id) || !Number.isFinite(track.durationMs) || track.durationMs < 0 || (!track.durationMs && !upload)) return null;
         if (typeof track.title !== 'string' || track.title.length > 1000 || (track.version != null && (typeof track.version !== 'string' || track.version.length > 1000)))
             return null;
+
+        if (track.sharedRequestId !== undefined) {
+            if (!upload || upload.requestId !== track.sharedRequestId) return null;
+            const sharedKey = sharedCacheKey(upload.url);
+            if (!sharedKey) return null;
+            await this.loading;
+            if (this.disposed || !this.isEnabled() || upload.controller.signal.aborted) return null;
+            if (this.cache.has(sharedKey)) return this.cache.get(sharedKey);
+            if (!track.cacheOnly) this.enqueue(track, id, { key: 'room:' + id, sharedKey, upload });
+            return null;
+        }
 
         let api;
         try {
@@ -206,20 +232,29 @@ class UgcLoudness {
             void this.storeResult(key ?? legacyKey, cachedResult, legacyKey).catch((error) => this.logger.warn('Failed to update UGC loudness cache:', error.message));
             if (uid) return cachedResult;
         }
-        if (this.pending.has(legacyKey) || this.queue.length >= QUEUE_LIMIT || (this.failures.get(legacyKey) ?? 0) > Date.now()) return cachedResult;
-        this.pending.add(legacyKey);
+        this.enqueue(track, id, { key: legacyKey, api, token });
+        return cachedResult;
+    }
+
+    enqueue(track, id, source) {
+        if (this.pending.has(source.key) || this.queue.length >= QUEUE_LIMIT || (this.failures.get(source.key) ?? 0) > Date.now()) return;
         const job = {
-            key: legacyKey,
+            ...source,
             id,
-            api,
-            token,
             operationId: randomUUID(),
-            track: { id, durationMs: track.durationMs, title: track.title, version: track.version ?? null, trackSource: track.trackSource },
+            track: {
+                id,
+                durationMs: track.durationMs,
+                title: track.title,
+                version: track.version ?? null,
+                trackSource: track.trackSource,
+                ...(source.upload && { sharedRequestId: source.upload.requestId }),
+            },
         };
+        this.pending.set(job.key, job);
         this.queue.push(job);
         this.report(job, 'queued');
         this.startProcessing();
-        return cachedResult;
     }
 
     report(job, stage, progress = null, r128 = null) {
@@ -249,36 +284,36 @@ class UgcLoudness {
         while (this.queue.length && !this.disposed && this.isEnabled()) {
             const job = this.queue.shift();
             this.controller = new AbortController();
+            const signal = job.upload ? AbortSignal.any([this.controller.signal, job.upload.controller.signal]) : this.controller.signal;
             try {
-                const uid = await this.resolveAccount(job, this.controller.signal);
-                const key = trackCacheKey(uid, job.track, CACHE_KEY_VERSION);
+                signal.throwIfAborted();
+                const key = job.sharedKey ?? trackCacheKey(await this.resolveAccount(job, signal), job.track, CACHE_KEY_VERSION);
                 const cachedKey = this.cache.has(key) ? key : this.cache.has(job.key) ? job.key : null;
-                const result = cachedKey ? this.cache.get(cachedKey) : await this.analyze(job, this.controller);
-                this.controller.signal.throwIfAborted();
+                const result = cachedKey ? this.cache.get(cachedKey) : await this.analyze(job, this.controller, signal);
+                signal.throwIfAborted();
                 this.report(job, 'saving', 99);
                 await this.storeResult(key, result, job.key);
-                this.controller.signal.throwIfAborted();
+                signal.throwIfAborted();
                 this.report(job, 'ready', 100, result);
                 this.logger.info('UGC loudness measured', { trackId: job.id, r128: result });
             } catch (error) {
-                if (!this.disposed && this.isEnabled()) {
+                if (!this.disposed && this.isEnabled() && this.pending.get(job.key) === job && !job.upload?.controller.signal.aborted) {
                     this.failures.delete(job.key);
                     this.failures.set(job.key, Date.now() + FAILURE_RETRY_MS);
                     while (this.failures.size > CACHE_LIMIT) this.failures.delete(this.failures.keys().next().value);
-                    this.logger.warn('Failed to measure UGC loudness:', { trackId: job.id, error: error.message });
+                    this.logger.warn('Failed to measure UGC loudness:', { trackId: job.id, error: job.upload ? 'Room audio analysis failed' : error.message });
                     this.report(job, 'error');
                 } else {
                     this.report(job, 'cancelled');
                 }
             } finally {
-                this.pending.delete(job.key);
+                if (this.pending.get(job.key) === job) this.pending.delete(job.key);
                 this.controller = null;
             }
         }
     }
 
-    async analyze(job, controller) {
-        const { signal } = controller;
+    async analyze(job, controller, signal) {
         const timer = setTimeout(() => controller.abort(new Error('UGC loudness analysis timed out')), ANALYSIS_TIMEOUT_MS);
         timer.unref?.();
         let directory;
@@ -286,8 +321,10 @@ class UgcLoudness {
             this.report(job, 'downloading', 0);
             const ffmpegPath = this.downloader.ffmpeg.ffmpegPath;
             await fs.access(ffmpegPath);
-            const response = await job.api.getFileInfo(job.id, { signal });
-            const info = this.downloader.selectDownloadInfo(response.downloadInfo);
+            signal.throwIfAborted();
+            const info = job.upload
+                ? { url: job.upload.url, transport: 'raw' }
+                : this.downloader.selectDownloadInfo((await job.api.getFileInfo(job.id, { signal })).downloadInfo);
             if (!info?.url || !['raw', 'encraw'].includes(info.transport)) throw new Error('UGC audio source is unavailable');
             signal.throwIfAborted();
             directory = await fs.mkdtemp(path.join(this.tempPath, 'pulsesync-ugc-loudness-'));
@@ -300,11 +337,11 @@ class UgcLoudness {
                     this.report(job, 'downloading', total ? progress * 100 : null);
                 },
                 info.transport === 'encraw' ? makeDecryptor(info.key) : undefined,
-                { signal },
+                { signal, redirect: job.upload ? 'error' : undefined },
             );
             signal.throwIfAborted();
             this.report(job, 'analyzing', 0);
-            return await analyzeFile(ffmpegPath, inputPath, signal, job.track.durationMs, (progress) => this.report(job, 'analyzing', progress));
+            return await analyzeFile(ffmpegPath, inputPath, signal, job.track.durationMs, (progress) => this.report(job, 'analyzing', progress), Boolean(job.upload));
         } finally {
             clearTimeout(timer);
             if (directory) {
@@ -315,11 +352,9 @@ class UgcLoudness {
     }
 
     cancelPending() {
-        for (const job of this.queue) {
-            this.pending.delete(job.key);
-            this.report(job, 'cancelled');
-        }
+        for (const job of this.queue) this.report(job, 'cancelled');
         this.queue = [];
+        this.pending.clear();
         this.controller?.abort(new Error('UGC loudness analysis canceled'));
     }
 

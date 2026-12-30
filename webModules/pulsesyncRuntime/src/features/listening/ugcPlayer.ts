@@ -213,6 +213,7 @@ function refreshTrack(playback: Playback, metadata: UploadMetadata | undefined, 
 
 export class NativeUploadPlayer {
     private readonly id = crypto.randomUUID();
+    private readonly requestId: string;
     private readonly active: () => boolean;
     private readonly failed: UploadPlaybackFailure;
     private readonly update: () => void;
@@ -234,11 +235,17 @@ export class NativeUploadPlayer {
     private readonly metadataDeadline = performance.now() + 200;
     private nextSeekAt = 0;
 
-    constructor(url: string, active: () => boolean, failed: UploadPlaybackFailure, update: () => void) {
+    constructor(
+        link: { url: string; requestId: string },
+        active: () => boolean,
+        failed: UploadPlaybackFailure,
+        update: () => void,
+    ) {
+        this.requestId = link.requestId;
         this.active = active;
         this.failed = failed;
         this.update = update;
-        setTrackReplacement(this.id, url, this.id);
+        setTrackReplacement(this.id, link.url, this.id);
     }
 
     private bindingLoss(): Reason | undefined {
@@ -378,7 +385,15 @@ export class NativeUploadPlayer {
 
         await playback.setContext({
             context,
-            entitiesData: [{ type: 'music', meta, loadEntityMeta: false, pulseSyncSharedUpload: true }],
+            entitiesData: [
+                {
+                    type: 'music',
+                    meta,
+                    loadEntityMeta: false,
+                    pulseSyncSharedUpload: true,
+                    pulseSyncSharedRequestId: this.requestId,
+                },
+            ],
             loadContextMeta: false,
             queueParams: { index: 0, repeat: 'none', shuffle: false },
             progress: { position: expectedPosition(target, receivedAt) / 1000, duration: meta.durationMs / 1000 },

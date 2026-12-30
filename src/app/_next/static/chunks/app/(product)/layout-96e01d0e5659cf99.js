@@ -8989,6 +8989,7 @@
                 })(l || (l = {})));
             // for PulseSync: BEGIN read the R128 loudness normalization preference
             let pulseSyncR128NormalizationEnabled = window.nativeSettings?.get?.('modSettings.r128Normalization') ?? true;
+            const pulseSyncSharedLoudnessReaders = new Set();
             // for PulseSync: END read the R128 loudness normalization preference
             class tT {
                 connectNodes() {
@@ -9202,30 +9203,67 @@
                     let { hooks: t, playback: a } = e;
                     // for PulseSync: BEGIN apply measured UGC loudness to the current track without restarting playback
                     const getCurrentAudioElement = () => a.state.currentMediaPlayer.value?.currentAudioElement?.value;
-                    const unsubscribeUgcLoudness = window.musicDesktop?.pulsesync.audio.onUgcLoudnessProgress?.((state) => {
-                        if (state.stage !== 'ready' || !state.r128 || !pulseSyncR128NormalizationEnabled) return;
-                        const entity = a.state.queueState.currentEntity.value?.entity;
+                    const loudnessTrack = (entity) => {
                         const track = entity?.data.meta;
-                        if (
-                            !track ||
-                            track.r128 ||
-                            String(track.id) !== String(state.track.id) ||
-                            track.durationMs !== state.track.durationMs ||
-                            track.title !== state.track.title ||
-                            (track.version ?? null) !== (state.track.version ?? null) ||
-                            track.trackSource !== state.track.trackSource ||
-                            entity.mediaSourceData?.data?.pulseSyncReplacement ||
-                            window.pulsesyncApi?.getTrackReplacement?.(track.id)
-                        ) {
-                            return;
+                        if (!pulseSyncR128NormalizationEnabled || !track || track.r128 || !['UGC', 'OWN_REPLACED_TO_UGC'].includes(track.trackSource)) return;
+                        const { id, durationMs, title, version, trackSource } = track;
+                        const source = entity.mediaSourceData?.data;
+                        const replacement = window.pulsesyncApi?.getTrackReplacement?.(id);
+                        if (entity.data.pulseSyncSharedUpload) {
+                            const sharedRequestId = entity.data.pulseSyncSharedRequestId;
+                            if (!sharedRequestId || !source?.pulseSyncSharedUpload || !replacement || source.urls?.[0] !== replacement) return;
+                            return { id, durationMs, title, version, trackSource, sharedRequestId };
                         }
+                        if (!source?.pulseSyncReplacement && !replacement) return { id, durationMs, title, version, trackSource };
+                    };
+                    const applyLoudness = (measured, r128) => {
+                        const entity = a.state.queueState.currentEntity.value?.entity;
+                        const track = loudnessTrack(entity);
+                        if (!r128 || !track || String(track.id) !== String(measured.id) || track.sharedRequestId !== measured.sharedRequestId) return;
+                        if (
+                            !track.sharedRequestId &&
+                            (track.durationMs !== measured.durationMs ||
+                                track.title !== measured.title ||
+                                (track.version ?? null) !== (measured.version ?? null) ||
+                                track.trackSource !== measured.trackSource)
+                        )
+                            return;
                         const element = getCurrentAudioElement();
                         if (!element) return;
                         this.graphs.forEach((graph) => {
-                            if (graph.audioElement === element) graph.setR128Gain(state.r128, true, true);
+                            if (graph.audioElement === element) graph.setR128Gain(r128, true, true);
                         });
+                    };
+                    const unsubscribeUgcLoudness = window.musicDesktop?.pulsesync.audio.onUgcLoudnessProgress?.((state) => {
+                        if (state.stage === 'ready') applyLoudness(state.track, state.r128);
                     });
-                    t.beforeDestroy.tap('PulseSyncUgcLoudness', () => unsubscribeUgcLoudness?.());
+                    const measureSharedUpload = async () => {
+                        const entity = a.state.queueState.currentEntity.value?.entity;
+                        if (!entity?.data.pulseSyncSharedUpload) return;
+                        const track = loudnessTrack(entity);
+                        const player = a.state.currentMediaPlayer.value;
+                        const owner = player?.currentMediaPlayer ?? player;
+                        if (!track || !owner?.isActiveSourceReady || owner.activePlayId !== entity.playId) return;
+                        const element = getCurrentAudioElement();
+                        const playId = entity.playId;
+                        for (const graph of this.graphs) {
+                            if (graph.audioElement !== element || graph.lastR128) continue;
+                            try {
+                                const cached = await window.musicDesktop?.pulsesync.audio.getUgcLoudness?.(track);
+                                if (pulseSyncSharedLoudnessReaders.has(measureSharedUpload) && entity.playId === playId && getCurrentAudioElement() === element)
+                                    applyLoudness(track, cached);
+                            } catch {
+                                console.warn('[PulseSync] Failed to read room audio loudness');
+                            }
+                            break;
+                        }
+                    };
+                    t.afterMediaStartPlaying.tap('PulseSyncUgcLoudness', () => void measureSharedUpload());
+                    pulseSyncSharedLoudnessReaders.add(measureSharedUpload);
+                    t.beforeDestroy.tap('PulseSyncUgcLoudness', () => {
+                        pulseSyncSharedLoudnessReaders.delete(measureSharedUpload);
+                        unsubscribeUgcLoudness?.();
+                    });
                     // for PulseSync: END apply measured UGC loudness to the current track without restarting playback
                     (a.state.mediaPlayersStore.onChange((e) => {
                         this.initializeMediaPlayersStore(e, a);
@@ -9250,27 +9288,13 @@
                                 o = null == (e = n.value) ? void 0 : e.entity;
                             // for PulseSync: BEGIN use cached UGC loudness and schedule missing measurements
                             let ugcR128 = null;
-                            const track = o?.data.meta;
+                            const track = loudnessTrack(o);
                             const element = getCurrentAudioElement();
-                            if (
-                                pulseSyncR128NormalizationEnabled &&
-                                element &&
-                                track &&
-                                !track.r128 &&
-                                ['UGC', 'OWN_REPLACED_TO_UGC'].includes(track.trackSource) &&
-                                !o.mediaSourceData?.data?.pulseSyncReplacement &&
-                                !window.pulsesyncApi?.getTrackReplacement?.(track.id)
-                            ) {
+                            if (element && track) {
                                 const playId = o.playId;
                                 try {
-                                    ugcR128 =
-                                        (await window.musicDesktop?.pulsesync.audio.getUgcLoudness?.({
-                                            id: track.id,
-                                            durationMs: track.durationMs,
-                                            title: track.title,
-                                            version: track.version,
-                                            trackSource: track.trackSource,
-                                        })) ?? null;
+                                    const query = track.sharedRequestId ? { ...track, cacheOnly: true } : track;
+                                    ugcR128 = (await window.musicDesktop?.pulsesync.audio.getUgcLoudness?.(query)) ?? null;
                                 } catch (error) {
                                     console.warn('[PulseSync] Failed to read UGC loudness:', error);
                                 }
@@ -17319,6 +17343,7 @@
                             window.__PULSESYNC_APPLY_R128_NORMALIZATION__ = (enabled) => {
                                 pulseSyncR128NormalizationEnabled = Boolean(enabled);
                                 nr.graphs.forEach((graph) => graph.setR128Gain(undefined, pulseSyncR128NormalizationEnabled));
+                                if (pulseSyncR128NormalizationEnabled) pulseSyncSharedLoudnessReaders.forEach((read) => void read());
                             };
                             return nr;
                         }, [Z, V, Z]),

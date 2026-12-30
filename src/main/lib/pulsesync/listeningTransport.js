@@ -15,6 +15,7 @@ const CHANNELS = {
 };
 const disabled = () => ({ protocolVersion: 1, enabled: false, role: null, roomId: null, epoch: 0, revision: 0, validForMs: 0, target: null, command: null, queue: [] });
 const hello = { protocolVersion: 1, targetConfirmation: true, trackSuggestions: true, ugcLinks: true };
+const listenerScopes = new WeakMap();
 const uploadStatuses = new Set([
     'ok',
     'missing',
@@ -74,13 +75,49 @@ function sendLive(socket, message, value, acknowledge = false) {
     return result;
 }
 
+function releaseUpload(scope) {
+    const upload = scope?.upload;
+    if (!upload) return;
+    scope.upload = undefined;
+    upload.url = undefined;
+    upload.controller.abort();
+}
+
+function getListeningUpload(manager, requestId) {
+    const socket = manager?.socket;
+    const scope = listenerScopes.get(socket);
+    if (manager?.clientAuthorized && socket?.connected && scope?.requestId === requestId && scope?.expiresAt > Date.now()) return scope.upload;
+}
+
 function bindListeningSocket(manager, socket) {
+    let expiry;
+    const clearFrame = () => {
+        clearTimeout(expiry);
+        releaseUpload(listenerScopes.get(socket));
+        listenerScopes.delete(socket);
+    };
     socket.on('connect', () => {
         if (manager.listeningReady) socket.emit('LISTENING_HELLO', hello);
     });
-    socket.on('LISTENING_FRAME', (frame) => {
-        if (!manager.clientAuthorized || frame?.protocolVersion !== 1 || JSON.stringify(frame).length > 16384) return;
-        if (!manager.webContents.isDestroyed()) manager.webContents.send(CHANNELS.frame, frame);
+    socket.on('LISTENING_FRAME', (value) => {
+        if (!manager.clientAuthorized || value?.protocolVersion !== 1 || JSON.stringify(value).length > 16384) return;
+        const now = Date.now();
+        const remaining = Math.min(value.validForMs, 8000) - Math.max(0, now - value.capturedAtMs);
+        if (value.enabled && value.role === 'listener' && uuid(value.ugc?.streamId) && remaining > 0) {
+            const { roomId, epoch, ugc } = value;
+            const { streamId, hostUserId } = ugc;
+            let scope = listenerScopes.get(socket);
+            if (!scope || scope.roomId !== roomId || scope.epoch !== epoch || scope.streamId !== streamId || scope.hostUserId !== hostUserId) {
+                releaseUpload(scope);
+                scope = { roomId, epoch, streamId, hostUserId, requestId: streamId };
+                listenerScopes.set(socket, scope);
+            }
+            scope.expiresAt = now + remaining;
+            clearTimeout(expiry);
+            expiry = setTimeout(clearFrame, remaining);
+            expiry.unref?.();
+        } else clearFrame();
+        if (!manager.webContents.isDestroyed()) manager.webContents.send(CHANNELS.frame, value);
     });
     socket.on('LISTENING_TRACK_SUGGESTION', (suggestion) => {
         if (!manager.clientAuthorized || !suggestion || JSON.stringify(suggestion).length > 2048) return;
@@ -90,9 +127,22 @@ function bindListeningSocket(manager, socket) {
         if (!manager.clientAuthorized || manager.webContents.isDestroyed()) return;
         const link = ugcLink(value);
         if (link?.type === 'unavailable') manager.logger.info('Listening UGC listener received host_unavailable');
+        const scope = listenerScopes.get(socket);
+        if (
+            link?.url &&
+            scope?.requestId === link.requestId &&
+            !scope.upload &&
+            scope.roomId === link.roomId &&
+            scope.epoch === link.epoch &&
+            scope.streamId === link.streamId &&
+            scope.hostUserId === link.peerId
+        ) {
+            scope.upload = { requestId: link.requestId, url: link.url, controller: new AbortController() };
+        }
         if (link) manager.webContents.send(CHANNELS.ugcLink, link);
     });
     socket.on('disconnect', () => {
+        clearFrame();
         if (!manager.webContents.isDestroyed()) manager.webContents.send(CHANNELS.frame, disabled());
     });
 }
@@ -174,6 +224,18 @@ function registerListeningIpc(registry, manager, window) {
                     socket.emit(message, value);
                     return;
                 }
+                const scope = listenerScopes.get(socket);
+                if (
+                    scope &&
+                    (value?.reason === 'device_taken_over' ||
+                        (value?.ugc?.roomId === scope.roomId && value.ugc.epoch === scope.epoch && value.items?.[0]?.trackId === 'ugc-' + scope.streamId))
+                ) {
+                    const requestId = !value.reason && uuid(value.ugc.requestId) ? value.ugc.requestId : null;
+                    if (scope.requestId !== requestId) {
+                        releaseUpload(scope);
+                        scope.requestId = requestId;
+                    }
+                }
                 const next = value?.ugc ? JSON.stringify([value.ugc, value.items?.[0]?.trackId, value.reason]) : null;
                 if (next === upload) {
                     socket.volatile.emit(message, value);
@@ -187,4 +249,4 @@ function registerListeningIpc(registry, manager, window) {
     }
 }
 
-module.exports = { bindListeningSocket, registerListeningIpc };
+module.exports = { bindListeningSocket, getListeningUpload, registerListeningIpc };
