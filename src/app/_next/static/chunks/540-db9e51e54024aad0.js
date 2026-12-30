@@ -2215,7 +2215,9 @@
                                     try {
                                         const current = () => (0, y._n)(e) && e.id === albumId && isCurrent();
                                         if (!current() || (!e.isResolved && !e.isNotFound)) return;
-                                        if (preloadedAlbum.error === 'not-found' || preloadedAlbum.deprecation?.targetAlbumId || e.isNotFound) {
+                                        const unavailable = preloadedAlbum.error === 'not-found' || preloadedAlbum.deprecation?.targetAlbumId;
+                                        if (unavailable || e.isNotFound) {
+                                            if (unavailable) globalThis.pulsesyncApi?.publishPageEntity?.('album', { ...preloadedAlbum, id: albumId });
                                             e.reset(sonataState);
                                             yield e.getData({ albumId, preloadedAlbum, sonataState, withLatestGenreAlbumsRequest: !1, withOtherArtistAlbumsRequest: !1 });
                                             return;

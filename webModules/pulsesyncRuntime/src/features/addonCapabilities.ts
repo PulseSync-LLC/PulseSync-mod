@@ -422,6 +422,17 @@ export function publishPageEntity(
         return getCurrentPageEntity();
     }
 
+    if (type === 'album') {
+        const album = entity as { error?: unknown; deprecation?: { targetAlbumId?: unknown } };
+
+        if (album.error === 'not-found' || album.deprecation?.targetAlbumId) {
+            lastPageEntity = undefined;
+            artistBriefResolver = undefined;
+
+            return null;
+        }
+    }
+
     artistBriefResolver =
         type === 'artist' && !artistBriefComplete && typeof resolveArtistBrief === 'function'
             ? { artistId: getArtistId(entity), resolve: resolveArtistBrief as () => Promise<unknown> }
