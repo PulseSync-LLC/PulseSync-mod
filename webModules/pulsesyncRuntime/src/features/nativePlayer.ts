@@ -1,6 +1,5 @@
-import { safelyInvoke } from './addonCapabilities';
-
 type Model = Record<string, any>;
+type PlayerListener = (lyricsChanged: boolean) => unknown;
 export type NativePlayerAdapter = {
     getSnapshot: (model: Model) => any;
     applyPatches: (model: Model, patches: Array<{ op: 'replace'; path: string; value: unknown }>) => void;
@@ -18,7 +17,11 @@ let current: NativePlayerRoot | undefined;
 let disposeRoot: (() => void) | undefined;
 let scheduled = false;
 let pendingLyrics = false;
-const listeners = new Set<(lyricsChanged: boolean) => void>();
+const listeners = new Set<PlayerListener>();
+
+function reportListenerError(error: unknown) {
+    console.error('[PulseSync] Native player listener failed', error);
+}
 
 export function getNativePlayerRoot() {
     return current && current.adapter.isAlive(current.store) ? current : undefined;
@@ -39,14 +42,24 @@ export function notifyNativePlayerChange(lyricsChanged = true) {
         pendingLyrics = false;
 
         for (const listener of [...listeners]) {
-            if (listeners.has(listener)) {
-                safelyInvoke(() => listener(lyrics));
+            if (!listeners.has(listener)) {
+                continue;
+            }
+
+            try {
+                const result = listener(lyrics);
+
+                if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+                    void Promise.resolve(result).catch(reportListenerError);
+                }
+            } catch (error) {
+                reportListenerError(error);
             }
         }
     });
 }
 
-export function observeNativePlayer(listener: (lyricsChanged: boolean) => void) {
+export function observeNativePlayer(listener: PlayerListener) {
     listeners.add(listener);
 
     return () => {
