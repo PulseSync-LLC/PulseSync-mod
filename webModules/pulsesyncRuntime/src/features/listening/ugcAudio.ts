@@ -1,12 +1,10 @@
-import { audioState } from '../../audio/state';
-import { clamp, getPlayerInstance } from '../../core/values';
+import { getPlayerInstance } from '../../core/values';
 import { getYnison, ownedByOtherDevice } from './nativeYnison';
 import { waitForPlayback } from './playbackWait';
 import { uploadMetadata } from './ugcPlayer';
 import { matchesUpload } from './ugcSource';
-import { targetPositionTolerance } from './ynison';
 import type { YnisonLocalSnapshot } from './nativeYnison';
-import type { ListeningAction, ListeningFrame, UploadMetadata } from './protocol';
+import type { ListeningAction, UploadMetadata } from './protocol';
 
 export type Upload = { id: string; playId: string; element: HTMLAudioElement; metadata?: UploadMetadata };
 
@@ -20,6 +18,7 @@ export function currentUpload(id: string): Upload | null {
 
     if (
         !matchesUpload(meta, id) ||
+        entity?.data?.pulseSyncSharedUpload ||
         !entity?.playId ||
         owner?.activePlayId !== entity.playId ||
         !owner.isActiveSourceReady ||
@@ -37,7 +36,15 @@ export function currentUpload(id: string): Upload | null {
         playId: entity.playId,
         element,
         get metadata() {
-            return uploadMetadata(meta);
+            const current = getPlayerInstance()?.state?.queueState?.currentEntity?.value?.entity;
+
+            if (
+                current?.playId === this.playId &&
+                !current.data.pulseSyncSharedUpload &&
+                matchesUpload(current.data.meta, id)
+            ) {
+                return uploadMetadata(current.data.meta);
+            }
         },
     };
 }
@@ -118,148 +125,5 @@ export async function controlUpload(action: ListeningAction, upload: Upload, cur
         await playback.setProgress(action.type === 'seek' ? action.positionMs / 1000 : 0);
     } else {
         throw new Error('queue_mismatch');
-    }
-}
-
-export function uploadOutputState(silent: boolean) {
-    if (!silent) {
-        return {
-            volume: null,
-            error: 'Не удалось приостановить локальный плеер. Поставьте его на паузу и повторите в меню комнаты.',
-        };
-    }
-
-    if (audioState.wasapiOutputActive) {
-        return {
-            volume: null,
-            error: 'Аудиовыход занят. Отключите эксклюзивный режим WASAPI и повторите в меню комнаты.',
-        };
-    }
-
-    const volume = getPlayerInstance()?.state?.playerState?.volume?.value;
-
-    return Number.isFinite(volume)
-        ? { volume: clamp(volume, 0, 1), error: null }
-        : { volume: null, error: 'Плеер ещё не готов. Повторите в меню комнаты.' };
-}
-
-export class UploadOutput {
-    private readonly audio = new Audio();
-    private readonly events = new AbortController();
-    private readonly failed: () => void;
-    private readonly update: () => void;
-    private starting = false;
-    private playing = false;
-    private nextSeekAt = 0;
-
-    constructor(url: string, failed: () => void, update: () => void) {
-        this.failed = failed;
-        this.update = update;
-
-        this.audio.muted = true;
-        this.audio.preload = 'auto';
-
-        const { signal } = this.events;
-
-        this.audio.addEventListener('error', failed, { signal });
-        this.audio.addEventListener('loadedmetadata', update, { signal });
-        this.audio.addEventListener('seeked', update, { signal });
-        this.audio.addEventListener('playing', () => this.didPlay(), { signal });
-        this.audio.crossOrigin = 'anonymous';
-        this.audio.src = url;
-    }
-
-    private didPlay() {
-        if (!this.events.signal.aborted && !this.audio.paused && !this.audio.ended) {
-            this.playing = true;
-            this.update();
-        }
-    }
-
-    private play() {
-        if (this.starting || !this.audio.paused || this.audio.ended) {
-            return;
-        }
-
-        this.starting = true;
-        void this.audio.play().then(
-            () => {
-                this.starting = false;
-                this.didPlay();
-            },
-            (error: unknown) => {
-                this.starting = false;
-
-                if (!this.events.signal.aborted && !(error instanceof DOMException && error.name === 'AbortError')) {
-                    this.failed();
-                }
-            },
-        );
-    }
-
-    sync(frame: ListeningFrame, receivedAt: number, volume: number | null) {
-        const { target } = frame;
-        const { audio } = this;
-        const playing = target?.status === 'playing';
-
-        audio.volume = volume ?? 0;
-
-        if (volume === null || !target || target.status === 'buffering' || audio.error) {
-            audio.muted = true;
-            this.playing = false;
-
-            if (!audio.paused) {
-                audio.pause();
-            }
-
-            return null;
-        }
-
-        const durationMs =
-            Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : target.durationMs;
-        const elapsedMs = playing ? Math.max(0, performance.now() - receivedAt) * target.playbackRate : 0;
-        const expected = Math.min(durationMs ?? 86400000, target.positionMs + elapsedMs);
-        const positionMs = audio.currentTime * 1000;
-        const aligned = Math.abs(positionMs - expected) <= targetPositionTolerance(frame);
-
-        if (!playing && !audio.paused) {
-            this.playing = false;
-            audio.pause();
-        }
-
-        if (audio.playbackRate !== target.playbackRate) {
-            audio.playbackRate = target.playbackRate;
-        }
-
-        if (audio.readyState >= 1 && !aligned && !audio.seeking && performance.now() >= this.nextSeekAt) {
-            this.nextSeekAt = performance.now() + 250;
-            audio.currentTime = expected / 1000;
-        }
-
-        if (playing) {
-            this.play();
-        }
-
-        const ready =
-            aligned &&
-            audio.readyState >= 2 &&
-            !audio.seeking &&
-            !audio.ended &&
-            (playing ? this.playing && !audio.paused : audio.paused);
-
-        audio.muted = !ready || !playing || audioState.localMuted;
-
-        return ready ? { positionMs, durationMs: durationMs ?? null, rate: audio.playbackRate } : null;
-    }
-
-    close() {
-        this.events.abort();
-
-        const { audio } = this;
-
-        audio.muted = true;
-        audio.pause();
-        audio.removeAttribute('src');
-        audio.load();
     }
 }

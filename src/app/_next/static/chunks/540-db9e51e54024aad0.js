@@ -13953,6 +13953,15 @@
                         setIsSoundscapeAlbumContext: (t) => {
                             e.isSoundscapeAlbumContext = t;
                         },
+                        // for PulseSync: BEGIN discard metadata for a removed room track
+                        clearSharedUpload: (id) => {
+                            if (e.contextId !== id) return;
+                            e.entityMeta = null;
+                            e.contextId = null;
+                            e.contextType = null;
+                            e.hasSyncedCurrentEntityProgress = !1;
+                        },
+                        // for PulseSync: END discard metadata for a removed room track
                         setEntityMeta: (t) => {
                             t && t.data.meta && (e.entityMeta && (0, y.Yo)(e.entityMeta), (e.hasSyncedCurrentEntityProgress = !1), (e.entityMeta = od(t)));
                         },

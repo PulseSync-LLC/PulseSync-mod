@@ -1,14 +1,6 @@
 import { getYnison, ownedByOtherDevice } from './nativeYnison';
-import {
-    controlUpload,
-    currentUpload,
-    localPlaybackStatus,
-    sameUpload,
-    UploadOutput,
-    uploadOutputState,
-    watchUpload,
-} from './ugcAudio';
-import { NativeUploadState } from './ugcPlayer';
+import { controlUpload, currentUpload, localPlaybackStatus, sameUpload, watchUpload } from './ugcAudio';
+import { NativeUploadPlayer } from './ugcPlayer';
 import { isUploadLink, resolveUploadLink } from './ugcSource';
 import type { ListeningUgcLink, MusicDesktopBridge } from '../../../../shared/musicDesktop';
 import type { YnisonLocalSnapshot } from './nativeYnison';
@@ -28,13 +20,12 @@ type Scope = Selection & { upload: Upload | null };
 type Request = Extract<ListeningUgcLink, { type: 'request' }>;
 type Attempt = {
     request: Request;
-    nativeState: NativeUploadState;
     phase: 'offer' | 'pending' | 'sent' | 'loading';
     offerTimer?: number;
     retryAt?: number;
     deadline: number;
     expiresAt: number;
-    output?: UploadOutput;
+    output?: NativeUploadPlayer;
 };
 
 const owner = 'pulsesync-listening-ugc';
@@ -70,6 +61,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
     let resolving: Promise<UploadResolution> | undefined;
     let releaseTimer: number | undefined;
     let attempt: Attempt | undefined;
+    let restoring = 0;
     const requests = new Map<string, Omit<Request, 'type' | 'transport'>>();
     const offered = new Set<string>();
 
@@ -99,13 +91,35 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         );
     }
 
+    function releaseOutput(current: Attempt) {
+        const output = current.output;
+
+        if (!output) {
+            return;
+        }
+
+        current.output = undefined;
+        restoring++;
+        void output
+            .close()
+            .catch(() => {
+                console.warn('[PulseSync] Unable to restore the previous playback queue');
+            })
+            .finally(() => {
+                restoring--;
+                update();
+            });
+    }
+
     function stopPlayback() {
         const previous = attempt;
 
         attempt = undefined;
         window.clearTimeout(previous?.offerTimer);
-        previous?.output?.close();
-        previous?.nativeState.close();
+
+        if (previous) {
+            releaseOutput(previous);
+        }
     }
 
     function stop() {
@@ -251,7 +265,6 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
 
         attempt = {
             request,
-            nativeState: new NativeUploadState(),
             phase: waitForOffer ? 'offer' : 'pending',
             offerTimer: waitForOffer ? window.setTimeout(update, offerWaitMs) : undefined,
             deadline: now + offerWaitMs,
@@ -339,8 +352,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
                 }
 
                 if (reply.type === 'offer' && performance.now() < current.expiresAt) {
-                    current.output?.close();
-                    current.output = undefined;
+                    releaseOutput(current);
                     queueRequest(current);
                     update();
                 } else {
@@ -348,11 +360,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
                 }
             };
 
-            current.output = new UploadOutput(reply.url, failed, () => {
-                if (active()) {
-                    update();
-                }
-            });
+            current.output = new NativeUploadPlayer(reply.url, active, failed, update);
             update();
         } catch {
             fail(session, playbackError);
@@ -496,16 +504,16 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         }
 
         const target = frame.target?.confirmationId ? frame.target : null;
-        const silent = ['idle', 'paused', 'stopped', 'ended'].includes(localPlaybackStatus(snapshot) ?? '');
-
-        let actual: ReturnType<UploadOutput['sync']> = null;
+        let actual: ReturnType<NativeUploadPlayer['sync']> = null;
         const current = attempt;
 
         if (current) {
-            const output = uploadOutputState(silent);
-
             try {
-                actual = current.output?.sync(frame, receivedAt, target ? output.volume : null) ?? null;
+                const output = current.output;
+
+                if (!restoring && output && (output.ownsPlayer || localPlaybackStatus(snapshot) !== 'playing')) {
+                    actual = output.sync(frame, receivedAt);
+                }
 
                 const now = performance.now();
 
@@ -513,7 +521,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
                     if (actual || !target || target.status === 'buffering') {
                         current.deadline = now + 12000;
                     } else if (now >= current.deadline) {
-                        fail(session, output.error ?? playbackError);
+                        fail(session, playbackError);
                     }
                 } else if (now >= current.expiresAt) {
                     fail(session, connectionError);
@@ -530,10 +538,6 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         const failed = session.state === 'failed';
         const stopped = session.state === 'stopped';
         const durationMs = actual?.durationMs ?? target?.durationMs ?? null;
-
-        if (session.state === 'active' && silent) {
-            attempt?.nativeState.sync(ugc.metadata, target, actual);
-        }
 
         return {
             ...source(
@@ -578,6 +582,9 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         },
         get hasUpload() {
             return Boolean(scope?.upload);
+        },
+        get controlsPlayer() {
+            return restoring > 0 || Boolean(attempt?.output?.ownsPlayer);
         },
         get action() {
             if (!scope) {

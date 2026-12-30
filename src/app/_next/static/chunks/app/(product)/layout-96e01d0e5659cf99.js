@@ -5437,6 +5437,9 @@
                 window.musicDesktop?.player.reportState({
                     status: state.playerState.status.value,
                     isPlaying: state.playerState.status.value === D.MT.PLAYING,
+                    // for PulseSync: BEGIN identify temporary room playback in desktop state
+                    pulseSyncSharedUpload: entity?.data?.pulseSyncSharedUpload === true,
+                    // for PulseSync: END identify temporary room playback in desktop state
                     canMoveBackward: actions?.moveBackward?.value,
                     canMoveForward: actions?.moveForward?.value,
                     track,
@@ -9559,6 +9562,9 @@
                 }
                 getQueryParamsString() {
                     if ('error' in this.data) throw new $.t('Error in DownloadInfoSource data', { data: { error: this.data.error } });
+                    // for PulseSync: BEGIN preserve the shared MP3 query string
+                    if (this.data.pulseSyncSharedUpload) return;
+                    // for PulseSync: END preserve the shared MP3 query string
                     let e = tY.U[this.data.codec],
                         t = e ? 'mp4' : void 0,
                         a = void 0 === this.sourceIndex ? void 0 : String(this.sourceIndex),
@@ -11111,6 +11117,12 @@
                     return (this.toggles.enableSendFadeFieldsInPlays && e.use(aZ), this.toggles.enableSendOriginalContextInVibePlays && e.use(a1), e);
                 }
                 createPlay(e) {
+                    // for PulseSync: BEGIN exclude temporary room ids from catalog plays
+                    if (e.contextEntityPair?.entity.data.pulseSyncSharedUpload) {
+                        if (e.playType === b.END) this.clearDynamicData(e.contextEntityPair.entity.playId);
+                        return Promise.resolve(null);
+                    }
+                    // for PulseSync: END exclude temporary room ids from catalog plays
                     let t = new aD({ ...e, hooks: this.hooks, playback: this.playback, clock: this.clock, isCrossfadeEnabled: this.isCrossfadeEnabled });
                     return this.playDataPipeline
                         .run(t)
@@ -11240,6 +11252,9 @@
                     let { playId: t, endPositionSeconds: a } = e,
                         r = e.contextEntityPair,
                         { entity: i } = r;
+                    // for PulseSync: BEGIN discard interrupted room play data
+                    if (i.data.pulseSyncSharedUpload) return this.clearDynamicData(t);
+                    // for PulseSync: END discard interrupted room play data
                     if (
                         i.playId !== t ||
                         this.interruptedPlayIds.has(t) ||
@@ -13635,9 +13650,19 @@
                 }
                 // for PulseSync: BEGIN project complete local playback snapshots independently of network state
                 updateYnisonState(e) {
+                    // for PulseSync: BEGIN keep local queue restoration off other devices
+                    if (!e?.localSnapshot && this.playback.pulseSyncRestoringQueue) return;
+                    const sharedUpload = this.playback.state.queueState.currentEntity.value?.entity.data.pulseSyncSharedUpload;
+                    // for PulseSync: END keep local queue restoration off other devices
                     const update = () => {
                         if (this.ynisonStateController.getLocalPlaybackSnapshot !== this.getLocalPlaybackSnapshot || !this.variables.isEligible) return;
                         if (!this.playback.state.queueState.currentEntity.value) return;
+                        // for PulseSync: BEGIN keep a temporary room track out of the account queue
+                        if (sharedUpload || this.playback.state.queueState.currentEntity.value.entity.data.pulseSyncSharedUpload) {
+                            if (!e?.localSnapshot) window.dispatchEvent(new Event('pulsesync:local-playback-change'));
+                            return;
+                        }
+                        // for PulseSync: END keep a temporary room track out of the account queue
                         let t = (function (e) {
                             var t, a, r, i, s, n, o, l;
                             let { playback: u, ynisonStateController: d, deviceId: c, variables: h } = e,
@@ -14031,7 +14056,7 @@
                             const context = current?.context;
                             const remote = this.ynisonStateController.state.player_state;
                             // for PulseSync: BEGIN identify private local tracks before sharing playback
-                            const isLocalTrack = (entry) => ['UGC', 'OWN_REPLACED_TO_UGC'].includes(entry?.entity?.data?.meta?.trackSource);
+                            const isLocalTrack = (entry) => !entry?.entity?.data?.pulseSyncSharedUpload && ['UGC', 'OWN_REPLACED_TO_UGC'].includes(entry?.entity?.data?.meta?.trackSource);
                             const readLocalTrackIds = () => queueState.entityList.value.filter(isLocalTrack).map((entry) => String(entry.entity.data.meta.id));
                             // for PulseSync: END identify private local tracks before sharing playback
                             const snapshot = {
@@ -14044,7 +14069,9 @@
                                 localTrackId: isLocalTrack(current) ? String(current.entity.data.meta.id) : null,
                                 // for PulseSync: END identify current private local track
                             };
-                            if (!current) return snapshot;
+                            // for PulseSync: BEGIN keep room playback distinct from the listener library
+                            if (!current || current.entity.data.pulseSyncSharedUpload) return snapshot;
+                            // for PulseSync: END keep room playback distinct from the listener library
                             const readPlayerState = () => this.updateYnisonState({ localSnapshot: true, useWaveQueue: true, useYnisonStatus: false })?.player_state;
                             return {
                                 ...snapshot,
@@ -15133,6 +15160,9 @@
                     let { playback: t, hooks: a } = e;
                     a.afterContextEnd.tapPromise('AutoflowPlugin', () => {
                         var e, a, r;
+                        // for PulseSync: BEGIN let the room select the next track
+                        if (t.state.currentContext.value?.data.pulseSyncSharedUpload) return Promise.resolve();
+                        // for PulseSync: END let the room select the next track
                         if (!this.variables.enabled) return Promise.resolve();
                         let i = null == (e = t.state.currentContext.value) ? void 0 : e.data.type;
                         return (
@@ -15243,7 +15273,9 @@
                         a.beforeMediaSourceContentPreload.tapPromise('TelemetryPlugin', (e) => (this.beforeMediaHandler(e), Promise.resolve())));
                 }
                 beforeMediaHandler(e) {
-                    if (!e || aF(e)) return;
+                    // for PulseSync: BEGIN exclude temporary room links from source telemetry
+                    if (!e || e.mediaSourceData?.data?.pulseSyncSharedUpload || aF(e)) return;
+                    // for PulseSync: END exclude temporary room links from source telemetry
                     let { mediaSourceData: t } = e;
                     (t && 'vsid' in t && void 0 === t.vsid && (t.vsid = this.telemetry.vsid),
                         t && 'sourceIndex' in t && void 0 === t.sourceIndex && (t.sourceIndex = this.telemetry.onBeforeSetSource()));
@@ -15393,6 +15425,21 @@
                 getFileInfo(e) {
                     let { entity: t, disableCache: a = !1, codecs: r, quality: i, transports: s } = e;
                     const pulseSyncReplacement = window.pulsesyncApi?.getTrackReplacement?.(t.data.meta.id);
+                    // for PulseSync: BEGIN resolve room uploads only from the active MP3 link
+                    if (t.data.pulseSyncSharedUpload) {
+                        if (!pulseSyncReplacement) return Promise.reject(new DOMException('Shared upload closed', 'AbortError'));
+                        return Promise.resolve({
+                            downloadInfo: {
+                                trackId: t.data.meta.id,
+                                urls: [pulseSyncReplacement],
+                                transport: 'raw',
+                                codec: 'mp3',
+                                pulseSyncReplacement: true,
+                                pulseSyncSharedUpload: true,
+                            },
+                        });
+                    }
+                    // for PulseSync: END resolve room uploads only from the active MP3 link
                     if (pulseSyncReplacement)
                         return Promise.resolve({
                             downloadInfo: { trackId: t.data.meta.id, urls: [pulseSyncReplacement], pulseSyncReplacement: true },
@@ -18427,11 +18474,18 @@
                                     t.setExponentVolume(o),
                                     t.setExponentVolume(o, sR.V.TRAILER),
                                     a && t.setExponentVolume(o, a));
+                                // for PulseSync: BEGIN remember the temporary entity until the queue changes
+                                let sharedUploadId;
+                                // for PulseSync: END remember the temporary entity until the queue changes
                                 let y = t.getState(a).queueState.currentEntity.onChange((e) => {
                                         let t = null == e ? void 0 : e.context,
                                             a = null == t ? void 0 : t.data.type,
                                             r = null == t ? void 0 : t.data.meta.id,
                                             s = null == e ? void 0 : e.entity;
+                                        // for PulseSync: BEGIN clear the room track when restoring an empty queue
+                                        if (!s && sharedUploadId) i.clearSharedUpload(sharedUploadId);
+                                        sharedUploadId = s?.data.pulseSyncSharedUpload ? s.data.meta.id : undefined;
+                                        // for PulseSync: END clear the room track when restoring an empty queue
                                         (i.setIsSoundscapeAlbumContext((0, te.F)(t) && eo(t)), s && i.setEntityMeta(s), a && i.setContextType(a), r && i.setContextId(r));
                                     }),
                                     p = t.getState(a).playerState.status.onChange((e) => {

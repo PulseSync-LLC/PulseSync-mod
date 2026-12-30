@@ -1176,7 +1176,8 @@ const handleApplicationEvents = (window) => {
     });
     let lastReportedPlayback;
     ipcRegistry.on(IpcChannel.PLAYER_STATE, (event, data) => {
-        const terminal = data.status === 'ended' || data.status === 'idle';
+        const sharedUpload = data.pulseSyncSharedUpload === true;
+        const terminal = data.status === 'ended' || data.status === 'idle' || (data.status === 'stopped' && (sharedUpload || lastReportedPlayback?.pulseSyncSharedUpload));
         if (data.isPlaying === false && (data.status === 'paused' || terminal)) {
             quietPlaybackSince ??= performance.now();
         } else {
@@ -1208,7 +1209,7 @@ const handleApplicationEvents = (window) => {
 
             (0, tray_js_1.updateTrayMenu)(window);
             const isActiveState = ['paused', 'playing'].includes(data?.status);
-            const isPlayable = isPlayerReady && data.status !== 'idle' && isActiveState;
+            const isPlayable = (isPlayerReady || sharedUpload) && isActiveState;
 
             MiniPlayer.updatePlayerState(structuredClone(data));
             (0, taskBarExtension_js_1.onPlayerStateChange)(window, data);
@@ -1234,7 +1235,7 @@ const handleApplicationEvents = (window) => {
             eventsLogger.error('Error handling player state event:', e, e.stack);
         }
 
-        if (data.track && !isPlayerReady) {
+        if (data.track && !isPlayerReady && !sharedUpload) {
             isPlayerReady = true;
             startPlaybackOnStartup();
         }

@@ -1,9 +1,10 @@
 import { getPlayerInstance } from '../../core/values';
-import { getNativePlayerRoot } from '../nativePlayer';
+import { removeTrackReplacement, setTrackReplacement } from '../addonCapabilities';
+import { getYnison, ownedByOtherDevice } from './nativeYnison';
+import { waitForPlayback } from './playbackWait';
 import { record } from './protocol';
-import type { NativePlayerRoot } from '../nativePlayer';
+import { targetPositionTolerance } from './ynison';
 import type { ListeningFrame, UploadMetadata } from './protocol';
-import type { UploadOutput } from './ugcAudio';
 
 const coverPattern =
     /^(?:avatars\.(?:mds\.yandex\.net|yandex\.net|yandex\.ru)|music-avatars\.music\.yandex\.net)\/get-music[\w-]*\/(?:[\w-][\w.-]*\/){1,6}%%$/u;
@@ -39,163 +40,390 @@ export function uploadMetadata(value: unknown): UploadMetadata | undefined {
                   .join(', ')
             : meta.artists,
     );
-    const cover =
-        typeof meta.coverUri === 'string'
-            ? meta.coverUri.replace(/^(?:https?:)?\/\//u, '').replace(/\/(?:%25%25|orig|\d+x\d+)$/u, '/%%')
-            : '';
     const result: UploadMetadata = { title };
 
     if (artists) {
         result.artists = artists;
     }
 
-    if (cover.length <= 512 && coverPattern.test(cover)) {
-        result.coverUri = cover;
+    const album = Array.isArray(meta.albums) ? record(meta.albums[0]) : {};
+
+    for (const uri of [meta.coverUri, meta.ogImage, album.coverUri, meta.imageUrl]) {
+        if (typeof uri !== 'string' || uri.length > 540) {
+            continue;
+        }
+
+        const cover = uri.replace(/^(?:https?:)?\/\//u, '').replace(/\/(?:%25%25|orig|\d+x\d+)$/u, '/%%');
+
+        if (cover.length <= 512 && coverPattern.test(cover)) {
+            result.coverUri = cover;
+            break;
+        }
     }
 
     return result;
 }
 
-function bindPlayer(root: NativePlayerRoot, id: string) {
-    const { adapter, store } = root;
-    const model = store.sonataState;
-    const previous = {
-        entityMeta: model.entityMeta ? adapter.getSnapshot(model.entityMeta) : null,
-        contextType: model.contextType,
-        contextId: model.contextId,
-        isSoundscapeAlbumContext: model.isSoundscapeAlbumContext,
-        status: model.status,
-        position: model.position,
-        duration: model.duration,
-        speed: model.speed,
+type Target = NonNullable<ListeningFrame['target']>;
+type Playback = Record<string, any>;
+
+function captureQueue(playback: Playback) {
+    const { currentContext, queueState, playerState } = playback.state;
+
+    return {
+        context: currentContext.value,
+        contextEntityPairs: queueState.entityList.value,
+        order: queueState.order.value,
+        index: queueState.index.value,
+        targetRepeat: queueState.repeat.value,
+        targetShuffle: queueState.shuffle.value,
+        liveIndex: queueState.livePlayableIndex.value,
+        canBePlayedParams: { filterParams: queueState.filterParams.value },
+        progress: { ...playerState.progress.value },
+        speed: playerState.speed.value,
     };
-    const dispose = () => {
-        root.cleanups.delete(dispose);
-
-        if (!adapter.isAlive(model) || model.entityMeta?.id !== id) {
-            return;
-        }
-
-        const native = getPlayerInstance()?.state?.playerState;
-        const progress = native?.progress?.value;
-        const restored = {
-            ...previous,
-            status: native?.status?.value ?? previous.status,
-            position: progress?.position ?? previous.position,
-            duration: progress?.duration ?? previous.duration,
-            speed: native?.speed?.value ?? previous.speed,
-        };
-
-        adapter.applyPatches(
-            model,
-            Object.entries(restored).map(([key, value]) => ({ op: 'replace', path: '/' + key, value })),
-        );
-    };
-
-    root.cleanups.add(dispose);
-
-    return { root, model, dispose };
 }
 
-export class NativeUploadState {
-    private readonly id = crypto.randomUUID();
-    private binding?: ReturnType<typeof bindPlayer>;
-    private metadata?: UploadMetadata;
-    private positionMs = 0;
-    private durationMs = 0;
-    private rate = 1;
-    private failed = false;
+function restoreQueue(playback: Playback, saved: ReturnType<typeof captureQueue>) {
+    const { queueController, contextController, hooks, state } = playback;
 
-    sync(
-        metadata: UploadMetadata | undefined,
-        target: ListeningFrame['target'],
-        actual: ReturnType<UploadOutput['sync']>,
+    playback.unbindPlayer();
+
+    try {
+        contextController.currentContext = saved.context;
+        playback.lastStableContext = saved.context;
+        hooks.afterContextSet.call();
+
+        // Reuse the native pairs and order. Recreating the old context from ids would reshuffle it.
+        if (saved.contextEntityPairs.length) {
+            queueController.setupQueueWithBatch(saved);
+            state.queueState.livePlayableIndex.value = saved.liveIndex;
+            state.queueState.currentEntity.value.positionSec = saved.progress.position;
+        } else {
+            queueController.queue.setEntityList([]);
+            queueController.queue.setOrder([]);
+            queueController.queue.setRepeatMode(saved.targetRepeat);
+            state.queueState.shuffle.value = saved.targetShuffle;
+        }
+
+        state.playerState.progress.value = saved.progress;
+
+        if (saved.context) {
+            hooks.afterSetupQueue.call();
+        }
+    } finally {
+        playback.bindPlayer();
+    }
+}
+
+function expectedPosition(target: Target, receivedAt: number) {
+    const elapsed = target.status === 'playing' ? Math.max(0, performance.now() - receivedAt) * target.playbackRate : 0;
+
+    return Math.min(target.durationMs ?? 86400000, target.positionMs + elapsed);
+}
+
+function trackMeta(id: string, metadata: UploadMetadata | undefined, durationMs: number) {
+    const { title = 'Загруженный трек', artists, coverUri } = metadata ?? {};
+
+    return {
+        id,
+        realId: '',
+        type: 'music',
+        trackSource: 'UGC',
+        available: true,
+        title,
+        artists: artists ? [{ id: '', name: artists, available: false }] : [],
+        albums: [],
+        coverUri,
+        duration: durationMs / 1000,
+        durationMs,
+    };
+}
+
+function refreshTrack(playback: Playback, metadata: UploadMetadata | undefined, durationMs: number) {
+    const { queueController, state } = playback;
+    const pair = state.queueState.currentEntity.value;
+    const { meta } = pair.entity.data;
+    const next = metadata && trackMeta(meta.id, metadata, durationMs);
+
+    if (
+        meta.durationMs === durationMs &&
+        (!next ||
+            (meta.title === next.title &&
+                meta.artists[0]?.name === next.artists[0]?.name &&
+                meta.coverUri === next.coverUri))
     ) {
-        const root = getNativePlayerRoot();
+        return pair;
+    }
 
-        if (this.failed || !root?.store.sonataState) {
+    // A link may arrive before its metadata. Notify the native currentEntity observers without restarting the audio.
+    const updated = queueController.factory.createContextEntityPair(pair.context, pair.entity);
+
+    updated.positionSec = pair.positionSec;
+    updated.lastSeekPosition = pair.lastSeekPosition;
+    updated.lastChangeMethod = pair.lastChangeMethod;
+    pair.entity.data.meta = next ?? { ...meta, duration: durationMs / 1000, durationMs };
+    playback.unbindPlayer();
+
+    try {
+        queueController.queue.setEntityList([updated]);
+    } finally {
+        playback.bindPlayer();
+    }
+
+    return updated;
+}
+
+export class NativeUploadPlayer {
+    private readonly id = crypto.randomUUID();
+    private readonly active: () => boolean;
+    private readonly failed: () => void;
+    private readonly update: () => void;
+    private binding?: { playback: Playback; context: Playback; saved: ReturnType<typeof captureQueue> };
+    private setup?: Promise<void>;
+    private closed = false;
+    private pending?: { operation: Promise<unknown>; start: boolean };
+    private readonly metadataDeadline = performance.now() + 200;
+    private nextSeekAt = 0;
+
+    constructor(url: string, active: () => boolean, failed: () => void, update: () => void) {
+        this.active = active;
+        this.failed = failed;
+        this.update = update;
+        setTrackReplacement(this.id, url, this.id);
+    }
+
+    get ownsPlayer() {
+        const { playback, context } = this.binding ?? {};
+
+        return Boolean(playback && playback.state.currentContext.value === context);
+    }
+
+    private current = () => !this.closed && this.active();
+
+    private async install(target: Target, receivedAt: number, metadata?: UploadMetadata) {
+        const controller = getYnison();
+
+        if (controller && !(await waitForPlayback(controller, this.current, performance.now() + 5000))) {
             return;
         }
 
-        this.metadata = uploadMetadata(metadata) ?? this.metadata;
-        this.durationMs = Math.round(actual?.durationMs ?? target?.durationMs ?? this.durationMs);
-        this.positionMs = Math.min(
-            this.durationMs || 86400000,
-            actual?.positionMs ?? target?.positionMs ?? this.positionMs,
-        );
-        this.rate = actual?.rate ?? target?.playbackRate ?? this.rate;
+        const player = getPlayerInstance();
+        const playback = player?.playbackController?.getPlayback?.();
 
-        try {
-            if (this.binding?.root !== root || this.binding.model.entityMeta?.id !== this.id) {
-                this.close();
-                this.binding = bindPlayer(root, this.id);
-            }
+        if (!player?.factory || !playback || !this.current() || ownedByOtherDevice()) {
+            return;
+        }
 
-            const { model } = this.binding;
-            const { title = 'Загруженный трек', artists, coverUri } = this.metadata ?? {};
-            const track = model.entityMeta;
+        const context = player.factory.createContext({
+            data: { type: 'various', from: 'pulsesync-listening', meta: { id: this.id }, pulseSyncSharedUpload: true },
+        });
+        const saved = captureQueue(playback);
 
-            if (
-                track?.id !== this.id ||
-                track.title !== title ||
-                track.artists?.[0]?.name !== artists ||
-                track.coverUri !== coverUri ||
-                track.durationMs !== this.durationMs
-            ) {
-                model.setEntityMeta({
-                    data: {
-                        type: 'music',
-                        meta: {
-                            id: this.id,
-                            type: 'music',
-                            trackSource: 'UGC',
-                            available: true,
-                            title,
-                            artists: artists ? [{ id: '0', name: artists, available: false }] : [],
-                            albums: [],
-                            coverUri,
-                            durationMs: this.durationMs,
-                        },
-                    },
-                });
-                model.setContextType('various');
-                model.setContextId(this.id);
-                model.setIsSoundscapeAlbumContext(false);
-            }
+        await playback.stop({ triggerAfterMediaEndPlaying: false });
 
-            const status = target && (actual || target.status === 'paused') ? target.status : 'buffering';
+        if (!this.current() || playback.state.currentContext.value !== saved.context || ownedByOtherDevice()) {
+            return;
+        }
 
-            if (model.duration !== this.durationMs / 1000) {
-                model.setDuration(this.durationMs / 1000);
-            }
+        this.binding = { playback, context, saved };
 
-            if (model.position !== this.positionMs / 1000) {
-                model.setPosition(this.positionMs / 1000);
-            }
+        const meta = trackMeta(this.id, metadata, target.durationMs ?? 0);
 
-            if (model.speed !== this.rate) {
-                model.setSpeed(this.rate);
-            }
+        await playback.setContext({
+            context,
+            entitiesData: [{ type: 'music', meta, loadEntityMeta: false, pulseSyncSharedUpload: true }],
+            loadContextMeta: false,
+            queueParams: { index: 0, repeat: 'none', shuffle: false },
+            progress: { position: expectedPosition(target, receivedAt) / 1000, duration: meta.durationMs / 1000 },
+        });
 
-            if (model.status !== status) {
-                model.setStatus(status);
-            }
-        } catch {
-            this.failed = true;
-            this.close();
-            console.warn('[PulseSync] Unable to update native player for shared track');
+        if (this.current() && this.ownsPlayer) {
+            const position = expectedPosition(target, receivedAt) / 1000;
+
+            playback.state.queueState.currentEntity.value.positionSec = position;
+            playback.state.playerState.progress.value = { position, duration: meta.durationMs / 1000, loaded: 0 };
         }
     }
 
-    close() {
-        const binding = this.binding;
+    private run(operation: Promise<unknown>, start = false) {
+        this.pending = { operation, start };
 
-        this.binding = undefined;
+        void operation
+            .catch((error: unknown) => {
+                if (
+                    this.pending?.operation === operation &&
+                    this.current() &&
+                    !(error instanceof DOMException && error.name === 'AbortError')
+                ) {
+                    this.failed();
+                }
+            })
+            .finally(() => {
+                if (this.pending?.operation !== operation) {
+                    return;
+                }
+
+                this.pending = undefined;
+
+                if (
+                    this.current() &&
+                    this.ownsPlayer &&
+                    (operation === this.setup ||
+                        (start && this.binding?.playback.state.playerState.status.value === 'playing'))
+                ) {
+                    this.update();
+                }
+            });
+    }
+
+    sync(frame: ListeningFrame, receivedAt: number) {
+        const target = frame.target?.confirmationId ? frame.target : null;
+        const playing = target?.status === 'playing';
+
+        if (this.closed || (this.pending && (!this.pending.start || playing))) {
+            return null;
+        }
+
+        if (!this.binding) {
+            const metadata = uploadMetadata(frame.ugc?.metadata);
+
+            if (target && target.status !== 'buffering' && (metadata || performance.now() >= this.metadataDeadline)) {
+                this.setup = this.install(target, receivedAt, metadata);
+                this.run(this.setup);
+            }
+
+            return null;
+        }
+
+        const { playback } = this.binding;
+        const { playerState, queueState } = playback.state;
+
+        if (!this.ownsPlayer || queueState.currentEntity.value?.entity.data.meta.id !== this.id) {
+            this.failed();
+
+            return null;
+        }
+
+        const status = playerState.status.value;
+
+        if (!playing && (this.pending?.start || ['playing', 'loadingMediaSource', 'buffering'].includes(status))) {
+            this.run(playback.pause());
+
+            return null;
+        }
+
+        if (!target || target.status === 'buffering') {
+            return null;
+        }
+
+        if (Math.abs(playerState.speed.value - target.playbackRate) > 0.001) {
+            this.run(playback.setSpeed(target.playbackRate));
+
+            return null;
+        }
+
+        const expected = expectedPosition(target, receivedAt);
+        const progress = playerState.progress.value;
+        const tolerance = targetPositionTolerance(frame);
+
+        const player = playback.state.currentMediaPlayer.value;
+        const owner = player?.currentMediaPlayer ?? player;
+        const audio = owner?.currentAudioElement?.value;
+        const entity = queueState.currentEntity.value.entity;
+        const ready = owner?.activePlayId === entity.playId && owner?.isActiveSourceReady;
+        const durationMs =
+            target.durationMs ??
+            (ready && Number.isFinite(audio?.duration) && audio.duration > 0
+                ? Math.round(audio.duration * 1000)
+                : entity.data.meta.durationMs);
+        const pair = refreshTrack(playback, uploadMetadata(frame.ugc?.metadata), durationMs);
+
+        if (['idle', 'stopped', 'ended'].includes(status) || (status === 'paused' && !ready)) {
+            if (status === 'ended' && playing && target.durationMs && expected >= target.durationMs - tolerance) {
+                return null;
+            }
+
+            pair.positionSec = expected / 1000;
+
+            if (playing) {
+                this.run(playback.play(), true);
+
+                return null;
+            }
+
+            if (progress.position !== pair.positionSec || progress.duration !== durationMs / 1000) {
+                playerState.progress.value = { ...progress, position: pair.positionSec, duration: durationMs / 1000 };
+            }
+
+            // Sonata ignores pause() until the first play. Joining a paused room must not start audio.
+            if (!ready && (status === 'idle' || status === 'stopped')) {
+                playerState.status.value = 'paused';
+            }
+
+            return { positionMs: expected, durationMs, rate: playerState.speed.value };
+        }
+
+        if ((status !== 'playing' && status !== 'paused') || !ready || !audio || audio.error) {
+            return null;
+        }
+
+        const positionMs = audio.currentTime * 1000;
+
+        if (Math.abs(positionMs - expected) > tolerance) {
+            if (!audio.seeking && performance.now() >= this.nextSeekAt) {
+                this.nextSeekAt = performance.now() + 250;
+                this.run(playback.setProgress(expected / 1000));
+            }
+
+            return null;
+        }
+
+        if (playing && status === 'paused') {
+            this.run(playback.resume(), true);
+
+            return null;
+        }
+
+        if (audio.seeking || audio.ended || audio.readyState < 2 || audio.paused === playing) {
+            return null;
+        }
+
+        return {
+            positionMs,
+            durationMs:
+                Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : target.durationMs,
+            rate: playerState.speed.value,
+        };
+    }
+
+    async close() {
+        this.closed = true;
+        removeTrackReplacement(this.id, this.id);
+        await this.setup?.catch(() => {});
+
+        if (!this.binding || !this.ownsPlayer) {
+            return;
+        }
+
+        const { playback, saved } = this.binding;
+
+        await playback.interrupt();
+
+        if (!this.ownsPlayer) {
+            return;
+        }
+
+        playback.pulseSyncRestoringQueue = true;
 
         try {
-            binding?.dispose();
-        } catch {
-            console.warn('[PulseSync] Unable to restore native player after shared track');
+            restoreQueue(playback, saved);
+
+            if (playback.state.playerState.speed.value !== saved.speed) {
+                await playback.setSpeed(saved.speed);
+            }
+        } finally {
+            delete playback.pulseSyncRestoringQueue;
         }
     }
 }

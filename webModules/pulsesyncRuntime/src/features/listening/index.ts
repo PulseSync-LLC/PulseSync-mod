@@ -409,6 +409,7 @@ export function installListeningRuntime(): void {
 
         if (
             busy ||
+            ugc.controlsPlayer ||
             performance.now() < retryAt ||
             reason === 'device_taken_over' ||
             (localTrack && !uploadSource && !marked) ||
@@ -436,7 +437,7 @@ export function installListeningRuntime(): void {
 
         const uploadCommand = frame.role === 'host' && (marked || Boolean(uploadSource));
         const applying = receiving
-            ? pauseForUpload(current)
+            ? pauseForUpload(() => current() && !ugc.controlsPlayer)
             : uploadCommand
               ? ugc.applyCommand(frame, current)
               : applyListeningFrame(frame, capturedAt, current, snapshot, targetId !== confirmedTargetId);
