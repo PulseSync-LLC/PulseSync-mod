@@ -21,6 +21,7 @@ type PageEntitySnapshot = {
 type TrackReplacement = {
     addonId: string;
     url: string;
+    previous?: TrackReplacement;
 };
 
 type ArtistBriefResolver = {
@@ -31,6 +32,7 @@ type ArtistBriefResolver = {
 
 const PAGE_ENTITY_TYPES = new Set<PageEntityType>(['album', 'playlist', 'artist']);
 const trackReplacements = new Map<string, TrackReplacement>();
+const ownerTracks = new Map<string, Set<string>>();
 const pageEntityListeners = new Set<(snapshot: PageEntitySnapshot) => void>();
 
 let pageEntityRevision = 0;
@@ -500,11 +502,24 @@ export function getTrackReplacement(trackIdValue: unknown) {
     return trackId ? (trackReplacements.get(trackId)?.url ?? null) : null;
 }
 
+function registerReplacement(trackId: string, url: string, addonId: string) {
+    const tracks = ownerTracks.get(addonId) ?? new Set<string>();
+
+    if (tracks.has(trackId)) {
+        removeTrackReplacement(trackId, addonId);
+    }
+
+    trackReplacements.set(trackId, { addonId, url, previous: trackReplacements.get(trackId) });
+
+    tracks.add(trackId);
+    ownerTracks.set(addonId, tracks);
+}
+
 export function setTrackReplacement(trackIdValue: unknown, urlValue: unknown, addonId = 'global') {
     const trackId = normalizeTrackId(trackIdValue);
     const url = normalizeReplacementUrl(urlValue);
 
-    trackReplacements.set(trackId, { addonId, url });
+    registerReplacement(trackId, url, addonId);
 
     return true;
 }
@@ -525,23 +540,45 @@ export function setTrackReplacements(replacementsValue: unknown, addonId = 'glob
     );
 
     clearTrackReplacements(addonId);
-    replacements.forEach(([trackId, url]) => trackReplacements.set(trackId, { addonId, url }));
+    replacements.forEach(([trackId, url]) => registerReplacement(trackId, url, addonId));
 
     return replacements.length;
 }
 
 export function removeTrackReplacement(trackIdValue: unknown, addonId = 'global') {
     const trackId = normalizeTrackId(trackIdValue);
-    const replacement = trackReplacements.get(trackId);
+    const tracks = ownerTracks.get(addonId);
 
-    return replacement?.addonId === addonId ? trackReplacements.delete(trackId) : false;
+    if (!tracks?.delete(trackId)) {
+        return false;
+    }
+
+    let current = trackReplacements.get(trackId);
+    let newer: TrackReplacement | undefined;
+
+    while (current && current.addonId !== addonId) {
+        newer = current;
+        current = current.previous;
+    }
+
+    if (newer) {
+        newer.previous = current?.previous;
+    } else if (current?.previous) {
+        trackReplacements.set(trackId, current.previous);
+    } else {
+        trackReplacements.delete(trackId);
+    }
+
+    if (!tracks.size) {
+        ownerTracks.delete(addonId);
+    }
+
+    return true;
 }
 
 export function clearTrackReplacements(addonId = 'global') {
-    for (const [trackId, replacement] of trackReplacements) {
-        if (replacement.addonId === addonId) {
-            trackReplacements.delete(trackId);
-        }
+    for (const trackId of ownerTracks.get(addonId) ?? []) {
+        removeTrackReplacement(trackId, addonId);
     }
 }
 
