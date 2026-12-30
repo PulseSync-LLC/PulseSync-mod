@@ -1038,7 +1038,10 @@ export class IsolatedAddonRuntime {
         this.subscribeDiagnosticSettings()
 
         try {
-            const result = await executeIsolatedAddon(this.addon.id, this.channelToken, clientMethods)
+            const result = await executeIsolatedAddon(this.addon.id, this.channelToken, clientMethods, {
+                fingerprint: this.addon.fingerprint ?? '',
+                directoryName: this.addon.directoryName,
+            })
 
             if (result === null || this.isolatedDisposed) {
                 return false

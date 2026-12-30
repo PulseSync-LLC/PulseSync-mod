@@ -36,8 +36,10 @@ function normalizeId(value: unknown) {
 function getFailure(error: unknown, fallbackCategory = 'addon-start-failed'): IsolatedAddonFailure {
     const message = error instanceof Error ? error.message : String(error)
 
-    if (message.includes('webhost-incompatible:')) {
-        return { category: 'webhost-incompatible', message }
+    const hostFailure = /\b(webhost-incompatible|webhost-activation-unavailable):/.exec(message)
+
+    if (hostFailure) {
+        return { category: hostFailure[1]!, message }
     }
 
     const moduleFailure = /PulseSync modules: ([a-z-]+)/.exec(message)

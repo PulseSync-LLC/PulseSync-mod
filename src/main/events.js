@@ -1728,6 +1728,7 @@ const registerGlobalApplicationEvents = () => {
             const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
             const authorizationRevision = manager.authorizationRevision;
             const addon = resolveCanonicalAddon(manager.getWebHostAddonsSnapshot(), payload?.addonId);
+            if (payload?.fingerprint !== addon.fingerprint || payload?.directoryName !== addon.directoryName.trim()) return null;
             const channelToken = validateChannelToken(addon.id, payload?.channelToken);
             const frame = event.senderFrame;
             activation = isolatedAddonExecutionStore.begin(event.sender.id, addon.id);

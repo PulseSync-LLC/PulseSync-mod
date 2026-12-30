@@ -397,7 +397,9 @@ class IsolatedAddonExecutionStore {
     consume(executionToken, senderId) {
         this.clearExpired();
         const pending = typeof executionToken === 'string' ? this.pending.get(executionToken) : undefined;
-        if (!pending || pending.senderId !== senderId) throw new Error('PulseSync isolated addon execution token is invalid or expired');
+        if (!pending || pending.senderId !== senderId) {
+            throw new Error('webhost-activation-unavailable: PulseSync isolated addon execution token is invalid or expired');
+        }
         this.pending.delete(executionToken);
         clearTimeout(pending.activation.timeout);
         delete pending.activation.executionToken;

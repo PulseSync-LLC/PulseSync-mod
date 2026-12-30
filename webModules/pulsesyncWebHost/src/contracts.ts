@@ -121,6 +121,7 @@ export type PulseSyncWebHostBridge = {
         addonId: string,
         channelToken: string,
         clientMethods: readonly string[],
+        asset: { fingerprint: string; directoryName: string },
     ) => Promise<{ runtime: 'isolated'; worldId: number } | null>
 }
 
