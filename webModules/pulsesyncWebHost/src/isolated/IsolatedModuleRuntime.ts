@@ -2,6 +2,7 @@ import type { PulseSyncAddonApi } from '../contracts'
 import { ModuleExportsGuard } from './ModuleExportsGuard'
 import type { AddonDiagnostics } from '../runtime/addonDiagnostics'
 import { runAddonCleanup } from '../runtime/addonLifecycle'
+import { withAddonClientCleanup } from '../runtime/addonClientPolicy'
 
 type Descriptor = Readonly<{
     formatVersion: 1
@@ -221,10 +222,29 @@ export class IsolatedModuleRuntime {
             throw new Error('PulseSync modules: initialization-failed')
         }
 
-        const definition = pending.definition
+        return this.createInstance(alias, pending.definition)
+    }
+
+    private async createInstance(alias: string, definition: Definition) {
         const attempt = new AbortController()
-        const signal = AbortSignal.any([this.abort.signal, attempt.signal])
+        const { signal } = attempt
         let cleanup: (() => void) | undefined
+        const release = () => {
+            this.cleanups.delete(release)
+            withAddonClientCleanup(signal, () => {
+                attempt.abort()
+
+                const dispose = cleanup
+
+                cleanup = undefined
+
+                if (dispose) {
+                    runAddonCleanup(() => this.diagnostics.invoke('modules.cleanup', 'module', dispose))
+                }
+            })
+        }
+
+        this.cleanups.add(release)
 
         try {
             const api = this.createApi(alias, signal)
@@ -237,11 +257,7 @@ export class IsolatedModuleRuntime {
                 throw new Error('PulseSync modules: initialization-failed')
             }
 
-            if (dispose) {
-                cleanup = dispose.bind(instance)
-                this.cleanups.add(cleanup)
-            }
-
+            cleanup = dispose?.bind(instance)
             this.assertActive()
 
             if (!Object.hasOwn(instance, 'exports')) {
@@ -254,19 +270,8 @@ export class IsolatedModuleRuntime {
 
             return exports
         } catch (error) {
-            attempt.abort()
-
-            if (cleanup) {
-                this.releaseInstance(cleanup)
-            }
-
+            release()
             throw error
-        }
-    }
-
-    private releaseInstance(cleanup: () => void) {
-        if (this.cleanups.delete(cleanup)) {
-            runAddonCleanup(() => this.diagnostics.invoke('modules.cleanup', 'module', cleanup))
         }
     }
 
@@ -287,14 +292,14 @@ export class IsolatedModuleRuntime {
         this.abort.abort()
         this.registration = undefined
 
+        for (const release of this.cleanups) {
+            release()
+        }
+
         const bridge = this.bridge
 
         if (bridge) {
             runAddonCleanup(() => this.diagnostics.invoke('modules.dispose', 'module', () => bridge.dispose()))
-        }
-
-        for (const cleanup of this.cleanups) {
-            this.releaseInstance(cleanup)
         }
 
         this.loads.clear()
