@@ -482,6 +482,16 @@ class PulseSyncManager extends EventEmitter {
             if (action === 'begin' && !this.isAuthorized) return { allowed: false, quarantined: false };
             const requested = normalizeRecoveryEntry(payload.asset);
             if (!requested) throw new TypeError('PulseSync legacy recovery asset is invalid');
+            const legacy = this._addonRecoveryState.legacy;
+            const isActive = legacy.active?.id === requested.id && legacy.active.fingerprint === requested.fingerprint;
+            if ((action === 'complete' && payload.reason === 'superseded') || (action === 'failure' && isActive && legacy.active.isSystem)) {
+                if (isActive) {
+                    legacy.active = null;
+                    legacy.journal = legacy.journal.filter((entry) => entry.id !== requested.id || entry.fingerprint !== requested.fingerprint);
+                    this.persistAddonRecoveryState();
+                }
+                return { allowed: false, quarantined: false };
+            }
             const current = this.getCurrentLegacyScriptAsset(requested.id);
             if (!current || current.fingerprint !== requested.fingerprint || current.kind !== requested.kind) {
                 throw new Error(`PulseSync legacy recovery rejected stale asset ${requested.id}`);
@@ -503,9 +513,8 @@ class PulseSyncManager extends EventEmitter {
             }
 
             if (action === 'complete') {
-                const active = this._addonRecoveryState.legacy.active;
-                if (active?.id === current.id && active?.fingerprint === current.fingerprint) {
-                    this._addonRecoveryState.legacy.active = null;
+                if (isActive) {
+                    legacy.active = null;
                     this.persistAddonRecoveryState();
                 }
                 this.finishAddonRecoveryRetry('legacy', current.id);
@@ -514,6 +523,7 @@ class PulseSyncManager extends EventEmitter {
 
             if (action === 'failure') {
                 const quarantined = this.quarantineLegacyAsset(current, typeof payload.reason === 'string' ? payload.reason : 'legacy-execution-failed');
+                if (quarantined) this.publishLegacyAssets();
                 return { allowed: false, quarantined: Boolean(quarantined) };
             }
 
@@ -1600,7 +1610,7 @@ class PulseSyncManager extends EventEmitter {
 
         this._legacyAssetsFingerprint = fingerprint;
         this._legacyAssetsRevision += 1;
-        const snapshot = this.getLegacyAssetsSnapshot();
+        const snapshot = { ...currentSnapshot, revision: this._legacyAssetsRevision };
         this.publishAddonRecoverySnapshot();
         if (!this.webContents || this.webContents.isDestroyed()) return snapshot;
         this.webContents.send(Events.PULSESYNC_LEGACY_ASSETS, snapshot);

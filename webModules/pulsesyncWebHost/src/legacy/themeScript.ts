@@ -136,6 +136,7 @@ export function wrapLegacyThemeScript(code: string, receivers: [number, number][
     return `(function({setTimeout,setInterval,clearTimeout,clearInterval,clearAll},${owner}){
         try {
             ${parts.join('')}
-        } catch(e) { console.error('Theme script error', e); }
+        } catch(e) { document.currentScript.themeError = { cause: e }; }
+        finally { document.currentScript.themeFinished = true; }
     })(document.currentScript.themeTimers,document.currentScript.themeTimerOwner);`
 }

@@ -3,7 +3,7 @@ type SnapshotReader = () => Promise<unknown>
 export function createSnapshotBridge(
     name: string,
     connect: (receive: (value: unknown) => void) => SnapshotReader | undefined,
-    apply: (value: unknown) => boolean | Promise<boolean>,
+    apply: (value: unknown, isCurrent: () => boolean) => boolean | Promise<boolean>,
 ) {
     let read: SnapshotReader | undefined
     let generation = 0
@@ -34,7 +34,7 @@ export function createSnapshotBridge(
             }
 
             try {
-                await apply(value)
+                await apply(value, () => current === generation)
                 retryDelay = 500
             } catch (error) {
                 console.error(`[PulseSync WebHost] Failed to apply ${name} snapshot:`, error)
