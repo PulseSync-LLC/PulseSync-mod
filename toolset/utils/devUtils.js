@@ -33,7 +33,7 @@ function createDevUtils(runtime, { appControlUtils }) {
         return import(pathToFileURL(viteEntryPath).href);
     }
 
-    async function startViteServer(projectDir, port, configFileName = 'vite.config.ts') {
+    async function startViteServer(projectDir, port, configFileName, { resources, signal }) {
         const vite = await importProjectVite(projectDir);
         const server = await vite.createServer({
             configFile: path.join(projectDir, configFileName),
@@ -45,29 +45,45 @@ function createDevUtils(runtime, { appControlUtils }) {
             },
         });
 
+        resources.push(server);
+        if (signal.aborted) return;
         await server.listen();
         server.printUrls();
-        return server;
     }
 
-    function waitForInitialBuild(watcher, displayName) {
+    function waitForInitialBuild(watcher, displayName, signal) {
         return new Promise((resolve, reject) => {
+            const cleanup = () => {
+                watcher.off('event', handleEvent);
+                watcher.off('close', handleClose);
+                signal.removeEventListener('abort', handleAbort);
+            };
+            const handleAbort = () => {
+                cleanup();
+                resolve();
+            };
+            const handleClose = () => {
+                cleanup();
+                reject(new Error(`${displayName}: watcher остановлен до завершения начальной сборки`));
+            };
             const handleEvent = (event) => {
                 if (event.code === 'END') {
-                    watcher.off('event', handleEvent);
+                    cleanup();
                     console.log(`[dev] ${displayName}: начальная сборка готова`);
                     resolve();
                 } else if (event.code === 'ERROR') {
-                    watcher.off('event', handleEvent);
+                    cleanup();
                     reject(event.error);
                 }
             };
 
             watcher.on('event', handleEvent);
+            watcher.on('close', handleClose);
+            signal.addEventListener('abort', handleAbort);
         });
     }
 
-    async function startWatchBuild(projectDir, configFileName, outDir, displayName) {
+    async function startWatchBuild(projectDir, configFileName, outDir, displayName, { resources, signal }) {
         const vite = await importProjectVite(projectDir);
         const watcher = await vite.build({
             configFile: path.join(projectDir, configFileName),
@@ -79,12 +95,13 @@ function createDevUtils(runtime, { appControlUtils }) {
             },
         });
 
+        resources.push(watcher);
+        if (signal.aborted) return;
         if (!watcher || typeof watcher.on !== 'function') {
             throw new Error(`${displayName}: Vite не вернул build watcher`);
         }
 
-        await waitForInitialBuild(watcher, displayName);
-        return watcher;
+        await waitForInitialBuild(watcher, displayName, signal);
     }
 
     function resolveElectronExecutable() {
@@ -97,12 +114,14 @@ function createDevUtils(runtime, { appControlUtils }) {
 
         await appControlUtils.closeYandexMusic();
 
-        const resources = [];
+        const controller = new AbortController();
+        const { signal } = controller;
+        const startup = { resources: [], signal };
+        let startupTasks = [];
         let electronProcess;
         let mainWatcher;
         let restartTimer;
         let restartRequested = false;
-        let shuttingDown = false;
         let resolveFinished;
         const finished = new Promise((resolve) => {
             resolveFinished = resolve;
@@ -117,8 +136,8 @@ function createDevUtils(runtime, { appControlUtils }) {
         };
 
         const shutdown = async () => {
-            if (shuttingDown) return;
-            shuttingDown = true;
+            if (signal.aborted) return finished;
+            controller.abort();
             clearTimeout(restartTimer);
             mainWatcher?.close();
             mainWatcher = undefined;
@@ -126,12 +145,14 @@ function createDevUtils(runtime, { appControlUtils }) {
             if (electronProcess && !electronProcess.killed) electronProcess.kill();
             electronProcess = undefined;
 
-            await Promise.all(resources.reverse().map(closeResource));
+            // Vite может открыть порт уже после вызова close(), если listen() ещё выполняется.
+            await Promise.allSettled(startupTasks);
+            await Promise.all(startup.resources.reverse().map(closeResource));
             resolveFinished();
         };
 
         const spawnElectron = () => {
-            if (shuttingDown) return;
+            if (signal.aborted) return;
 
             console.log('[dev] Запуск Electron из src...');
             electronProcess = spawn(resolveElectronExecutable(), [SRC_PATH], {
@@ -146,25 +167,25 @@ function createDevUtils(runtime, { appControlUtils }) {
                 stdio: 'inherit',
             });
 
-            electronProcess.once('exit', (code, signal) => {
+            electronProcess.once('exit', (code, exitSignal) => {
                 electronProcess = undefined;
-                if (shuttingDown) return;
+                if (signal.aborted) return;
                 if (restartRequested) {
                     restartRequested = false;
                     spawnElectron();
                     return;
                 }
 
-                console.log(`[dev] Electron завершён${signal ? ` (${signal})` : ` с кодом ${code ?? 0}`}`);
+                console.log(`[dev] Electron завершён${exitSignal ? ` (${exitSignal})` : ` с кодом ${code ?? 0}`}`);
                 void shutdown();
             });
         };
 
         const scheduleElectronRestart = (fileName) => {
-            if (shuttingDown || restartRequested) return;
+            if (signal.aborted || restartRequested) return;
             clearTimeout(restartTimer);
             restartTimer = setTimeout(() => {
-                if (shuttingDown) return;
+                if (signal.aborted) return;
                 console.log(`[dev] Изменён src/main/${fileName}. Перезапуск Electron...`);
                 restartRequested = true;
                 if (electronProcess) {
@@ -182,14 +203,16 @@ function createDevUtils(runtime, { appControlUtils }) {
 
         try {
             console.log('[dev] Запуск Vite HMR для PulseSync WebHost и настроек...');
-            resources.push(await startViteServer(webHostDir, WEB_HOST_PORT));
-
             console.log('[dev] Запуск Vite HMR для миниплеера...');
-            resources.push(await startViteServer(miniPlayerDir, MINIPLAYER_PORT, 'vite.config.js'));
-
             console.log('[dev] Запуск watch-сборок PulseSync Runtime и isolated runtime...');
-            resources.push(await startWatchBuild(runtimeDir, 'vite.config.ts', path.join(SRC_PATH, 'app', 'pulsesync-runtime'), 'PulseSync Runtime'));
-            resources.push(await startWatchBuild(webHostDir, 'vite.isolated.config.ts', path.join(SRC_PATH, 'app', 'pulsesync-web'), 'PulseSync isolated runtime'));
+            startupTasks = [
+                startViteServer(webHostDir, WEB_HOST_PORT, 'vite.config.ts', startup),
+                startViteServer(miniPlayerDir, MINIPLAYER_PORT, 'vite.config.js', startup),
+                startWatchBuild(runtimeDir, 'vite.config.ts', path.join(SRC_PATH, 'app', 'pulsesync-runtime'), 'PulseSync Runtime', startup),
+                startWatchBuild(webHostDir, 'vite.isolated.config.ts', path.join(SRC_PATH, 'app', 'pulsesync-web'), 'PulseSync isolated runtime', startup),
+            ];
+            await Promise.all(startupTasks);
+            if (signal.aborted) return await finished;
 
             mainWatcher = fs.watch(path.join(SRC_PATH, 'main'), { recursive: true }, (_eventType, fileName) => {
                 const normalizedFileName = String(fileName ?? '').replaceAll('\\', '/');

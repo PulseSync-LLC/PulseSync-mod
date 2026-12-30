@@ -1,0 +1,90 @@
+.summary {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    flex: 1;
+    min-width: 0;
+    min-height: 38px;
+    padding: 0 2px;
+    color: var(--shortcut-muted);
+    background: transparent;
+    border: 0;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+
+    &:enabled:hover {
+        color: var(--shortcut-text);
+    }
+}
+
+.viewport {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex: 1;
+    min-width: 0;
+    min-height: 28px;
+    overflow: clip;
+    color: var(--shortcut-text);
+}
+
+.full,
+.action,
+.icon,
+.arrow {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    white-space: nowrap;
+}
+
+.full {
+    width: max-content;
+    gap: 9px;
+
+    &[data-compact='true'] {
+        position: absolute;
+        visibility: hidden;
+    }
+}
+
+.action {
+    gap: 7px;
+
+    svg {
+        opacity: 0.88;
+    }
+}
+
+.arrow {
+    justify-content: center;
+    color: var(--shortcut-muted);
+}
+
+.more {
+    margin-left: 6px;
+    padding: 2px 6px;
+    background: var(--shortcut-key);
+    border-radius: 6px;
+    font-size: 12px;
+}
+
+@container (max-width: 460px) {
+    .summary {
+        gap: 8px;
+        padding: 0;
+        font-size: 13px;
+    }
+
+    .full {
+        gap: 6px;
+    }
+
+    .action {
+        gap: 5px;
+    }
+}

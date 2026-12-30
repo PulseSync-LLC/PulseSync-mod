@@ -1,0 +1,56 @@
+.PageHeaderAlbumActionButton_root__P_wcL {
+    align-items: center;
+    background: var(--action-button-color-background, var(--ym-controls-color-secondary-default-enabled));
+    block-size: var(--ym-spacer-size-xxxxl);
+    border-radius: var(--ym-radius-size-xxxl);
+    box-sizing: border-box;
+    color: var(--ym-controls-color-secondary-on_default-hovered);
+    display: flex;
+    justify-content: center;
+    max-inline-size: 13.125rem;
+    min-inline-size: 0;
+    order: 2;
+    padding-block-end: var(--ym-spacer-size-s);
+    padding-block-start: var(--ym-spacer-size-s);
+    padding-inline-end: var(--ym-spacer-size-xl);
+    padding-inline-start: var(--ym-spacer-size-xl);
+    transition: transform var(--ym-duration-transition);
+}
+.PageHeaderAlbumActionButton_root__P_wcL:after {
+    background: var(--ym-controls-color-secondary-on_default-hovered);
+    content: '';
+    height: 100%;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    opacity: 0;
+    position: absolute;
+    transition: opacity var(--ym-duration-transition);
+    width: 100%;
+}
+@media screen and (prefers-reduced-motion: reduce) {
+    .PageHeaderAlbumActionButton_root__P_wcL:after {
+        transition: none;
+    }
+}
+.PageHeaderAlbumActionButton_root__P_wcL:focus-visible:after,
+.PageHeaderAlbumActionButton_root__P_wcL:hover:after {
+    opacity: 0.1;
+}
+.PageHeaderAlbumActionButton_root__P_wcL {
+    outline: none;
+}
+.PageHeaderAlbumActionButton_root__P_wcL:not(:disabled):focus-visible {
+    box-shadow: 0 0 0 var(--ym-spacer-size-xxxs) var(--ym-controls-color-primary-default-focused_stroke);
+}
+@media only screen and (max-width: 767.98px) {
+    .PageHeaderAlbumActionButton_root__P_wcL {
+        grid-area: action;
+        inline-size: 100%;
+        justify-self: center;
+    }
+}
+@media screen and (prefers-reduced-motion: reduce) {
+    .PageHeaderAlbumActionButton_root__P_wcL {
+        transition: none;
+    }
+}

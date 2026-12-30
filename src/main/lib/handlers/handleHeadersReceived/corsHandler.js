@@ -22,7 +22,7 @@ exports.METRIKA_URLS = METRIKA_URLS;
 const DIRECT_URLS = cors_js_1.TLDS.map((tld) => cors_js_1.PROTOCOL + cors_js_1.DIRECT_DOMAIN + tld);
 exports.DIRECT_URLS = DIRECT_URLS;
 
-const STATIC_ALLOWED_URLS = METRIKA_URLS.concat(DIRECT_URLS);
+const STATIC_ALLOWED_URLS = METRIKA_URLS.concat(DIRECT_URLS, 'https://s3.pulsesync.dev/avatars');
 const TAG_SANDBOX_ORIGINS = new Set([
     'https://www.googletagmanager.com',
     'https://www.google.com',

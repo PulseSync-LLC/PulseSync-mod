@@ -1,0 +1,136 @@
+name: Set up mod build
+description: Restore build caches and install toolset dependencies on Windows
+inputs:
+    node-version:
+        description: Resolved Node.js version on the Windows runner
+        required: true
+    mode:
+        description: Web build cache namespace (branch or release)
+        required: true
+    native-manifest:
+        description: Native SHA-256 values from the verified dev build
+        default: '{}'
+    build:
+        description: Whether this run builds new artifacts
+        default: 'true'
+runs:
+    using: composite
+    steps:
+        - name: Compute native keys without running rustc
+          id: keys
+          if: inputs.build == 'true' && inputs.mode == 'branch'
+          shell: bash
+          env:
+              NATIVE_MANIFEST: ${{ inputs.native-manifest }}
+          run: node toolset/ci/nativeCache.js --keys
+
+        - name: Start Rust installation
+          id: rust
+          if: inputs.build == 'true' && steps.keys.outputs.complete != 'true'
+          shell: pwsh
+          run: ./toolset/ci/setupRust.ps1 Start
+
+        # Freeze each source hash before its restore so post-job saves never walk generated files.
+        - name: Hash web build inputs
+          id: hashes
+          if: inputs.build == 'true'
+          shell: bash
+          run: |
+              {
+                echo "host=${{ hashFiles('toolset/utils/buildUtils.js', '.yarnrc.yml', 'webModules/.yarnrc.yml', 'webModules/pulsesyncWebHost/**', 'webModules/pulsesyncSettings/**', 'webModules/pulsesyncRuntime/**', 'webModules/shared/**') }}"
+                echo "runtime=${{ hashFiles('toolset/utils/buildUtils.js', '.yarnrc.yml', 'webModules/.yarnrc.yml', 'webModules/pulsesyncRuntime/**', 'webModules/shared/**') }}"
+                echo "miniplayer=${{ hashFiles('toolset/utils/buildUtils.js', '.yarnrc.yml', 'webModules/.yarnrc.yml', 'webModules/miniplayer/**') }}"
+              } >> "$GITHUB_OUTPUT"
+
+        - name: Cache release minification
+          if: inputs.build == 'true' && inputs.mode == 'release'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: temp/oxc-cache.json
+              key: release-oxc-v1-${{ runner.os }}-${{ env.RELEASE_TAG }}
+              restore-keys: |
+                  release-oxc-v1-${{ runner.os }}-
+
+        - name: Configure Yarn cache
+          shell: pwsh
+          run: |
+              $yarnCache = Join-Path $env:RUNNER_TEMP 'pulsesync-yarn-cache'
+              Add-Content -LiteralPath $env:GITHUB_ENV -Value "YARN_CACHE_FOLDER=$yarnCache" -Encoding utf8
+              Add-Content -LiteralPath $env:GITHUB_ENV -Value 'YARN_ENABLE_GLOBAL_CACHE=false' -Encoding utf8
+
+        - name: Restore Yarn package cache
+          if: inputs.build == 'true'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ${{ env.YARN_CACHE_FOLDER }}
+              key: mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.19.0-${{ hashFiles('yarn.lock', 'src/yarn.lock', 'src/vendor/**', 'webModules/*/yarn.lock') }}
+              restore-keys: |
+                  mod-yarn-v4-${{ runner.os }}-${{ runner.arch }}-yarn4.19.0-
+
+        - name: Restore release recovery Yarn package cache
+          if: inputs.build == 'false'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ${{ env.YARN_CACHE_FOLDER }}
+              key: mod-yarn-recovery-v1-${{ runner.os }}-${{ runner.arch }}-yarn4.19.0-${{ hashFiles('yarn.lock') }}
+              restore-keys: |
+                  mod-yarn-recovery-v1-${{ runner.os }}-${{ runner.arch }}-yarn4.19.0-
+
+        - name: Install toolset dependencies
+          shell: pwsh
+          env:
+              ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          run: |
+              corepack enable
+              if ($LASTEXITCODE -ne 0) { throw 'Corepack setup failed.' }
+              yarn install --immutable
+              if ($LASTEXITCODE -ne 0) { throw 'Toolset dependency installation failed.' }
+
+        - name: Restore web and native build caches concurrently
+          if: inputs.build == 'true'
+          uses: ./.github/actions/build-caches
+          env:
+              WEB_PREFIX: mod-web-v1-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}
+              HOST_HASH: ${{ steps.hashes.outputs.host }}
+              RUNTIME_HASH: ${{ steps.hashes.outputs.runtime }}
+              MINIPLAYER_HASH: ${{ steps.hashes.outputs.miniplayer }}
+              NATIVE_KEYS: ${{ toJSON(steps.keys.outputs) }}
+
+        - name: Verify native cache against published digests
+          id: native
+          if: inputs.build == 'true' && inputs.mode == 'branch'
+          shell: bash
+          env:
+              NATIVE_MANIFEST: ${{ inputs.native-manifest }}
+          run: node toolset/ci/nativeCache.js --inspect
+
+        - name: Start Rust after an unexpected cache miss
+          id: late-rust
+          if: steps.native.outputs.build == 'true' && steps.rust.outputs.worker == ''
+          shell: pwsh
+          run: ./toolset/ci/setupRust.ps1 Start
+
+        - name: Hash Cargo build inputs
+          id: cargo
+          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
+          shell: bash
+          run: echo "key=${{ hashFiles('native/*/rust/**', 'native/*/native-build.json', 'native/*/build-rust.js', 'native/build-rust.js', '.cargo/**') }}" >> "$GITHUB_OUTPUT"
+
+        - name: Restore native Cargo cache
+          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: |
+                  ~/.cargo/registry
+                  ~/.cargo/git
+                  native/*/rust/target
+              key: ${{ inputs.mode == 'release' && 'release-' || '' }}native-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.cargo.outputs.key }}
+              restore-keys: |
+                  ${{ inputs.mode == 'release' && 'release-' || '' }}native-cargo-${{ runner.os }}-${{ runner.arch }}-
+
+        - name: Check parallel Rust installation
+          if: inputs.build == 'true' && steps.native.outputs.build != 'false'
+          shell: pwsh
+          env:
+              RUST_WORKER: ${{ steps.rust.outputs.worker || steps.late-rust.outputs.worker }}
+          run: ./toolset/ci/setupRust.ps1 Wait

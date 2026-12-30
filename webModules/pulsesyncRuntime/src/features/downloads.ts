@@ -5,14 +5,14 @@ export type NativeSource = {
     available: boolean;
     start: (id: string) => void;
     cancel: (id: string) => void;
-    get: (id: string) => NativeState | undefined;
+    pendingIds?: () => ReadonlySet<string>;
+    get: (id: string, pendingIds?: ReadonlySet<string>) => NativeState | undefined;
     subscribe: (listener: (id: string, state: NativeState) => void) => () => void;
 };
 type Operation = {
     owner: string;
     value: DownloadOperation;
-    source?: NativeSource;
-    states?: Map<string, NativeState>;
+    native?: { source: NativeSource; pending: Map<string, number>; completed: number; sum: number };
     lastStatus?: string;
     lastEventAt?: number;
     fileStarted?: boolean;
@@ -42,42 +42,66 @@ function ownerId(value?: string) {
 
 function emit(operation: Operation) {
     const now = Date.now();
+    const finished = terminal(operation.value);
 
-    if (
-        !terminal(operation.value) &&
-        operation.lastStatus === operation.value.status &&
-        now - (operation.lastEventAt ?? 0) < 200
-    ) {
+    if (!finished && operation.lastStatus === operation.value.status && now - (operation.lastEventAt ?? 0) < 200) {
         return;
     }
 
     operation.lastStatus = operation.value.status;
     operation.lastEventAt = now;
 
-    for (const listener of listeners.get(operation.owner) ?? []) {
-        try {
-            listener(copy(operation.value));
-        } catch (error) {
-            console.warn('[PulseSync] Download listener failed:', error);
+    if (finished && operations.size > 128) {
+        const history = [...operations.values()].filter((entry) => terminal(entry.value));
+
+        for (let index = 0; index < history.length - 128; index++) {
+            operations.delete(history[index].value.id);
         }
     }
 
-    const finished = [...operations.values()].filter((entry) => terminal(entry.value));
+    const callbacks = listeners.get(operation.owner);
 
-    while (finished.length > 128) {
-        operations.delete(finished.shift()!.value.id);
+    if (!callbacks) {
+        return;
+    }
+
+    const status = operation.value.status;
+    const failed = (error: unknown) => console.warn('[PulseSync] Download listener failed:', error);
+
+    for (const listener of [...callbacks]) {
+        if (operation.value.status !== status || callbacks !== listeners.get(operation.owner)) {
+            break;
+        }
+
+        if (callbacks.has(listener)) {
+            try {
+                void Promise.resolve(listener(copy(operation.value))).catch(failed);
+            } catch (error) {
+                failed(error);
+            }
+        }
     }
 }
 
-function release(operation: Operation, stop: boolean) {
-    for (const [id, lease] of leases) {
-        if (!lease.owners.delete(operation) || lease.owners.size) {
+function release(operation: Operation) {
+    const native = operation.native;
+
+    operation.native = undefined;
+
+    if (!native) {
+        return;
+    }
+
+    for (const id of native.pending.keys()) {
+        const lease = leases.get(id);
+
+        if (!lease?.owners.delete(operation) || lease.owners.size) {
             continue;
         }
 
         leases.delete(id);
 
-        if (stop && lease.started) {
+        if (lease.started) {
             try {
                 lease.source.cancel(lease.id);
             } catch (error) {
@@ -87,32 +111,54 @@ function release(operation: Operation, stop: boolean) {
     }
 }
 
-function updateNative(operation: Operation) {
-    if (terminal(operation.value)) {
+function nativeFraction(progress: number | undefined) {
+    return Number.isFinite(progress) ? Math.max(0, Math.min(1, progress! / 100)) : 0;
+}
+
+function updateNative(operation: Operation, key?: string, state?: NativeState) {
+    const native = operation.native;
+
+    if (!native || terminal(operation.value)) {
         return;
     }
 
-    const states = [...operation.states!.values()];
+    if (key !== undefined && state) {
+        const previous = native.pending.get(key);
 
-    operation.value.progress =
-        states.reduce(
-            (sum, state) =>
-                sum +
-                (state.loadingState === 'DOWNLOADED'
-                    ? 1
-                    : Math.max(0, Math.min(1, Number.isFinite(state.progress) ? state.progress! : 0))),
-            0,
-        ) / states.length;
+        if (previous === undefined) {
+            return;
+        }
 
-    if (states.some((state) => state.loadingState === 'DOWNLOAD_FAILED')) {
-        operation.value.status = 'failed';
-        operation.value.error = 'Не удалось скачать трек в офлайн-кеш';
-    } else if (states.every((state) => state.loadingState === 'DOWNLOADED')) {
+        if (state.loadingState === 'IDLE' || state.loadingState === 'DOWNLOAD_FAILED') {
+            native.pending.delete(key);
+            operation.value.status = state.loadingState === 'IDLE' ? 'cancelled' : 'failed';
+
+            if (operation.value.status === 'failed') {
+                operation.value.error = 'Не удалось скачать трек в офлайн-кеш';
+            }
+        } else if (state.loadingState === 'DOWNLOADED') {
+            native.pending.delete(key);
+            native.completed++;
+            native.sum += 1 - previous;
+        } else {
+            const progress = nativeFraction(state.progress);
+
+            native.pending.set(key, progress);
+            native.sum += progress - previous;
+        }
+    }
+
+    const count = operation.value.trackIds.length;
+
+    operation.value.progress = Math.max(0, Math.min(1, native.sum / count));
+
+    if (native.completed === count) {
         operation.value.status = 'completed';
+        operation.value.progress = 1;
     }
 
     if (terminal(operation.value)) {
-        release(operation, operation.value.status !== 'completed');
+        release(operation);
     }
 
     emit(operation);
@@ -120,48 +166,54 @@ function updateNative(operation: Operation) {
 
 export function registerNativeTrackDownloads(source: NativeSource) {
     disposeNativeSource?.();
-    nativeSource = source;
 
+    let active = true;
     const unsubscribe = source.subscribe((id, state) => {
-        const lease = leases.get(baseId(String(id)));
+        const key = baseId(String(id));
+        const lease = leases.get(key);
 
-        if (!lease || lease.source !== source) {
+        if (!active || !lease || lease.source !== source) {
             return;
         }
 
+        if (
+            state.loadingState === 'DOWNLOADED' ||
+            state.loadingState === 'DOWNLOAD_FAILED' ||
+            state.loadingState === 'IDLE'
+        ) {
+            leases.delete(key);
+        }
+
         for (const operation of [...lease.owners]) {
-            if (state.loadingState === 'IDLE') {
-                operation.value.status = 'cancelled';
-                release(operation, true);
-                emit(operation);
-            } else {
-                operation.states!.set(baseId(String(id)), state);
-                updateNative(operation);
-            }
+            updateNative(operation, key, state);
         }
     });
-    let active = true;
     const cleanup = () => {
         if (!active) {
             return;
         }
 
         active = false;
-        unsubscribe();
 
-        if (nativeSource === source) {
+        if (disposeNativeSource === cleanup) {
             nativeSource = undefined;
+            disposeNativeSource = undefined;
         }
 
-        for (const operation of operations.values()) {
-            if (operation.source === source && !terminal(operation.value)) {
-                operation.value.status = 'cancelled';
-                release(operation, true);
-                emit(operation);
+        try {
+            unsubscribe();
+        } finally {
+            for (const operation of [...operations.values()]) {
+                if (operation.native?.source === source) {
+                    operation.value.status = 'cancelled';
+                    release(operation);
+                    emit(operation);
+                }
             }
         }
     };
 
+    nativeSource = source;
     disposeNativeSource = cleanup;
 
     return cleanup;
@@ -179,20 +231,20 @@ function subscribeFiles() {
     }
 
     desktop.onAddonProgress((owner, value) => {
-        const previous = operations.get(value.id);
+        const operation = operations.get(value?.id);
 
-        if (previous && previous.owner !== owner) {
+        if (
+            !operation ||
+            operation.owner !== owner ||
+            operation.value.mode !== 'file' ||
+            value.mode !== 'file' ||
+            !operation.fileStarted ||
+            terminal(operation.value)
+        ) {
             return;
         }
 
-        if (previous && terminal(previous.value)) {
-            return;
-        }
-
-        const operation = previous ?? { owner, value };
-
-        operation.value = copy(value);
-        operations.set(value.id, operation);
+        operation.value = { ...value, trackIds: operation.value.trackIds };
         emit(operation);
     });
     fileSubscribed = true;
@@ -222,7 +274,7 @@ export async function startTrackDownloads(
     const seen = new Set<string>();
     const trackIds = ids
         .map((id) => {
-            if (!['string', 'number'].includes(typeof id) || !/^[\w.:-]{1,200}$/.test(String(id))) {
+            if (!['string', 'number'].includes(typeof id) || !/^[\w.-][\w.:-]{0,199}$/.test(String(id))) {
                 throw new TypeError('Invalid track ID');
             }
 
@@ -291,65 +343,69 @@ export async function startTrackDownloads(
         throw new Error('Штатная офлайн-загрузка недоступна для этого аккаунта или режима приложения');
     }
 
+    const native = { source, pending: new Map<string, number>(), completed: 0, sum: 0 };
     const operation: Operation = {
         owner: ownerKey,
-        source,
-        states: new Map(),
+        native,
         value: { id: crypto.randomUUID(), mode, status: 'queued', trackIds, progress: 0 },
     };
-
-    for (const id of trackIds) {
-        operation.states!.set(baseId(id), {});
-    }
 
     operations.set(operation.value.id, operation);
     emit(operation);
     queueMicrotask(() => {
-        if (terminal(operation.value)) {
+        if (!operation.native) {
             return;
         }
 
         operation.value.status = 'downloading';
 
         try {
+            const pendingIds = source.pendingIds?.();
+
             for (const id of trackIds) {
-                if (terminal(operation.value)) {
-                    break;
+                if (!operation.native) {
+                    return;
                 }
 
-                const state = source.get(id) ?? {};
+                const key = baseId(id);
+                const state = source.get(id, pendingIds);
 
-                operation.states!.set(baseId(id), state);
+                if (state?.loadingState === 'DOWNLOADED') {
+                    native.completed++;
+                    native.sum++;
 
-                if (state.loadingState === 'DOWNLOADED') {
                     continue;
                 }
 
-                operation.states!.set(baseId(id), {
-                    loadingState: 'DOWNLOADING',
-                    progress: state.loadingState === 'DOWNLOADING' ? (state.progress ?? 0) : 0,
-                });
+                const running = state?.loadingState === 'DOWNLOADING';
+                const progress = running ? nativeFraction(state.progress) : 0;
 
-                let lease = leases.get(baseId(id));
+                native.pending.set(key, progress);
+                native.sum += progress;
 
-                if (!lease) {
-                    lease = { id, source, started: state.loadingState !== 'DOWNLOADING', owners: new Set() };
-                    leases.set(baseId(id), lease);
+                const lease = leases.get(key);
+
+                if (lease) {
+                    lease.owners.add(operation);
+
+                    continue;
                 }
 
-                lease.owners.add(operation);
+                leases.set(key, { id, source, started: !running, owners: new Set([operation]) });
 
-                if (lease.started && lease.owners.size === 1) {
+                if (!running) {
                     source.start(id);
                 }
             }
 
             updateNative(operation);
         } catch {
-            operation.value.status = 'failed';
-            operation.value.error = 'Не удалось запустить офлайн-загрузку';
-            release(operation, true);
-            emit(operation);
+            if (operation.native) {
+                operation.value.status = 'failed';
+                operation.value.error = 'Не удалось запустить офлайн-загрузку';
+                release(operation);
+                emit(operation);
+            }
         }
     });
 
@@ -388,7 +444,7 @@ export async function cancelTrackDownload(id: string, owner?: string) {
     }
 
     operation.value.status = 'cancelled';
-    release(operation, true);
+    release(operation);
     emit(operation);
 
     return true;
@@ -402,14 +458,15 @@ export function onTrackDownloadProgress(listener: (operation: DownloadOperation)
     }
 
     const callbacks = listeners.get(key) ?? new Set();
+    const callback = (value: DownloadOperation) => listener(value);
 
-    callbacks.add(listener);
+    callbacks.add(callback);
     listeners.set(key, callbacks);
 
     return () => {
-        callbacks.delete(listener);
+        callbacks.delete(callback);
 
-        if (!callbacks.size) {
+        if (!callbacks.size && callbacks === listeners.get(key)) {
             listeners.delete(key);
         }
     };
@@ -420,16 +477,23 @@ export function clearTrackDownloads(owner?: string) {
 
     listeners.delete(key);
 
-    for (const operation of operations.values()) {
-        if (operation.owner !== key || terminal(operation.value)) {
+    for (const operation of [...operations.values()]) {
+        if (operation.owner !== key) {
             continue;
         }
 
-        if (operation.value.mode === 'file') {
-            operation.value.status = 'cancelled';
-            void window.musicDesktop!.pulsesync.downloads.cancelAddon(operation.value.id, key).catch(console.warn);
-        } else {
-            void cancelTrackDownload(operation.value.id, key).catch(console.warn);
+        operations.delete(operation.value.id);
+
+        if (terminal(operation.value)) {
+            continue;
+        }
+
+        operation.value.status = 'cancelled';
+
+        if (operation.value.mode === 'offline') {
+            release(operation);
+        } else if (operation.fileStarted) {
+            void window.musicDesktop?.pulsesync.downloads.cancelAddon(operation.value.id, key).catch(console.warn);
         }
     }
 }

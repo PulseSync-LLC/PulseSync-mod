@@ -1,36 +1,23 @@
-import type { WebHostAddonsSnapshot } from './contracts'
-import { applyWebHostAddonsSnapshot } from './webHostAddonLoader'
+import { createSnapshotBridge } from '../snapshotBridge'
+import { applyWebHostAddonsSnapshot, dispatchAddonSettingsAction } from './webHostAddonLoader'
 
-let listenerRegistered = false
+export const startWebHostAddonsBridge = createSnapshotBridge(
+    'addon',
+    receive => {
+        const desktop = window.musicDesktop?.pulsesync
 
-async function requestSnapshot() {
-    if (!window.musicDesktop?.pulsesync.addons.getWebHostSnapshot) {
-        window.setTimeout(() => void requestSnapshot(), 500)
-
-        return
-    }
-
-    try {
-        const snapshot = await window.musicDesktop.pulsesync.addons.getWebHostSnapshot<WebHostAddonsSnapshot>()
-
-        applyWebHostAddonsSnapshot(snapshot)
-    } catch (error) {
-        console.warn('[PulseSync WebHost] Failed to request addon snapshot:', error)
-        window.setTimeout(() => void requestSnapshot(), 500)
-    }
-}
-
-export function startWebHostAddonsBridge() {
-    if (!listenerRegistered) {
-        if (!window.musicDesktop?.pulsesync.addons.onWebHostChange) {
-            window.setTimeout(startWebHostAddonsBridge, 500)
-
+        if (!desktop?.addons.onWebHostChange || !desktop.addons.getWebHostSnapshot) {
             return
         }
 
-        listenerRegistered = true
-        window.musicDesktop.pulsesync.addons.onWebHostChange(snapshot => applyWebHostAddonsSnapshot(snapshot))
-    }
+        desktop.addons.onWebHostChange(receive)
+        desktop.settings.onAddonAction?.(async ({ requestId, addonId, actionId }) => {
+            const ok = await dispatchAddonSettingsAction(addonId, actionId, requestId).catch(() => false)
 
-    void requestSnapshot()
-}
+            desktop.settings.completeAddonAction?.(requestId, ok)
+        })
+
+        return () => desktop.addons.getWebHostSnapshot()
+    },
+    applyWebHostAddonsSnapshot,
+)

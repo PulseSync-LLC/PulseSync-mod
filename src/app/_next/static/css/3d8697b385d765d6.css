@@ -107,6 +107,50 @@ button {
 .TitleBar_closeButton__Epxh7:hover {
     background-color: var(--title-bar-close-button-color);
 }
+/* for PulseSync: BEGIN macOS titlebar controls and theme-aware mod version text styles */
+
+.TitleBar_root_macos__QjdOZ {
+    box-sizing: border-box;
+    column-gap: 4px;
+    padding-left: 92px;
+    padding-right: 12px;
+}
+.TitleBar_root_macos__QjdOZ .TitleBar_button__9MptL {
+    box-sizing: border-box;
+    flex: 0 0 28px;
+    width: 28px;
+    height: 24px;
+    border-radius: 6px;
+}
+.TitleBar_button__9MptL:focus-visible {
+    outline: 2px solid var(--ym-controls-color-primary-text-enabled_variant);
+    outline-offset: -2px;
+}
+.TitleBar_root_macos__QjdOZ .TitleBar_icon__8Wji9 {
+    display: block;
+    flex-shrink: 0;
+    width: 14px;
+    height: 14px;
+}
+.TitleBar_root_macos__QjdOZ .TitleBar_pulseText__FhYv {
+    margin: 0 8px 0 0;
+    font-size: 13px;
+    line-height: 16px;
+    white-space: nowrap;
+}
+.TitleBar_pulseText__FhYv {
+    margin-right: 20px;
+    color: rgba(255, 255, 255, 0.62);
+    font-family: var(--ym-font-text);
+    font-weight: 300;
+    line-height: var(--ym-font-line-height-label-s);
+}
+.ym-light-theme {
+    .TitleBar_pulseText__FhYv {
+        color: rgba(0, 0, 0, 0.62);
+    }
+}
+/* for PulseSync: END macOS titlebar controls and theme-aware mod version text styles */
 .DesktopOutageFullscreen_root__mR2e_ {
     align-items: safe center;
     background-color: var(--ym-background-color-primary-enabled-basic);
@@ -392,26 +436,18 @@ button {
     grid-column: 1/span 2;
 }
 .OverwrittenExperimentsModal_experimentsList__PFRVV {
+    /* for PulseSync: BEGIN preserve width style override */
+    width: 100%;
+    /* for PulseSync: END preserve width style override */
     display: grid;
     grid-gap: var(--ym-spacer-size-xxl);
     gap: var(--ym-spacer-size-xxl);
-    /* for PulseSync: BEGIN preserve width style override */
-    /* for PulseSync: END preserve width style override */
-    /* for PulseSync: BEGIN preserve width style override */
-    /* for PulseSync: END preserve width style override */
-    /* for PulseSync: BEGIN preserve width style override */
-    width: 100%;
-    /* for PulseSync: END preserve width style override */
 }
 .OverwrittenExperimentsModal_overridedExperiment__w1bng {
-    list-style: none;
-    /* for PulseSync: BEGIN preserve width style override */
-    /* for PulseSync: END preserve width style override */
-    /* for PulseSync: BEGIN preserve width style override */
-    /* for PulseSync: END preserve width style override */
     /* for PulseSync: BEGIN preserve width style override */
     width: 100%;
     /* for PulseSync: END preserve width style override */
+    list-style: none;
 }
 @keyframes OverwrittenExperimentsModal_shake__mFxEK {
     25% {
@@ -658,131 +694,102 @@ button {
 .PulseSync_experimentsListScroll::-webkit-scrollbar-thumb:hover {
     background-color: var(--ym-controls-color-primary-text-enabled_variant, rgba(255, 255, 255, 0.55));
 }
-.OverwrittenExperimentsModal_listScroll__5D5cU {
-    min-height: 16rem;
+.settingBarWithDropdown_button,
+.settingBarWithDropdown_button__disabled {
+    padding: 10px 12px;
+    border-radius: 8px;
+    position: relative;
+    user-select: none;
+    font-size: 14px;
+    transition:
+        border-color 0.2s,
+        color 0.2s;
 }
-.OverwrittenExperimentsModal_experimentsList__PFRVV {
-    display: grid;
-    grid-gap: var(--ym-spacer-size-xxl);
-    gap: var(--ym-spacer-size-xxl);
-    width: 100%;
+.settingBarWithDropdown_button {
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    border: 1px solid var(--ym-controls-color-secondary-outline-enabled_stroke);
+    cursor: pointer;
 }
-.OverwrittenExperimentsModal_overridedExperiment__w1bng {
+.settingBarWithDropdown_button__disabled {
+    color: var(--ym-controls-color-primary-text-disabled);
+    border: 1px solid var(--ym-controls-color-secondary-outline-disabled_stroke);
+    cursor: default;
+}
+.settingBarWithDropdown_button:focus-visible {
+    outline: 2px solid var(--ym-controls-color-secondary-default-focused_stroke);
+    outline-offset: 2px;
+}
+.settingBarWithDropdown_button:hover:not(:has(:hover)) {
+    border: 1px solid var(--ym-controls-color-secondary-outline-hovered_stroke);
+}
+.settingBarWithDropdown_menu {
+    right: 0;
+    border: 1px solid var(--ym-controls-color-secondary-outline-enabled_stroke);
+    position: absolute;
     list-style: none;
-    width: 100%;
-}
-@media only screen and (min-width: 768px) {
-    .settingBarWithDropdown_button {
-        color: var(--ym-controls-color-primary-text-enabled_variant);
-        border: 1px solid var(--ym-controls-color-secondary-outline-enabled_stroke);
-        padding: 10px 12px;
-        border-radius: 8px;
-        min-width: 160px;
-        position: relative;
-        cursor: pointer;
-        user-select: none;
-        font-size: 14px;
-        transition:
-            border 0.2s,
-            color 0.2s,
-            border 0.2s;
+    margin: 0;
+    padding: 0;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+    /* for PulseSync: BEGIN scroll long experiment dropdowns inside the available space */
+    box-sizing: border-box;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* for PulseSync: END scroll long experiment dropdowns inside the available space */
+    background: var(--ym-background-color-primary-enabled-popover);
+    z-index: 99999;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    will-change: opacity, transform;
+    transform: translateX(1px) translateY(0);
+    transform-origin: var(--settingBarWithDropdown-origin, top right);
+    transition:
+        opacity 0.18s ease,
+        transform 0.18s ease,
+        visibility 0s linear 0s;
 
-        &::-webkit-outer-spin-button,
-        &::-webkit-inner-spin-button {
-            -webkit-appearance: none;
-            margin: 0;
-        }
-    }
-    .settingBarWithDropdown_button__disabled {
-        color: var(--ym-controls-color-primary-text-disabled);
-        border: 1px solid var(--ym-controls-color-secondary-outline-disabled_stroke);
-        padding: 10px 12px;
-        border-radius: 8px;
-        min-width: 160px;
-        position: relative;
-        cursor: default;
-        user-select: none;
-        font-size: 14px;
-        transition:
-            border 0.2s,
-            color 0.2s,
-            border 0.2s;
-
-        input::-webkit-outer-spin-button,
-        input::-webkit-inner-spin-button {
-            -webkit-appearance: none;
-            margin: 0;
-        }
-    }
-    .settingBarWithDropdown_button:hover:not(:has(:hover)) {
-        border: 1px solid var(--ym-controls-color-secondary-outline-hovered_stroke);
-    }
-    .settingBarWithDropdown_menu {
-        right: 0;
-        border: 1px solid var(--ym-controls-color-secondary-outline-enabled_stroke);
-        position: absolute;
-        list-style: none;
-        margin: 0;
-        padding: 0;
-        border-radius: 8px;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
-        /* for PulseSync: BEGIN scroll long experiment dropdowns inside the available space */
-        box-sizing: border-box;
-        overflow-x: hidden;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        /* for PulseSync: END scroll long experiment dropdowns inside the available space */
-        background: var(--ym-background-color-primary-enabled-popover);
-        z-index: 99999;
-        opacity: 1;
-        visibility: visible;
-        pointer-events: auto;
-        will-change: opacity, transform;
-        transform: translateX(1px) translateY(0);
-        transform-origin: var(--settingBarWithDropdown-origin, top right);
-        transition:
-            opacity 0.18s ease,
-            transform 0.18s ease,
-            visibility 0s linear 0s;
-
-        @starting-style {
-            opacity: 0;
-            transform: translateX(1px) translateY(var(--settingBarWithDropdown-offset-y, -6px));
-        }
-    }
-
-    .settingBarWithDropdown_menu__closed {
+    @starting-style {
         opacity: 0;
-        visibility: hidden;
-        pointer-events: none;
         transform: translateX(1px) translateY(var(--settingBarWithDropdown-offset-y, -6px));
-        transition:
-            opacity 0.18s ease,
-            transform 0.18s ease,
-            visibility 0s linear 0.18s;
     }
-    .settingBarWithDropdown_menuItem {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        width: 100%;
-        padding: 10px 12px;
-        background: transparent;
-        border: none;
-        cursor: pointer;
-        font-size: 14px;
-        color: var(--ym-controls-color-primary-text-enabled_variant);
-        transition: background 0.2s;
-    }
-    .settingBarWithDropdown_menuItem:hover {
-        background-color: var(--ym-controls-color-secondary-default-hovered);
-    }
+}
 
-    @media (prefers-reduced-motion: reduce) {
-        .settingBarWithDropdown_menu,
-        .settingBarWithDropdown_menu__closed {
-            transition: none;
-        }
+.settingBarWithDropdown_menu__closed {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateX(1px) translateY(var(--settingBarWithDropdown-offset-y, -6px));
+    transition:
+        opacity 0.18s ease,
+        transform 0.18s ease,
+        visibility 0s linear 0.18s;
+}
+.settingBarWithDropdown_menuItem {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    padding: 10px 12px;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    font-size: 14px;
+    color: var(--ym-controls-color-primary-text-enabled_variant);
+    transition: background 0.2s;
+}
+.settingBarWithDropdown_menuItem:hover {
+    background-color: var(--ym-controls-color-secondary-default-hovered);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .settingBarWithDropdown_button,
+    .settingBarWithDropdown_button__disabled,
+    .settingBarWithDropdown_menu,
+    .settingBarWithDropdown_menu__closed,
+    .settingBarWithDropdown_menuItem {
+        transition: none;
     }
 }
 /* for PulseSync: END experiment override rows, searchable list and dropdown styles */

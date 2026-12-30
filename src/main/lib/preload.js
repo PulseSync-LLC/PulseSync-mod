@@ -472,6 +472,7 @@ electron_1.contextBridge.exposeInMainWorld('lyricsfileParser', {
 });
 const waveAnalyserMethods = ['isAvailable', 'getProperties', 'getByteFrequencyData', 'getFloatFrequencyData', 'getByteTimeDomainData', 'getFloatTimeDomainData'];
 const waveAnalyserWorlds = new Set();
+const addonModuleBridgeWorlds = new Set();
 let waveAnalyserProvider = null;
 const waveAnalyserBridge = Object.fromEntries(
     waveAnalyserMethods.map((method) => [
@@ -492,8 +493,14 @@ electron_1.contextBridge.exposeInMainWorld('pulseSyncWebHost', {
         }
         waveAnalyserProvider = Object.fromEntries(waveAnalyserMethods.map((method) => [method, provider[method]]));
     },
-    async executeIsolatedAddon(addonId, channelToken, clientMethods) {
-        const prepared = await electron_1.ipcRenderer.invoke(events_js_1.Events.PULSESYNC_ISOLATED_ADDON_PREPARE, { addonId, channelToken });
+    async executeIsolatedAddon(addonId, channelToken, clientMethods, asset) {
+        const prepared = await electron_1.ipcRenderer.invoke(events_js_1.Events.PULSESYNC_ISOLATED_ADDON_PREPARE, {
+            addonId,
+            channelToken,
+            fingerprint: asset?.fingerprint,
+            directoryName: asset?.directoryName,
+        });
+        if (prepared === null) return null;
         const worldId = Number(prepared?.worldId);
         const executionToken = typeof prepared?.executionToken === 'string' ? prepared.executionToken : '';
         const securityOrigin = typeof prepared?.securityOrigin === 'string' ? prepared.securityOrigin : '';
@@ -503,14 +510,19 @@ electron_1.contextBridge.exposeInMainWorld('pulseSyncWebHost', {
         }
 
         electron_1.webFrame.setIsolatedWorldInfo(worldId, { securityOrigin, name: worldName });
-        if (prepared.moduleCapability) {
+        if (prepared.hasModuleActivation && !addonModuleBridgeWorlds.has(worldId)) {
             electron_1.contextBridge.exposeInIsolatedWorld(
                 worldId,
                 '__PULSESYNC_MODULES__',
-                createAddonModuleBridge((...args) => electron_1.ipcRenderer.invoke(...args), prepared.moduleCapability),
+                createAddonModuleBridge((...args) => electron_1.ipcRenderer.invoke(...args), worldId),
             );
+            addonModuleBridgeWorlds.add(worldId);
         }
         if (!waveAnalyserWorlds.has(worldId)) {
+            electron_1.contextBridge.exposeInIsolatedWorld(worldId, '__PULSESYNC_ADDON_SECRETS__', {
+                read: (capability, key) => electron_1.ipcRenderer.invoke(events_js_1.Events.PULSESYNC_ADDON_SECRET_GET, { worldId, capability, key }),
+                dispose: (capability) => electron_1.ipcRenderer.send(events_js_1.Events.PULSESYNC_ADDON_SECRET_RELEASE, { worldId, capability }),
+            });
             electron_1.contextBridge.exposeInIsolatedWorld(worldId, '__PULSESYNC_WAVE_ANALYSER__', waveAnalyserBridge);
             waveAnalyserWorlds.add(worldId);
         }
@@ -597,7 +609,6 @@ electron_1.contextBridge.exposeInMainWorld('scrobble', {
     lastfmLogin: () => electron_1.ipcRenderer.invoke('scrobble-lastfm-login'),
     lastfmLogout: () => electron_1.ipcRenderer.invoke('scrobble-lastfm-logout'),
     lastfmGetUser: () => electron_1.ipcRenderer.invoke('scrobble-lastfm-get-user'),
-    lastfmGetResnet: (user) => electron_1.ipcRenderer.invoke('scrobble-lastfm-get-current-playing-track', user),
 });
 
 electron_1.contextBridge.exposeInMainWorld('zoomControl', {

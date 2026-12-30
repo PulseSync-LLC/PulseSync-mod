@@ -3,6 +3,8 @@ import { defineSettingsSection } from '../types';
 const WINDOW_PREFIX = 'modSettings.window.';
 const SHOW_NON_MUSIC_PAGE_KEY = 'modSettings.showNonMusicPage';
 const SHOW_CONCERTS_TAB_KEY = 'modSettings.showConcertsTab';
+const TASKBAR_ENABLE_KEY = 'modSettings.taskBarExtensions.enable';
+const TASKBAR_COVER_KEY = 'modSettings.taskBarExtensions.coverAsThumbnail';
 const PLAYER_PREFIX = 'modSettings.playerBarEnhancement.';
 const ENABLE_CAST_KEY = `${PLAYER_PREFIX}enableYandexStationCast`;
 
@@ -77,22 +79,42 @@ export const windowSchema = defineSettingsSection({
         },
         {
             type: 'toggle',
-            key: 'modSettings.taskBarExtensions.enable',
+            key: TASKBAR_ENABLE_KEY,
             defaultValue: true,
             title: 'Кнопки в превью панели задач',
             description: 'Добавляет поддержку расширений панели задач.',
             hiddenWhen: (context) => context.platform !== 'win32',
-            restartRequired: true,
         },
         {
             type: 'toggle',
-            key: 'modSettings.taskBarExtensions.coverAsThumbnail',
+            key: TASKBAR_COVER_KEY,
             defaultValue: true,
             title: 'Использовать обложку трека в превью окна',
             description: 'Если трек играет, заменяет динамичное превью на картинку обложки трека',
             hiddenWhen: (context) => context.platform !== 'win32',
-            disabledWhen: (context) => !context.getBoolean('modSettings.taskBarExtensions.enable'),
-            restartRequired: true,
+            disabledWhen: (context) => !context.getBoolean(TASKBAR_ENABLE_KEY),
+        },
+        {
+            type: 'select',
+            key: 'modSettings.taskBarExtensions.thumbnailMode',
+            defaultValue: 'tab',
+            title: 'Режим показа обложки',
+            hiddenWhen: (context) =>
+                context.platform !== 'win32' ||
+                !context.getBoolean(TASKBAR_ENABLE_KEY) ||
+                !context.getBoolean(TASKBAR_COVER_KEY),
+            options: [
+                {
+                    value: 'tab',
+                    label: 'Только на панели задач',
+                    description: 'В Alt+Tab и Peek Windows показывает обычное превью окна.',
+                },
+                {
+                    value: 'direct',
+                    label: 'Режим совместимости',
+                    description: 'Обложка может появляться и в Alt+Tab.',
+                },
+            ],
         },
     ],
 });

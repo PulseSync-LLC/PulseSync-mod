@@ -1,4 +1,5 @@
 'use strict';
+const { getListeningUpload, registerListeningIpc } = require('./lib/pulsesync/listeningTransport.js');
 var __importDefault =
     (this && this.__importDefault) ||
     function (mod) {
@@ -85,16 +86,35 @@ const iconv = require('iconv-lite');
 
 let mainWindow = undefined;
 let isPlayerReady = false;
-let downloadQueue = Promise.resolve();
+const downloadQueue = new Map();
+let processingTrackDownloads = false;
 let isGlobalShortcutsRecordingActive = false;
 let toastOperationNonce = 0;
-let isLastFmStartupAuthProbeHandled = false;
-let pendingLastFmStartupAuthErrorToast = false;
 let unsubscribePulseSyncValidationConnectionError = null;
 let unsubscribeYaspAudioFormatChanged = null;
 let unsubscribeWasapiExclusiveOutputStateChanged = null;
 const activeTrackDownloadControllers = new Map();
 const addonTrackDownloads = new Map();
+
+async function drainTrackDownloads() {
+    if (processingTrackDownloads) return;
+    processingTrackDownloads = true;
+    try {
+        for (const [nonce, run] of downloadQueue) {
+            downloadQueue.delete(nonce);
+            try {
+                await Promise.resolve().then(run);
+            } catch (error) {
+                eventsLogger.error('Download queue error:', error);
+            } finally {
+                activeTrackDownloadControllers.delete(nonce);
+            }
+        }
+    } finally {
+        processingTrackDownloads = false;
+    }
+}
+
 const BACKGROUND_THROTTLING_KEY = 'modSettings.window.backgroundThrottling';
 const WASAPI_EXCLUSIVE_DEVICE_ID_SETTING_KEY = 'modSettings.nativeAudioOutput.wasapiExclusiveDeviceId';
 const WASAPI_EXCLUSIVE_OUTPUT_ENABLED_SETTING_KEY = 'modSettings.nativeAudioOutput.enableWasapiExclusiveOutput';
@@ -105,6 +125,7 @@ const isolatedAddonWorldIds = new Map();
 let nextIsolatedAddonWorldId = ISOLATED_ADDON_WORLD_ID_START;
 let isolatedAddonRuntimeSource = null;
 const isolatedAddonExecutionStore = new IsolatedAddonExecutionStore();
+const addonSecretScopes = new Map();
 const { AddonModuleHost } = require('./lib/pulsesync/addonModuleHost.js');
 const addonModuleHost = new AddonModuleHost(() => nextIsolatedAddonWorldId++);
 
@@ -272,7 +293,6 @@ const handleApplicationEvents = (window) => {
     ipcRegistry?.dispose();
     ipcRegistry = createIpcEventRegistry(window);
     window.once('closed', ipcRegistry.dispose);
-    let isApplicationInitFinished = false;
     let applicationInitFinishedAt = 0;
     const updateBackgroundThrottling = () => {
         // Keep the window unthrottled until the initial load finishes, even when starting in the tray.
@@ -289,10 +309,25 @@ const handleApplicationEvents = (window) => {
     const resetIdleUpdatePlayback = () => {
         quietPlaybackSince = null;
     };
+    const observedAddonWebContents = window.webContents;
+    const observedAddonSenderId = observedAddonWebContents.id;
+    const clearAddonSecretScopes = () => {
+        isolatedAddonExecutionStore.clearSender(observedAddonSenderId);
+        for (const [worldId, scope] of addonSecretScopes) {
+            if (scope.sender === observedAddonWebContents) addonSecretScopes.delete(worldId);
+        }
+    };
     window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-        if (isMainFrame && !isInPlace) resetIdleUpdatePlayback();
+        if (isMainFrame && !isInPlace) {
+            resetIdleUpdatePlayback();
+            clearAddonSecretScopes();
+        }
     });
-    window.webContents.on('render-process-gone', resetIdleUpdatePlayback);
+    window.webContents.on('render-process-gone', () => {
+        resetIdleUpdatePlayback();
+        clearAddonSecretScopes();
+    });
+    window.webContents.once('destroyed', clearAddonSecretScopes);
     let lastAudioChangeAt = 0;
     window.webContents.on('audio-state-changed', () => {
         lastAudioChangeAt = performance.now();
@@ -379,7 +414,6 @@ const handleApplicationEvents = (window) => {
             }
         },
     });
-    ipcRegistry.handle(events_js_1.Events.GET_UGC_LOUDNESS, (_event, track) => ugcLoudness.get(track));
     window.once('closed', () => ugcLoudness.dispose());
     const yandexStationRuntime = getYandexStationRuntime({
         logger: yandexStationLogger,
@@ -411,15 +445,27 @@ const handleApplicationEvents = (window) => {
             sendToApplicationRenderer(window, events_js_1.Events.NATIVE_AUDIO_OUTPUT_WASAPI_EXCLUSIVE_OUTPUT_STATE_CHANGED, state);
         }
     });
-    if (store_js_1.getModSettings()?.playerBarEnhancement?.enableYandexStationCast ?? true) {
-        yandexStationRuntime.start();
-    }
+    const syncYandexStationEnabled = () => {
+        if (store_js_1.getModSettings()?.playerBarEnhancement?.enableYandexStationCast !== false) {
+            yandexStationRuntime.start();
+        } else {
+            void yandexStationRuntime.stop();
+        }
+    };
+    syncYandexStationEnabled();
 
     updateGlobalShortcuts();
 
     pulseSyncManager_js_1 = getPulseSyncManager(window);
     unsubscribePulseSyncValidationConnectionError?.();
     const pulseSyncManager = pulseSyncManager_js_1;
+    registerListeningIpc(ipcRegistry, pulseSyncManager, window);
+    ipcRegistry.handle(events_js_1.Events.GET_UGC_LOUDNESS, (event, track) => {
+        if (track?.sharedRequestId === undefined) return ugcLoudness.get(track);
+        if (window.isDestroyed() || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return null;
+        const upload = getListeningUpload(pulseSyncManager, track.sharedRequestId);
+        return upload ? ugcLoudness.get(track, upload) : null;
+    });
     const canApplyIdleUpdate = () =>
         !state_js_1.state.willQuit &&
         !window.isDestroyed() &&
@@ -561,6 +607,8 @@ const handleApplicationEvents = (window) => {
             addonOperation.snapshot.progress = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : addonOperation.snapshot.progress;
             if (error) addonOperation.snapshot.error = error;
             sendToApplicationRenderer(window, events_js_1.Events.ADDON_DOWNLOAD_PROGRESS, addonOperation.ownerId, { ...addonOperation.snapshot });
+            if (status === 'queued' || status === 'downloading') return;
+            delete addonOperation.publish;
             const finished = [...addonTrackDownloads.values()].filter((operation) => ['completed', 'failed', 'cancelled'].includes(operation.snapshot.status));
             while (finished.length > 128) addonTrackDownloads.delete(finished.shift().snapshot.id);
         };
@@ -589,8 +637,8 @@ const handleApplicationEvents = (window) => {
         };
 
         const queuedAt = Date.now();
-        downloadQueue = downloadQueue
-            .then(async () => {
+        downloadQueue.set(toastNonce, async () => {
+            try {
                 const startedAt = Date.now();
                 let failed = false;
                 let downloadResult;
@@ -659,17 +707,17 @@ const handleApplicationEvents = (window) => {
                             },
                         });
                     }
-                    activeTrackDownloadControllers.delete(toastNonce);
                     resetProgress(abortController.signal.aborted ? 'Отменено' : undefined);
                     setTimeout(() => {
                         sendBasicToastDismiss(window, toastID, toastNonce);
                     }, 2000);
                 }
-            })
-            .catch((err) => {
-                eventsLogger.error('Download queue error:', err);
+            } catch (err) {
                 publishAddonProgress('failed', addonOperation?.snapshot.progress ?? 0, 'Не удалось запустить загрузку');
-            });
+                throw err;
+            }
+        });
+        void drainTrackDownloads();
         return addonOperation?.snapshot;
     };
     ipcRegistry.on(events_js_1.Events.DOWNLOAD_TRACKS, (_event, ids, dirType, dirName) => startTrackDownload(ids, dirType, dirName));
@@ -684,18 +732,29 @@ const handleApplicationEvents = (window) => {
             throw new Error('Invalid addon download tracks');
         }
         if (addonTrackDownloads.has(operationId)) throw new Error('Download operation already exists');
-        const active = [...addonTrackDownloads.values()].filter((operation) => activeTrackDownloadControllers.has(operation.nonce));
+        const active = [...addonTrackDownloads.values()].filter((operation) => operation.publish);
         if (active.length >= 16 || active.filter((operation) => operation.ownerId === ownerId).length >= 4) throw new Error('Too many active addon downloads');
         return startTrackDownload([...new Set(ids)], undefined, undefined, { ownerId, operationId });
     });
+    const cancelTrackDownload = (toastID, nonce, operation, reason) => {
+        const controller = activeTrackDownloadControllers.get(nonce);
+        if (!controller || controller.signal.aborted) return false;
+        const queued = downloadQueue.delete(nonce);
+        activeTrackDownloadControllers.delete(nonce);
+        controller.abort(new Error(reason));
+        operation?.publish?.('cancelled', operation.snapshot.progress);
+        if (queued) {
+            sendBasicToastDismiss(window, toastID, nonce);
+        } else {
+            sendProgressBarChange(window, toastID, -1, 'Отменено', nonce);
+            window.setProgressBar(-1);
+        }
+        return true;
+    };
     ipcRegistry.handle(events_js_1.Events.ADDON_DOWNLOAD_CANCEL, (_event, request) => {
         const operation = addonTrackDownloads.get(request?.operationId);
-        if (!operation || operation.ownerId !== request?.ownerId || operation.windowId !== window.webContents.id) return false;
-        const controller = activeTrackDownloadControllers.get(operation.nonce);
-        if (!controller || controller.signal.aborted) return false;
-        controller.abort(new Error('Addon track download cancelled'));
-        operation.publish('cancelled', operation.snapshot.progress);
-        return true;
+        if (!operation?.publish || operation.ownerId !== request?.ownerId || operation.windowId !== window.webContents.id) return false;
+        return cancelTrackDownload(`addonTrackDownload|${operation.snapshot.id}`, operation.nonce, operation, 'Addon track download cancelled');
     });
 
     ipcRegistry.on(events_js_1.Events.DOWNLOAD_TRACKS_CANCEL, (event, payload = {}) => {
@@ -709,12 +768,8 @@ const handleApplicationEvents = (window) => {
         }
 
         eventsLogger.info('Canceling multiple track download:', toastID);
-        abortController.abort(new Error('Multiple track download canceled by user'));
         const addonOperation = [...addonTrackDownloads.values()].find((operation) => operation.nonce === operationNonce);
-        addonOperation?.publish('cancelled', addonOperation.snapshot.progress);
-        sendProgressBarChange(window, toastID, -1, 'Отменено', operationNonce);
-        window.setProgressBar(-1);
-        activeTrackDownloadControllers.delete(operationNonce);
+        cancelTrackDownload(toastID, operationNonce, addonOperation, 'Multiple track download canceled by user');
     });
 
     electron_1.app.on('will-quit', () => {
@@ -724,6 +779,7 @@ const handleApplicationEvents = (window) => {
                 abortController.abort(new Error('Application is closing'));
             }
         });
+        downloadQueue.clear();
         activeTrackDownloadControllers.clear();
         trackDownloader.abortActiveDownloads(new Error('Application is closing'));
         ugcLoudness.dispose();
@@ -760,33 +816,12 @@ const handleApplicationEvents = (window) => {
         void sendFeaturesMetric(buildLastFmScrobblingStatePatch());
     });
 
-    ipcRegistry.handle('scrobble-lastfm-get-user', () => {
-        const lastFmScrobbler = getLastFmScrobbler();
-        const isStartupAuthProbe = !isLastFmStartupAuthProbeHandled;
-        const hasStoredSession = lastFmScrobbler.isLoggedIn();
-        isLastFmStartupAuthProbeHandled = true;
-
-        return lastFmScrobbler.api.getUserInfo().catch((error) => {
-            if (!isStartupAuthProbe || !hasStoredSession || error?.status !== 403) {
-                throw error;
-            }
-
-            if (isApplicationInitFinished) {
-                sendBasicToastCreate(window, 'lastFmStartupAuthError', 'Не удалось авторизоваться в LastFM. Подробнее на странице настроек скробблинга', 'Ясно');
-            } else {
-                pendingLastFmStartupAuthErrorToast = true;
-            }
-
-            return undefined;
-        });
-    });
-    ipcRegistry.handle('scrobble-lastfm-get-current-playing-track', (event, user) => {
-        return scrobbleManager_js_1.scrobblerManager.getScrobblerByType('Last.fm').api.getCurrentPlayingTrack(user);
-    });
+    ipcRegistry.handle('scrobble-lastfm-get-user', () => getLastFmScrobbler().getUserInfo());
     ipcRegistry.handle('openConfigFile', async () => {
         return await electron_1.shell.openPath(electron_1.app.getPath('userData') + '/config.json');
     });
     ipcRegistry.handle('setPathWithNativeDialog', async (event, key, defaultPath = undefined, properties = undefined) => {
+        if (!store_js_1.isRendererStoreKey(key)) return;
         const { canceled, filePaths } = await electron_1.dialog.showOpenDialog({
             defaultPath: defaultPath,
             properties: properties,
@@ -1001,7 +1036,6 @@ const handleApplicationEvents = (window) => {
         validationNotificationsReady = false;
         validationErrorToastPending = pulseSyncManager.userValidationConnectionError;
         clearTimeout(startupPlaybackTimer);
-        isApplicationInitFinished = Date.now() - applicationInitFinishedAt < 3000;
 
         (0, pulseSyncManager_js_1.readyEvent)();
         (0, deviceInfo_js_1.logHardwareInfo)();
@@ -1127,7 +1161,6 @@ const handleApplicationEvents = (window) => {
     ipcRegistry.on(events_js_1.Events.APPLICATION_INIT_FINISHED, () => {
         eventsLogger.info('Event received', events_js_1.Events.APPLICATION_INIT_FINISHED);
 
-        isApplicationInitFinished = true;
         applicationInitFinishedAt = Date.now();
         updateBackgroundThrottling();
         validationNotificationsReady = true;
@@ -1141,11 +1174,6 @@ const handleApplicationEvents = (window) => {
                 `Аддон «${recoveryNotice.name}» заблокирован после сбоя запуска. Повторить запуск можно на странице «Аддоны» в PulseSync.`,
                 'Ясно',
             );
-        }
-
-        if (pendingLastFmStartupAuthErrorToast) {
-            pendingLastFmStartupAuthErrorToast = false;
-            sendBasicToastCreate(window, 'lastFmStartupAuthError', 'Не удалось авторизоваться в LastFM. Подробнее на странице настроек скробблинга', 'Ясно');
         }
     });
     ipcRegistry.on(IpcChannel.APPLICATION_THEME, (event, theme) => {
@@ -1170,6 +1198,11 @@ const handleApplicationEvents = (window) => {
         return getAllowedUrls();
     });
     ipcRegistry.on(IpcChannel.PLAYER_DIAGNOSTIC, (_event, data) => {
+        if (data.kind === 'listening-ugc') {
+            const { reason, action, operation, attempt, status } = data;
+            eventsLogger.info('Listening UGC playback', { reason, action, operation, attempt, status });
+            return;
+        }
         eventsLogger.info('Playback transition diagnostic', {
             kind: data.kind,
             requestId: data.requestId,
@@ -1184,7 +1217,8 @@ const handleApplicationEvents = (window) => {
     });
     let lastReportedPlayback;
     ipcRegistry.on(IpcChannel.PLAYER_STATE, (event, data) => {
-        const terminal = data.status === 'ended' || data.status === 'idle';
+        const sharedUpload = data.pulseSyncSharedUpload === true;
+        const terminal = data.status === 'ended' || data.status === 'idle' || (data.status === 'stopped' && (sharedUpload || lastReportedPlayback?.pulseSyncSharedUpload));
         if (data.isPlaying === false && (data.status === 'paused' || terminal)) {
             quietPlaybackSince ??= performance.now();
         } else {
@@ -1216,7 +1250,7 @@ const handleApplicationEvents = (window) => {
 
             (0, tray_js_1.updateTrayMenu)(window);
             const isActiveState = ['paused', 'playing'].includes(data?.status);
-            const isPlayable = isPlayerReady && data.status !== 'idle' && isActiveState;
+            const isPlayable = (isPlayerReady || sharedUpload) && isActiveState;
 
             MiniPlayer.updatePlayerState(structuredClone(data));
             (0, taskBarExtension_js_1.onPlayerStateChange)(window, data);
@@ -1242,7 +1276,7 @@ const handleApplicationEvents = (window) => {
             eventsLogger.error('Error handling player state event:', e, e.stack);
         }
 
-        if (data.track && !isPlayerReady) {
+        if (data.track && !isPlayerReady && !sharedUpload) {
             isPlayerReady = true;
             startPlaybackOnStartup();
         }
@@ -1306,12 +1340,8 @@ const handleApplicationEvents = (window) => {
         if (typeof key === 'string' && key.startsWith('modSettings.globalShortcuts.')) {
             updateGlobalShortcuts();
         }
-        if (key === 'modSettings.playerBarEnhancement.enableYandexStationCast') {
-            if (value) {
-                yandexStationRuntime.start();
-            } else {
-                void yandexStationRuntime.stop();
-            }
+        if (key === 'modSettings' || key === 'modSettings.playerBarEnhancement' || key === 'modSettings.playerBarEnhancement.enableYandexStationCast') {
+            syncYandexStationEnabled();
         }
         if (key === WASAPI_EXCLUSIVE_OUTPUT_ENABLED_SETTING_KEY || key === YASP_CHUNK_TAP_ENABLED_SETTING_KEY || key === 'modSettings.nativeAudioOutput.preloadWasapiExclusiveOutput') {
             nativeAudioOutput.applyWasapiExclusiveOutputSetting();
@@ -1332,10 +1362,12 @@ const handleApplicationEvents = (window) => {
         return value;
     };
     ipcRegistry.handle(events_js_1.Events.NATIVE_STORE_GET, (event, key) => {
+        if (!store_js_1.isRendererStoreKey(key)) return undefined;
         eventsLogger.info(`Event received`, events_js_1.Events.NATIVE_STORE_GET, key);
         return store_js_1.get(key);
     });
     ipcRegistry.handle(events_js_1.Events.NATIVE_STORE_SET, (event, key, value) => {
+        if (!store_js_1.isRendererStoreKey(key)) return undefined;
         if (key === CUSTOM_SHADER_SOURCE_KEY && (typeof value !== 'string' || Buffer.byteLength(value, 'utf8') > 64 * 1024)) {
             throw new Error('Некорректный исходный код пользовательского шейдера');
         }
@@ -1343,7 +1375,7 @@ const handleApplicationEvents = (window) => {
         return setNativeStoreValue(key, value);
     });
     ipcRegistry.on(events_js_1.Events.NATIVE_STORE_SET, (event, key, value) => {
-        if (key === CUSTOM_SHADER_SOURCE_KEY) return;
+        if (!store_js_1.isRendererStoreKey(key) || key === CUSTOM_SHADER_SOURCE_KEY) return;
         eventsLogger.info(`Event received`, events_js_1.Events.NATIVE_STORE_SET, key, value);
         setNativeStoreValue(key, value);
     });
@@ -1544,12 +1576,21 @@ const sendRefreshRepositoryMeta = (window) => {
 exports.sendRefreshRepositoryMeta = sendRefreshRepositoryMeta;
 
 const sendNativeStoreUpdate = (key, value, window = undefined) => {
+    if (!store_js_1.isRendererStoreKey(key)) return;
+    if (
+        key === 'modSettings' ||
+        key === 'modSettings.miniplayer' ||
+        key === 'modSettings.playerBarEnhancement' ||
+        (typeof key === 'string' && (key.startsWith('modSettings.miniplayer.') || key.startsWith('modSettings.playerBarEnhancement.')))
+    ) {
+        MiniPlayer.updateSettingsState(store_js_1.getModSettings());
+    }
     const win = window ?? mainWindow;
     if (win && win.webContents && typeof win.webContents.send === 'function') {
         sendToApplicationRenderer(win, events_js_1.Events.NATIVE_STORE_UPDATE, key, value);
         eventsLogger.info('Event sent', events_js_1.Events.NATIVE_STORE_UPDATE, key, key === CUSTOM_SHADER_SOURCE_KEY ? undefined : value);
-        if (key === 'modSettings' || (typeof key === 'string' && key.startsWith('modSettings.'))) {
-            MiniPlayer.updateSettingsState(store_js_1.getModSettings());
+        if (key === 'modSettings' || key === 'modSettings.taskBarExtensions' || (typeof key === 'string' && key.startsWith('modSettings.taskBarExtensions.'))) {
+            taskBarExtension_js_1.onPlayerStateChange(win, undefined);
         }
         if (key === 'modSettings' || key === 'modSettings.discordRPC' || (typeof key === 'string' && key.startsWith('modSettings.discordRPC.'))) {
             discordRichPresence_js_1.refreshSettings();
@@ -1612,33 +1653,87 @@ const registerGlobalApplicationEvents = () => {
         }
     });
 
+    ipcRegistry.handle(events_js_1.Events.PULSESYNC_ADDON_SETTING_SET, (event, payload) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) {
+            throw new Error('PulseSync rejected an unknown addon settings sender');
+        }
+
+        const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
+        const addon = resolveCanonicalAddon(manager.getWebHostAddonsSnapshot(), payload?.addonId);
+        return manager.setAddonSetting(addon.id, payload?.key, payload?.value);
+    });
+
+    ipcRegistry.on(events_js_1.Events.PULSESYNC_ADDON_SETTINGS_ACTION_RESULT, (event, requestId, ok) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) return;
+
+        const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
+        manager.completeAddonSettingsAction(requestId, ok);
+    });
+
+    const getAddonSecretScope = (event, payload) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) return;
+        const scope = addonSecretScopes.get(payload?.worldId);
+        if (scope?.sender === event.sender && scope.frame === event.senderFrame && scope.capability === payload?.capability) return scope;
+    };
+
+    ipcRegistry.handle(events_js_1.Events.PULSESYNC_ADDON_SECRET_GET, async (event, payload) => {
+        const scope = getAddonSecretScope(event, payload);
+        if (!scope) throw new Error('PulseSync addon secret access denied');
+
+        const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
+        const assertCurrent = () => {
+            if (addonSecretScopes.get(payload.worldId) !== scope || manager.authorizationRevision !== scope.authorizationRevision) {
+                throw new Error('PulseSync addon secret access ended');
+            }
+            isolatedAddonExecutionStore.assertCurrent(scope.activation);
+            const current = resolveCanonicalAddon(manager.getWebHostAddonsSnapshot(), scope.addon.id);
+            if (current.code !== scope.addon.code || current.directoryName !== scope.addon.directoryName || current.fingerprint !== scope.addon.fingerprint) {
+                throw new Error('PulseSync addon secret access ended');
+            }
+        };
+        assertCurrent();
+        const value = await manager.getAddonSecret(scope.addon.id, payload?.key);
+        assertCurrent();
+        return value;
+    });
+
+    ipcRegistry.on(events_js_1.Events.PULSESYNC_ADDON_SECRET_RELEASE, (event, payload) => {
+        const scope = getAddonSecretScope(event, payload);
+        if (!scope) return;
+        isolatedAddonExecutionStore.finish(scope.activation);
+        addonSecretScopes.delete(payload.worldId);
+    });
+
     ipcRegistry.handle(events_js_1.Events.PULSESYNC_SETTINGS_SNAPSHOT, () => {
         try {
             const mgr = pulseSyncManager_js_1 || (mainWindow ? (0, getPulseSyncManager)(mainWindow) : null);
-            return mgr?.getAddonSettingsSnapshot?.() ?? {};
+            if (!mgr) throw new Error('PulseSync manager is unavailable');
+            return mgr.getAddonSettingsSnapshot();
         } catch (err) {
             eventsLogger.error('PULSESYNC_SETTINGS_SNAPSHOT handler failed:', err);
-            return {};
+            throw err;
         }
     });
 
     ipcRegistry.handle(events_js_1.Events.PULSESYNC_LEGACY_ASSETS_SNAPSHOT, () => {
         try {
             const mgr = pulseSyncManager_js_1 || (mainWindow ? (0, getPulseSyncManager)(mainWindow) : null);
-            return mgr?.getLegacyAssetsSnapshot?.() ?? { runtime: 'legacy', revision: 0, styles: [], scripts: [] };
+            if (!mgr) throw new Error('PulseSync manager is unavailable');
+            return mgr.getLegacyAssetsSnapshot();
         } catch (err) {
             eventsLogger.error('PULSESYNC_LEGACY_ASSETS_SNAPSHOT handler failed:', err);
-            return { runtime: 'legacy', revision: 0, styles: [], scripts: [] };
+            throw new Error('PulseSync legacy snapshot is unavailable');
         }
     });
 
     ipcRegistry.handle(events_js_1.Events.PULSESYNC_WEBHOST_ADDONS_SNAPSHOT, () => {
         try {
             const mgr = pulseSyncManager_js_1 || (mainWindow ? (0, getPulseSyncManager)(mainWindow) : null);
-            return mgr?.getWebHostAddonsSnapshot?.() ?? { runtime: 'isolated', hash: '', addons: [] };
+            if (!mgr) throw new Error('PulseSync manager is unavailable');
+            return mgr.getWebHostAddonsSnapshot();
         } catch (err) {
             eventsLogger.error('PULSESYNC_WEBHOST_ADDONS_SNAPSHOT handler failed:', err);
-            return { runtime: 'isolated', hash: '', addons: [] };
+            throw new Error('PulseSync WebHost snapshot is unavailable');
         }
     });
 
@@ -1663,37 +1758,60 @@ const registerGlobalApplicationEvents = () => {
         dismissTimer.unref?.();
     });
 
+    const addonStartupCancelled = (error) => error?.name === 'AbortError' || error?.code === 'aborted' || error?.category === 'inactive-addon';
+
     ipcRegistry.handle(events_js_1.Events.PULSESYNC_ISOLATED_ADDON_PREPARE, async (event, payload) => {
         if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)
             throw new Error('PulseSync isolated addon rejected an unknown sender');
 
+        let activation;
+        let moduleContext;
         try {
             const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
+            const authorizationRevision = manager.authorizationRevision;
             const addon = resolveCanonicalAddon(manager.getWebHostAddonsSnapshot(), payload?.addonId);
+            if (payload?.fingerprint !== addon.fingerprint || payload?.directoryName !== addon.directoryName.trim()) return null;
             const channelToken = validateChannelToken(addon.id, payload?.channelToken);
+            const frame = event.senderFrame;
+            activation = isolatedAddonExecutionStore.begin(event.sender.id, addon.id);
             const settingsSnapshot = manager.getAddonSettingsSnapshot();
             const initialSettings = settingsSnapshot?.[addon.id] ?? {};
-            const moduleContext = addon.securityManifest ? await addonModuleHost.prepare(addon, event.sender.id) : null;
-            const worldId = moduleContext?.activation.worldId ?? getIsolatedAddonWorldId(event.sender, addon.id);
+            moduleContext = addon.securityManifest ? await addonModuleHost.prepare(addon, event.sender.id) : null;
+            if (frame !== event.senderFrame || manager.authorizationRevision !== authorizationRevision) {
+                throw new DOMException('PulseSync isolated addon session changed', 'AbortError');
+            }
+            const worldId = moduleContext?.activation?.worldId ?? getIsolatedAddonWorldId(event.sender, addon.id);
             const executionToken = isolatedAddonExecutionStore.prepare({
                 senderId: event.sender.id,
+                activation,
+                authorizationRevision,
+                frame,
                 worldId,
                 addon,
                 channelToken,
                 initialSettings,
                 moduleContext,
             });
+            const policy = require('./lib/pulsesync/addonNetworkPolicy.js').registerAddonNetworkPolicy(event.sender, worldId, addon, () =>
+                manager.authorizationRevision === authorizationRevision ? manager.getWebHostAddonsSnapshot() : null,
+            );
+            activation.release = () => {
+                policy.dispose();
+                if (addonSecretScopes.get(worldId)?.activation === activation) addonSecretScopes.delete(worldId);
+                if (moduleContext?.activation) addonModuleHost.invalidate(moduleContext.activation);
+            };
 
             return {
                 executionToken,
                 worldId,
-                securityOrigin: require('./lib/pulsesync/addonNetworkPolicy.js').registerAddonNetworkPolicy(event.sender, worldId, addon, () =>
-                    manager.getWebHostAddonsSnapshot(),
-                ),
+                securityOrigin: policy.origin,
                 worldName: `PulseSync addon ${addon.id}`,
-                ...(moduleContext ? { moduleCapability: moduleContext.activation.capability } : {}),
+                hasModuleActivation: Boolean(moduleContext?.activation),
             };
         } catch (error) {
+            if (activation) isolatedAddonExecutionStore.finish(activation);
+            if (moduleContext?.activation) addonModuleHost.invalidate(moduleContext.activation);
+            if (addonStartupCancelled(error)) return null;
             eventsLogger.error('PULSESYNC_ISOLATED_ADDON_PREPARE handler failed:', error);
             throw error;
         }
@@ -1705,16 +1823,24 @@ const registerGlobalApplicationEvents = () => {
 
         const prepared = isolatedAddonExecutionStore.consume(payload?.executionToken, event.sender.id);
         const clientMethods = payload?.clientMethods;
-        if (!Array.isArray(clientMethods) || clientMethods.some((method) => typeof method !== 'string'))
-            throw new TypeError('PulseSync isolated addon client methods are invalid');
-        const { addon, channelToken, initialSettings, worldId, moduleContext } = prepared;
+        const { activation, addon, authorizationRevision, channelToken, initialSettings, worldId, moduleContext } = prepared;
         const assertCurrentAddon = () => {
+            isolatedAddonExecutionStore.assertCurrent(activation);
             const manager = pulseSyncManager_js_1 || getPulseSyncManager(mainWindow);
+            if (manager.authorizationRevision !== authorizationRevision) throw new DOMException('PulseSync addon session changed', 'AbortError');
             const current = resolveCanonicalAddon(manager.getWebHostAddonsSnapshot(), addon.id);
-            if (current.code !== addon.code) throw new Error('PulseSync addon changed during activation');
+            if (current.code !== addon.code || current.fingerprint !== addon.fingerprint || current.directoryName !== addon.directoryName) {
+                throw new DOMException('PulseSync addon changed during activation', 'AbortError');
+            }
         };
-        assertCurrentAddon();
-        if (moduleContext) addonModuleHost.assertCurrent(moduleContext.activation);
+        const secretScope = {
+            activation,
+            addon,
+            sender: event.sender,
+            frame: event.senderFrame,
+            capability: crypto.randomUUID(),
+            authorizationRevision,
+        };
         const init = {
             addon: {
                 id: addon.id,
@@ -1726,15 +1852,26 @@ const registerGlobalApplicationEvents = () => {
             initialSettings,
             channelToken,
             clientMethods,
+            secretCapability: secretScope.capability,
             capabilities: require('./lib/pulsesync/webHostRequirements.js').WEB_HOST_CAPABILITIES,
             ...(moduleContext ? { modules: moduleContext.init } : {}),
+            ...(moduleContext?.activation ? { moduleCapability: moduleContext.activation.capability } : {}),
         };
-        const initCode = `delete globalThis.__PULSESYNC_ISOLATED_RUNTIME_READY__;\nObject.defineProperty(globalThis, '__PULSESYNC_ISOLATED_INIT__', { value: ${JSON.stringify(init)}, configurable: true });\nnull;`;
-        const runtimeCode = `${getIsolatedAddonRuntimeSource()}\n;null;`;
-        const addonCode = addon.code;
-        const sourceBase = `pulsesync-isolated://${encodeURIComponent(addon.id)}`;
-
         try {
+            if (!Array.isArray(clientMethods) || clientMethods.some((method) => typeof method !== 'string')) {
+                throw new TypeError('PulseSync isolated addon client methods are invalid');
+            }
+            if (prepared.frame !== event.senderFrame) throw new DOMException('PulseSync isolated addon document changed', 'AbortError');
+            assertCurrentAddon();
+            if (moduleContext?.activation) {
+                await addonModuleHost.waitForWorldDisposal(moduleContext.activation);
+                assertCurrentAddon();
+            }
+            const initCode = `delete globalThis.__PULSESYNC_ISOLATED_RUNTIME_READY__;\nObject.defineProperty(globalThis, '__PULSESYNC_ISOLATED_INIT__', { value: ${JSON.stringify(init)}, configurable: true });\nnull;`;
+            const runtimeCode = `${getIsolatedAddonRuntimeSource()}\n;null;`;
+            const addonCode = addon.code;
+            const sourceBase = `pulsesync-isolated://${encodeURIComponent(addon.id)}`;
+            addonSecretScopes.set(worldId, secretScope);
             await event.sender.executeJavaScriptInIsolatedWorld(worldId, [
                 { code: initCode, url: `${sourceBase}/bootstrap.js` },
                 { code: runtimeCode, url: `${sourceBase}/runtime.js` },
@@ -1744,13 +1881,14 @@ const registerGlobalApplicationEvents = () => {
             ]);
             if (runtimeReady !== true) throw new Error(`[PulseSync Addons] Isolated addon ${addon.id} runtime initialization failed`);
             assertCurrentAddon();
-            if (moduleContext) addonModuleHost.assertCurrent(moduleContext.activation);
+            if (moduleContext?.activation) addonModuleHost.assertCurrent(moduleContext.activation);
             await event.sender.executeJavaScriptInIsolatedWorld(worldId, [{ code: addonCode, url: `${sourceBase}/addon.js` }]);
             assertCurrentAddon();
-            if (moduleContext) addonModuleHost.assertCurrent(moduleContext.activation);
+            if (moduleContext?.activation) addonModuleHost.assertCurrent(moduleContext.activation);
         } catch (error) {
+            isolatedAddonExecutionStore.finish(activation);
+            if (addonStartupCancelled(error)) return null;
             eventsLogger.error(`[PulseSync Addons] Isolated addon ${addon.id} execution failed:`, error);
-            if (moduleContext) addonModuleHost.invalidate(moduleContext.activation);
             throw error;
         }
 
@@ -1765,6 +1903,7 @@ const registerGlobalApplicationEvents = () => {
     ipcRegistry.handle('get-zoom-level', getZoomLevel);
     ipcRegistry.handle('set-zoom-level', setZoomLevel);
 
+    ipcRegistry.handle(events_js_1.Events.PULSESYNC_SUBSCRIPTION_SNAPSHOT, () => getPulseSyncManager()?.getSubscription() ?? null);
     ipcRegistry.handle('isPremiumUser', () => {
         eventsLogger.info('Event handle', 'isPremiumUser');
         return getPulseSyncManager().isPremiumUser;

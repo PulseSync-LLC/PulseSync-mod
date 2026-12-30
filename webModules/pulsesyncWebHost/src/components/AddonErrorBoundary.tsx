@@ -16,13 +16,13 @@ type AddonErrorBoundaryState = {
 export class AddonErrorBoundary extends Component<AddonErrorBoundaryProps, AddonErrorBoundaryState> {
     state: AddonErrorBoundaryState = { error: null, dismissed: false, retryVersion: 0 }
 
-    static getDerivedStateFromError(error: Error) {
-        return { error, dismissed: false }
+    static getDerivedStateFromError(error: unknown) {
+        return { error: error instanceof Error ? error : new Error(String(error)), dismissed: false }
     }
 
-    componentDidCatch(error: Error) {
+    componentDidCatch(error: unknown) {
         if (this.props.onError) {
-            this.props.onError(error)
+            this.props.onError(this.state.error ?? new Error(String(error)))
         } else {
             console.error(`[PulseSync addon: ${this.props.addonId}] React render failed`, error)
         }

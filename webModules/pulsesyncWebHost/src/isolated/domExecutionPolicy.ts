@@ -16,9 +16,23 @@ function isExecutableMarkup(value: string): boolean {
     )
 }
 
-function assertSafeAttribute(name: unknown, value: unknown): void {
-    const normalizedName = String(name ?? '').toLowerCase()
-    const normalizedValue = String(value ?? '')
+function domString(value: unknown): string {
+    return typeof value === 'string' ? value : `${value}`
+}
+
+function checkedTagName(value: unknown): string {
+    const tagName = domString(value)
+
+    if (tagName.slice(tagName.lastIndexOf(':') + 1).toLowerCase() === 'script') {
+        blocked('executable script element creation is not allowed')
+    }
+
+    return tagName
+}
+
+function checkedAttributeValue(name: string, value: unknown): string {
+    const normalizedName = name.toLowerCase()
+    const text = domString(value)
 
     if (normalizedName.startsWith('on')) {
         blocked(`executable DOM attribute ${normalizedName} is not allowed`)
@@ -28,28 +42,22 @@ function assertSafeAttribute(name: unknown, value: unknown): void {
         blocked('iframe srcdoc execution is not allowed')
     }
 
-    if (URL_ATTRIBUTES.has(normalizedName) && /^\s*javascript\s*:/i.test(normalizedValue)) {
+    if (URL_ATTRIBUTES.has(normalizedName) && /^\s*javascript\s*:/i.test(text.replace(/[\t\n\r]/g, ''))) {
         blocked(`javascript URL through ${normalizedName} is not allowed`)
     }
+
+    return text
 }
 
-function assertSafeMarkup(value: unknown, sink: string): void {
-    if (isExecutableMarkup(String(value ?? ''))) {
-        blocked(`executable markup through ${sink} is not allowed`)
-    }
+type InspectableNode = {
+    attributes?: Iterable<{ name?: unknown; value?: unknown }>
+    localName?: unknown
+    nodeName?: unknown
+    childElementCount?: number
+    querySelectorAll?: (selector: string) => Iterable<InspectableNode>
 }
 
-function assertSafeNode(value: unknown): void {
-    if (!value || typeof value !== 'object') {
-        return
-    }
-
-    const node = value as {
-        attributes?: Iterable<{ name?: unknown; value?: unknown }>
-        localName?: unknown
-        nodeName?: unknown
-        querySelectorAll?: (selector: string) => Iterable<unknown>
-    }
+function assertSafeElement(node: InspectableNode): void {
     const tagName = String(node.localName ?? node.nodeName ?? '').toLowerCase()
 
     if (tagName === 'script') {
@@ -58,13 +66,23 @@ function assertSafeNode(value: unknown): void {
 
     if (node.attributes) {
         for (const attribute of node.attributes) {
-            assertSafeAttribute(attribute.name, attribute.value)
+            checkedAttributeValue(domString(attribute.name), attribute.value)
         }
     }
+}
 
-    if (typeof node.querySelectorAll === 'function') {
+function assertSafeNode(value: unknown): void {
+    if (!value || typeof value !== 'object') {
+        return
+    }
+
+    const node = value as InspectableNode
+
+    assertSafeElement(node)
+
+    if (node.childElementCount !== 0 && typeof node.querySelectorAll === 'function') {
         for (const descendant of node.querySelectorAll('*')) {
-            assertSafeNode(descendant)
+            assertSafeElement(descendant)
         }
     }
 }
@@ -95,7 +113,7 @@ function hardenMethod(
 function hardenSetter(
     prototype: Record<string, any> | undefined,
     propertyName: string,
-    guard: (value: unknown) => void,
+    guard: (value: unknown) => unknown,
 ): void {
     if (!prototype) {
         return
@@ -111,9 +129,7 @@ function hardenSetter(
         ...descriptor,
         configurable: false,
         set(value: unknown) {
-            guard(value)
-
-            return Reflect.apply(descriptor.set!, this, [value])
+            Reflect.apply(descriptor.set!, this, [guard(value)])
         },
     })
 }
@@ -140,17 +156,25 @@ export function installIsolatedDomExecutionPolicy(
     const ElementPrototype = environment.Element?.prototype
     const NodePrototype = environment.Node?.prototype
     const RangePrototype = environment.Range?.prototype
+    const isTrustedHTML = environment.trustedTypes?.isHTML?.bind(environment.trustedTypes)
+    const trustedHTMLString: (() => string) | undefined = environment.TrustedHTML?.prototype.toString
+    const checkedMarkup = (value: unknown, sink: string) => {
+        const trusted = typeof value === 'object' && trustedHTMLString && isTrustedHTML?.(value)
+        const text = trusted && trustedHTMLString ? Reflect.apply(trustedHTMLString, value, []) : domString(value)
+
+        if (isExecutableMarkup(text)) {
+            blocked(`executable markup through ${sink} is not allowed`)
+        }
+
+        return trusted ? value : text
+    }
 
     hardenMethod(
         DocumentPrototype,
         'createElement',
         original =>
             function (this: unknown, tagName: unknown, ...args: unknown[]) {
-                if (String(tagName ?? '').toLowerCase() === 'script') {
-                    blocked('executable script element creation is not allowed')
-                }
-
-                return Reflect.apply(original, this, [tagName, ...args])
+                return Reflect.apply(original, this, [checkedTagName(tagName), ...args])
             },
     )
     hardenMethod(
@@ -158,11 +182,7 @@ export function installIsolatedDomExecutionPolicy(
         'createElementNS',
         original =>
             function (this: unknown, namespace: unknown, tagName: unknown, ...args: unknown[]) {
-                if (String(tagName ?? '').toLowerCase() === 'script') {
-                    blocked('executable script element creation is not allowed')
-                }
-
-                return Reflect.apply(original, this, [namespace, tagName, ...args])
+                return Reflect.apply(original, this, [namespace, checkedTagName(tagName), ...args])
             },
     )
 
@@ -175,9 +195,9 @@ export function installIsolatedDomExecutionPolicy(
         'setAttribute',
         original =>
             function (this: unknown, name: unknown, value: unknown) {
-                assertSafeAttribute(name, value)
+                const attribute = domString(name)
 
-                return Reflect.apply(original, this, [name, value])
+                return Reflect.apply(original, this, [attribute, checkedAttributeValue(attribute, value)])
             },
     )
     hardenMethod(
@@ -185,9 +205,9 @@ export function installIsolatedDomExecutionPolicy(
         'setAttributeNS',
         original =>
             function (this: unknown, namespace: unknown, name: unknown, value: unknown) {
-                assertSafeAttribute(name, value)
+                const attribute = domString(name)
 
-                return Reflect.apply(original, this, [namespace, name, value])
+                return Reflect.apply(original, this, [namespace, attribute, checkedAttributeValue(attribute, value)])
             },
     )
     hardenMethod(
@@ -195,9 +215,7 @@ export function installIsolatedDomExecutionPolicy(
         'insertAdjacentHTML',
         original =>
             function (this: unknown, position: unknown, markup: unknown) {
-                assertSafeMarkup(markup, 'insertAdjacentHTML')
-
-                return Reflect.apply(original, this, [position, markup])
+                return Reflect.apply(original, this, [position, checkedMarkup(markup, 'insertAdjacentHTML')])
             },
     )
     hardenMethod(
@@ -216,7 +234,7 @@ export function installIsolatedDomExecutionPolicy(
         [ElementPrototype, 'outerHTML'],
         [environment.ShadowRoot?.prototype, 'innerHTML'],
     ] as const) {
-        hardenSetter(prototype, propertyName, value => assertSafeMarkup(value, propertyName))
+        hardenSetter(prototype, propertyName, value => checkedMarkup(value === null ? '' : value, propertyName))
     }
 
     for (const methodName of ['appendChild', 'insertBefore', 'replaceChild']) {
@@ -273,9 +291,7 @@ export function installIsolatedDomExecutionPolicy(
         'createContextualFragment',
         original =>
             function (this: unknown, markup: unknown) {
-                assertSafeMarkup(markup, 'createContextualFragment')
-
-                const fragment = Reflect.apply(original, this, [markup])
+                const fragment = Reflect.apply(original, this, [checkedMarkup(markup, 'createContextualFragment')])
 
                 assertSafeNode(fragment)
 
@@ -294,7 +310,7 @@ export function installIsolatedDomExecutionPolicy(
     ]
 
     for (const [prototype, propertyName] of urlSetters) {
-        hardenSetter(prototype, propertyName, value => assertSafeAttribute(propertyName, value))
+        hardenSetter(prototype, propertyName, value => checkedAttributeValue(propertyName, value))
     }
 
     hardenSetter(environment.HTMLIFrameElement?.prototype, 'srcdoc', () =>

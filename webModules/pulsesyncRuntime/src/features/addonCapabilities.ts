@@ -8,7 +8,7 @@ import type {
     PulseSyncTrackMeta,
 } from '@pulsesync/yamusic-types';
 import { cloneValue, getPlayerInstance } from '../core/values';
-import { callWithPlayer } from './player';
+import type { Cleanup, PulseSyncPlayer } from '../contracts';
 
 type PageEntityType = 'album' | 'playlist' | 'artist';
 
@@ -21,18 +21,19 @@ type PageEntitySnapshot = {
 type TrackReplacement = {
     addonId: string;
     url: string;
+    previous?: TrackReplacement;
 };
 
 type ArtistBriefResolver = {
     artistId: string;
     resolve: () => Promise<unknown>;
+    pending?: Promise<void>;
 };
 
 const PAGE_ENTITY_TYPES = new Set<PageEntityType>(['album', 'playlist', 'artist']);
 const trackReplacements = new Map<string, TrackReplacement>();
+const ownerTracks = new Map<string, Set<string>>();
 const pageEntityListeners = new Set<(snapshot: PageEntitySnapshot) => void>();
-const artistBriefCache = new Map<string, unknown>();
-const pendingArtistBriefRequests = new Map<string, Promise<void>>();
 
 let pageEntityRevision = 0;
 let lastPageEntity: PageEntitySnapshot | undefined;
@@ -55,9 +56,12 @@ function getCurrentTrack(): PulseSyncTrackMeta | null {
     return value && typeof value === 'object' ? cloneValue(value as PulseSyncTrackMeta) : null;
 }
 
-export function getPlayerSnapshot(): PulseSyncPlayerSnapshot {
+export function getPlayerSnapshot(): PulseSyncPlayerSnapshot & { sampledAt: number; playbackRate: number } {
     const player = getPlayerInstance();
     const progressValue = player?.state?.playerState?.progress?.value;
+    const sampledAt = performance.now();
+    const speed = player?.state?.playerState?.speed?.value;
+    const playbackRate = typeof speed === 'number' && Number.isFinite(speed) ? speed : 1;
     const progress =
         typeof progressValue === 'number'
             ? progressValue
@@ -70,6 +74,8 @@ export function getPlayerSnapshot(): PulseSyncPlayerSnapshot {
     return Object.freeze({
         status,
         isPlaying: status === 'playing',
+        sampledAt,
+        playbackRate,
         track,
         progress,
         duration: toFiniteNumber(track?.duration),
@@ -87,31 +93,46 @@ export function getQueueSnapshot(): PulseSyncQueueSnapshot & { readonly offset: 
     const entities = queue?.entityList?.value ?? [];
     const order = queue?.order?.value;
     const current = queue?.index?.value;
-    const tracks: PulseSyncTrackMeta[] = [];
-    let selected: number | null = null;
-
-    for (let index = 0; index < (order?.length ?? entities.length); index++) {
+    const length = order?.length ?? entities.length;
+    const metaAt = (index: number) => {
         const entity = entities[order ? order[index] : index]?.entity;
         const meta = entity?.entityData?.meta ?? entity?.data?.meta;
 
-        if (!meta || typeof meta !== 'object') {
+        return meta && typeof meta === 'object' ? meta : null;
+    };
+    const tracks: PulseSyncTrackMeta[] = [];
+    let total = 0;
+    let selected: number | null = null;
+    let windowEnd =
+        Number.isInteger(current) && current >= 0 && current < length && metaAt(current) ? Infinity : QUEUE_WINDOW_SIZE;
+
+    for (let index = 0; index < length; index++) {
+        const meta = metaAt(index);
+
+        if (!meta) {
             continue;
         }
 
         if (index === current) {
-            selected = tracks.length;
+            selected = total;
+            windowEnd = Math.max(QUEUE_WINDOW_SIZE, selected + QUEUE_WINDOW_SIZE / 2);
         }
 
-        tracks.push(meta);
+        // Keep only the last window up to the selected track plus half a window.
+        if (total < windowEnd) {
+            tracks[total % QUEUE_WINDOW_SIZE] = meta;
+        }
+
+        total++;
     }
 
     // offset counts playable entries with metadata. currentIndex is local to this window.
-    const offset = Math.max(0, Math.min((selected ?? 0) - QUEUE_WINDOW_SIZE / 2, tracks.length - QUEUE_WINDOW_SIZE));
-    const items = tracks.slice(offset, offset + QUEUE_WINDOW_SIZE).map((item) => cloneValue(item));
+    const offset = Math.max(0, Math.min(windowEnd, total) - QUEUE_WINDOW_SIZE);
+    const items = tracks.map((_, index) => cloneValue(tracks[(offset + index) % QUEUE_WINDOW_SIZE]));
 
     return Object.freeze({
         offset,
-        total: tracks.length,
+        total,
         currentIndex: selected === null ? null : selected - offset,
         items: Object.freeze(items),
     });
@@ -126,31 +147,95 @@ export function getRouteSnapshot(): PulseSyncRouteSnapshot {
     });
 }
 
-function subscribePlayer(listener: () => void, observables: (player: Record<string, any>) => unknown[]) {
-    let active = true;
-    const cleanups: (() => void)[] = [];
+type PlayerBinding = (player: PulseSyncPlayer | null) => void;
+type Observable = { onChange?: (callback: () => void, options: { skipFirstChange: boolean }) => unknown };
 
-    callWithPlayer((player) => {
-        if (!active) {
+const bindings = new Set<PlayerBinding>();
+
+function reportCallbackError(error: unknown) {
+    console.error('[PulseSync] Addon callback failed', error);
+}
+
+function invoke(callback: () => unknown) {
+    const result = callback();
+
+    if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        void Promise.resolve(result).catch(reportCallbackError);
+    }
+}
+
+export function safelyInvoke(callback: () => unknown) {
+    try {
+        invoke(callback);
+    } catch (error) {
+        reportCallbackError(error);
+    }
+}
+
+export function updatePlayerBindings(player: PulseSyncPlayer | null) {
+    for (const bind of [...bindings]) {
+        if (bindings.has(bind) && getPlayerInstance() === player) {
+            safelyInvoke(() => bind(player));
+        }
+    }
+}
+
+export function subscribePlayer(
+    listener: () => void,
+    observables: (player: PulseSyncPlayer) => (Observable | undefined)[],
+) {
+    let detach: Cleanup | undefined;
+    const bind = (player: PulseSyncPlayer | null) => {
+        detach?.();
+        detach = undefined;
+
+        if (!player) {
             return;
         }
 
-        for (const observable of observables(player)) {
-            const cleanup = (observable as { onChange?: (callback: () => void) => unknown } | undefined)?.onChange?.(
-                listener,
-            );
-
-            if (typeof cleanup === 'function') {
-                cleanups.push(cleanup as () => void);
+        const cleanups: Cleanup[] = [];
+        let active = false;
+        const changed = () => {
+            if (active) {
+                safelyInvoke(listener);
             }
-        }
+        };
 
-        listener();
-    });
+        detach = () => {
+            active = false;
+            cleanups.splice(0).forEach(safelyInvoke);
+        };
+
+        try {
+            for (const observable of new Set(observables(player))) {
+                const cleanup = observable?.onChange?.(changed, { skipFirstChange: true });
+
+                if (typeof cleanup === 'function') {
+                    cleanups.push(cleanup as Cleanup);
+                }
+            }
+
+            active = true;
+            invoke(listener);
+        } catch (error) {
+            detach();
+            throw error;
+        }
+    };
+
+    bindings.add(bind);
+
+    try {
+        bind(getPlayerInstance());
+    } catch (error) {
+        bindings.delete(bind);
+        throw error;
+    }
 
     return () => {
-        active = false;
-        cleanups.splice(0).forEach((cleanup) => cleanup());
+        bindings.delete(bind);
+        detach?.();
+        detach = undefined;
     };
 }
 
@@ -164,6 +249,7 @@ export function onPlayerSnapshotChange(listener: (snapshot: PulseSyncPlayerSnaps
     return subscribePlayer(emit, (player) => [
         player.state?.playerState?.status,
         player.state?.playerState?.progress,
+        player.state?.playerState?.speed,
         player.state?.playerState?.volume,
         player.state?.queueState?.currentEntity,
         player.state?.queueState?.repeat,
@@ -199,7 +285,12 @@ function emitRouteChange() {
     }
 
     lastRouteKey = nextKey;
-    routeListeners.forEach((listener) => listener(snapshot));
+
+    for (const listener of [...routeListeners]) {
+        if (routeListeners.has(listener)) {
+            safelyInvoke(() => listener(snapshot));
+        }
+    }
 }
 
 function installRouteTracking() {
@@ -237,10 +328,29 @@ export function onRouteChange(listener: (snapshot: PulseSyncRouteSnapshot) => vo
     }
 
     installRouteTracking();
-    routeListeners.add(listener);
-    listener(getRouteSnapshot());
 
-    return () => routeListeners.delete(listener);
+    return subscribeSnapshot(routeListeners, listener, getRouteSnapshot());
+}
+
+function subscribeSnapshot<T>(
+    listeners: Set<(snapshot: T) => void>,
+    listener: (snapshot: T) => void,
+    current: T | null,
+) {
+    const callback = (snapshot: T) => listener(snapshot);
+
+    listeners.add(callback);
+
+    if (current) {
+        try {
+            invoke(() => callback(current));
+        } catch (error) {
+            listeners.delete(callback);
+            throw error;
+        }
+    }
+
+    return () => listeners.delete(callback);
 }
 
 function normalizePageEntityType(value: unknown): PageEntityType {
@@ -282,10 +392,18 @@ function getCurrentPageEntity() {
 
 function storePageEntity(type: PageEntityType, entity: unknown) {
     pageEntityRevision += 1;
-    lastPageEntity = { revision: pageEntityRevision, type, entity };
-    pageEntityListeners.forEach((listener) => listener(lastPageEntity!));
 
-    return lastPageEntity;
+    const snapshot = { revision: pageEntityRevision, type, entity };
+
+    lastPageEntity = snapshot;
+
+    for (const listener of [...pageEntityListeners]) {
+        if (lastPageEntity === snapshot && pageEntityListeners.has(listener)) {
+            safelyInvoke(() => listener(cloneValue(snapshot)));
+        }
+    }
+
+    return snapshot;
 }
 
 export function publishPageEntity(
@@ -300,54 +418,48 @@ export function publishPageEntity(
         throw new TypeError('Page entity is required');
     }
 
-    if (type !== 'artist') {
-        if (!isCurrentPageEntity(type, entity)) {
-            return getCurrentPageEntity();
-        }
-
-        artistBriefResolver = undefined;
-
-        return storePageEntity(type, entity);
-    }
-
-    const artistId = getArtistId(entity);
-
-    if (artistBriefComplete && artistId) {
-        artistBriefCache.set(artistId, entity);
-    }
-
     if (!isCurrentPageEntity(type, entity)) {
         return getCurrentPageEntity();
     }
 
-    if (artistBriefResolver?.artistId !== artistId) {
-        artistBriefResolver = undefined;
+    if (type === 'album') {
+        const album = entity as { error?: unknown; deprecation?: { targetAlbumId?: unknown } };
+
+        if (album.error === 'not-found' || album.deprecation?.targetAlbumId) {
+            lastPageEntity = undefined;
+            artistBriefResolver = undefined;
+
+            return null;
+        }
     }
 
-    if (typeof resolveArtistBrief === 'function' && artistId) {
-        artistBriefResolver = { artistId, resolve: resolveArtistBrief as () => Promise<unknown> };
-    }
+    artistBriefResolver =
+        type === 'artist' && !artistBriefComplete && typeof resolveArtistBrief === 'function'
+            ? { artistId: getArtistId(entity), resolve: resolveArtistBrief as () => Promise<unknown> }
+            : undefined;
 
-    return storePageEntity(type, artistBriefCache.get(artistId) ?? entity);
+    return storePageEntity(type, entity);
 }
 
 async function requestArtistBrief() {
     const request = artistBriefResolver;
 
-    if (!request || artistBriefCache.has(request.artistId)) {
+    if (!request) {
         return;
     }
 
-    let pending = pendingArtistBriefRequests.get(request.artistId);
+    request.pending ??= Promise.resolve()
+        .then(() => request.resolve())
+        .then((entity) => {
+            if (request === artistBriefResolver && getArtistId(entity) === request.artistId) {
+                publishPageEntity('artist', entity, undefined, true);
+            }
+        })
+        .finally(() => {
+            request.pending = undefined;
+        });
 
-    if (!pending) {
-        pending = Promise.resolve(request.resolve())
-            .then(() => undefined)
-            .finally(() => pendingArtistBriefRequests.delete(request.artistId));
-        pendingArtistBriefRequests.set(request.artistId, pending);
-    }
-
-    await pending;
+    await request.pending;
 }
 
 export async function getPageEntity(options: unknown) {
@@ -358,7 +470,7 @@ export async function getPageEntity(options: unknown) {
         await requestArtistBrief();
     }
 
-    return getCurrentPageEntity();
+    return cloneValue(getCurrentPageEntity());
 }
 
 export function onPageEntityChange(listener: (snapshot: PageEntitySnapshot) => void) {
@@ -366,15 +478,7 @@ export function onPageEntityChange(listener: (snapshot: PageEntitySnapshot) => v
         return () => {};
     }
 
-    pageEntityListeners.add(listener);
-
-    const snapshot = getCurrentPageEntity();
-
-    if (snapshot) {
-        listener(snapshot);
-    }
-
-    return () => pageEntityListeners.delete(listener);
+    return subscribeSnapshot(pageEntityListeners, listener, cloneValue(getCurrentPageEntity()));
 }
 
 function normalizeTrackId(value: unknown) {
@@ -409,11 +513,24 @@ export function getTrackReplacement(trackIdValue: unknown) {
     return trackId ? (trackReplacements.get(trackId)?.url ?? null) : null;
 }
 
+function registerReplacement(trackId: string, url: string, addonId: string) {
+    const tracks = ownerTracks.get(addonId) ?? new Set<string>();
+
+    if (tracks.has(trackId)) {
+        removeTrackReplacement(trackId, addonId);
+    }
+
+    trackReplacements.set(trackId, { addonId, url, previous: trackReplacements.get(trackId) });
+
+    tracks.add(trackId);
+    ownerTracks.set(addonId, tracks);
+}
+
 export function setTrackReplacement(trackIdValue: unknown, urlValue: unknown, addonId = 'global') {
     const trackId = normalizeTrackId(trackIdValue);
     const url = normalizeReplacementUrl(urlValue);
 
-    trackReplacements.set(trackId, { addonId, url });
+    registerReplacement(trackId, url, addonId);
 
     return true;
 }
@@ -434,23 +551,45 @@ export function setTrackReplacements(replacementsValue: unknown, addonId = 'glob
     );
 
     clearTrackReplacements(addonId);
-    replacements.forEach(([trackId, url]) => trackReplacements.set(trackId, { addonId, url }));
+    replacements.forEach(([trackId, url]) => registerReplacement(trackId, url, addonId));
 
     return replacements.length;
 }
 
 export function removeTrackReplacement(trackIdValue: unknown, addonId = 'global') {
     const trackId = normalizeTrackId(trackIdValue);
-    const replacement = trackReplacements.get(trackId);
+    const tracks = ownerTracks.get(addonId);
 
-    return replacement?.addonId === addonId ? trackReplacements.delete(trackId) : false;
+    if (!tracks?.delete(trackId)) {
+        return false;
+    }
+
+    let current = trackReplacements.get(trackId);
+    let newer: TrackReplacement | undefined;
+
+    while (current && current.addonId !== addonId) {
+        newer = current;
+        current = current.previous;
+    }
+
+    if (newer) {
+        newer.previous = current?.previous;
+    } else if (current?.previous) {
+        trackReplacements.set(trackId, current.previous);
+    } else {
+        trackReplacements.delete(trackId);
+    }
+
+    if (!tracks.size) {
+        ownerTracks.delete(addonId);
+    }
+
+    return true;
 }
 
 export function clearTrackReplacements(addonId = 'global') {
-    for (const [trackId, replacement] of trackReplacements) {
-        if (replacement.addonId === addonId) {
-            trackReplacements.delete(trackId);
-        }
+    for (const trackId of ownerTracks.get(addonId) ?? []) {
+        removeTrackReplacement(trackId, addonId);
     }
 }
 

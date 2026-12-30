@@ -9,6 +9,8 @@ exports.loader = void 0;
 const promises_1 = __importDefault(require('node:fs/promises'));
 const node_path_1 = __importDefault(require('node:path'));
 const electron_1 = require('electron');
+const { pathToFileURL } = require('node:url');
+const { serveRendererDocument } = require('./rendererDocument.js');
 const path = node_path_1.default;
 const fs = promises_1.default;
 const { isSafeDecodedPathname } = require('./desktopPolicy.js');
@@ -18,8 +20,31 @@ function isPathInsideDirectory(directoryPath, filePath) {
     const relativePath = path.relative(normalizedDirectoryPath, normalizedFilePath);
     return relativePath === '' || (relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath));
 }
-const FILE_NOT_FOUND = -6;
-const isSafeFileProtocolPathToServe = async (buildPath, filePath) => {
+const notFound = () => new Response(null, { status: 404 });
+function createArchiveLookup(buildPath) {
+    const archive = path.dirname(buildPath);
+    if (path.extname(archive) !== '.asar' || !require('original-fs').statSync(archive, { throwIfNoEntry: false })?.isFile()) return;
+
+    // Electron 38 constructs deprecated fs.Stats for both stat and lstat inside ASAR.
+    // Dirents retain link types. Share each immutable directory listing across concurrent requests.
+    const directories = new Map();
+    return async (filePath) => {
+        const directory = path.dirname(filePath);
+        let entries = directories.get(directory);
+        if (!entries) {
+            entries = fs
+                .readdir(directory, { withFileTypes: true })
+                .then((items) => new Map(items.map((item) => [item.name, item])))
+                .catch((error) => {
+                    directories.delete(directory);
+                    throw error;
+                });
+            directories.set(directory, entries);
+        }
+        return (await entries).get(path.basename(filePath));
+    };
+}
+const isSafeFileProtocolPathToServe = async (buildPath, filePath, lstat = fs.lstat) => {
     const normalizedBuildPath = path.resolve(buildPath);
     const normalizedFilePath = path.resolve(filePath);
     if (!isPathInsideDirectory(normalizedBuildPath, normalizedFilePath)) {
@@ -34,8 +59,8 @@ const isSafeFileProtocolPathToServe = async (buildPath, filePath) => {
             currentPath = path.join(currentPath, segment);
             return currentPath;
         });
-        const results = await Promise.all(segmentPaths.map((segmentPath) => fs.lstat(segmentPath)));
-        if (results.some((result) => result.isSymbolicLink())) {
+        const results = await Promise.all(segmentPaths.map((segmentPath) => lstat(segmentPath)));
+        if (results.some((result) => !result || result.isSymbolicLink())) {
             return false;
         }
     } catch (error) {
@@ -60,16 +85,17 @@ const resolveFileProtocolPath = (buildPath, pathname) => {
     }
     return filePath;
 };
-const resolvePath = async (filePath) => {
+const resolvePath = async (filePath, stat = fs.stat) => {
     try {
         const extension = path.extname(filePath);
         const normalizedFilePath = filePath && extension ? filePath : `${filePath}.html`;
-        const result = await fs.stat(normalizedFilePath);
+        const result = await stat(normalizedFilePath);
+        if (!result) return null;
         if (result.isFile()) {
             return normalizedFilePath;
         }
         if (result.isDirectory()) {
-            return await resolvePath(path.join(normalizedFilePath, 'index.html'));
+            return await resolvePath(path.join(normalizedFilePath, 'index.html'), stat);
         }
     } catch (error) {}
     return null;
@@ -79,39 +105,32 @@ const loader = (options) => {
         ...options,
     };
     serveOptions.buildPath = node_path_1.default.resolve(electron_1.app.getAppPath(), options.buildPath);
-    const fileProtocolHandler = async (request, callback) => {
+    const archiveLookup = createArchiveLookup(serveOptions.buildPath);
+    const fileProtocolHandler = async (request) => {
         let url;
         try {
             url = new URL(request.url);
         } catch {
-            callback({ error: FILE_NOT_FOUND });
-            return;
+            return notFound();
         }
         if (url.protocol !== `${serveOptions.protocol}:` || url.hostname !== serveOptions.hostname || url.port || url.username || url.password) {
-            callback({ error: FILE_NOT_FOUND });
-            return;
+            return notFound();
         }
         const pathname = url.pathname;
         const filePath = resolveFileProtocolPath(serveOptions.buildPath, pathname);
         if (!filePath) {
-            callback({ error: FILE_NOT_FOUND });
-            return;
+            return notFound();
         }
-        const resolvedIndexPath = await resolvePath(filePath);
+        const resolvedIndexPath = await resolvePath(filePath, archiveLookup);
         const fileExtension = node_path_1.default.extname(filePath);
-        if (resolvedIndexPath || !fileExtension || ['.html', '.asar'].includes(fileExtension)) {
-            const fallbackIndexPath = node_path_1.default.join(serveOptions.buildPath, pathname === '/' ? 'index.html' : 'not-found.html');
-            const responsePath = resolvedIndexPath || fallbackIndexPath;
-            if (!(await isSafeFileProtocolPathToServe(serveOptions.buildPath, responsePath))) {
-                callback({ error: FILE_NOT_FOUND });
-                return;
-            }
-            callback({
-                path: responsePath,
-            });
-        } else {
-            callback({ error: FILE_NOT_FOUND });
+        if (!resolvedIndexPath && fileExtension && !['.html', '.asar'].includes(fileExtension)) return notFound();
+        const responsePath = resolvedIndexPath || path.join(serveOptions.buildPath, pathname === '/' ? 'index.html' : 'not-found.html');
+        if (!(await isSafeFileProtocolPathToServe(serveOptions.buildPath, responsePath, archiveLookup))) return notFound();
+        if (path.extname(responsePath).toLowerCase() === '.html') {
+            return serveRendererDocument(responsePath);
         }
+        const range = request.headers.get('range');
+        return electron_1.net.fetch(pathToFileURL(responsePath).href, { headers: range ? { Range: range } : {} });
     };
     electron_1.protocol.registerSchemesAsPrivileged([
         {
@@ -127,7 +146,7 @@ const loader = (options) => {
         },
     ]);
     electron_1.app.on('ready', () => {
-        electron_1.session.defaultSession.protocol.registerFileProtocol(serveOptions.protocol, fileProtocolHandler);
+        electron_1.session.defaultSession.protocol.handle(serveOptions.protocol, fileProtocolHandler);
     });
     return async (window, path) => {
         const pathname = path ? `/${path}` : '';

@@ -1,6 +1,7 @@
 import type { Cleanup } from '../contracts';
 
-const SLOT_SELECTOR = '[data-pulsesync-standard-slot]';
+const SLOT_ATTRIBUTE = 'data-pulsesync-standard-slot';
+const SLOT_SELECTOR = `[${SLOT_ATTRIBUTE}]`;
 const ANCHOR_ATTRIBUTE = 'data-pulsesync-native-tooltip';
 const DESCRIPTION_ATTRIBUTE = 'data-pulsesync-tooltip-description';
 const CHANGE_EVENT = 'pulsesync:native-controls-change';
@@ -17,7 +18,7 @@ let tooltip: NativeTooltipState | undefined;
 let tooltipOwner: symbol | undefined;
 
 export function getNativeTooltip() {
-    return tooltip;
+    return tooltip?.anchor.getRootNode() === document ? tooltip : undefined;
 }
 
 export function hideNativeTooltip() {
@@ -34,11 +35,18 @@ class NativeTooltipRenderer {
     private readonly ownerId = Symbol();
 
     show(anchor: Element, title: string, description?: string) {
+        if (
+            tooltipOwner === this.ownerId &&
+            tooltip?.anchor === anchor &&
+            tooltip.title === title &&
+            tooltip.description === description
+        ) {
+            return;
+        }
+
         tooltipOwner = this.ownerId;
         tooltip = { anchor, title, description };
         document.dispatchEvent(new Event(CHANGE_EVENT));
-
-        return true;
     }
 
     hide() {
@@ -52,32 +60,82 @@ class NativeTooltipRenderer {
     }
 }
 
+export function collectNativeMutationTargets(records: MutationRecord[], attribute: string, scopeAttribute?: string) {
+    const targets = new Set<Element>();
+    const roots = new Set<Element>();
+    let removed = false;
+
+    for (const record of records) {
+        if (record.type === 'attributes') {
+            const target = record.target as Element;
+
+            targets.add(target);
+
+            if (record.attributeName === scopeAttribute) {
+                roots.add(target);
+                removed = true;
+            }
+
+            continue;
+        }
+
+        for (const node of record.addedNodes) {
+            if (!(node instanceof Element) || node.getRootNode() !== document) {
+                continue;
+            }
+
+            if (node.hasAttribute(attribute)) {
+                targets.add(node);
+            }
+
+            if (node.firstElementChild) {
+                roots.add(node);
+            }
+        }
+
+        if (!removed) {
+            for (const node of record.removedNodes) {
+                if (node instanceof Element) {
+                    removed = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    for (const root of roots) {
+        let parent = root.parentElement;
+
+        while (parent && !roots.has(parent)) {
+            parent = parent.parentElement;
+        }
+
+        if (!parent && root.getRootNode() === document) {
+            root.querySelectorAll(`[${attribute}]`).forEach((target) => targets.add(target));
+        }
+    }
+
+    return { targets, removed };
+}
+
 function isInSlot(element: Element) {
     return Boolean(element.closest(SLOT_SELECTOR));
 }
 
-function migrateTitle(element: Element) {
-    if (!isInSlot(element)) {
-        return;
+type MigratedTitle = { title: string; slot: Element; label?: string };
+
+function releaseTitle(element: Element, state: MigratedTitle) {
+    if (element.getAttribute(ANCHOR_ATTRIBUTE) === state.title.trim()) {
+        element.removeAttribute(ANCHOR_ATTRIBUTE);
+
+        if (!element.hasAttribute('title')) {
+            element.setAttribute('title', state.title);
+        }
     }
 
-    const title = element.getAttribute('title')?.trim();
-
-    if (!title) {
-        return;
+    if (state.label && element.getAttribute('aria-label') === state.label) {
+        element.removeAttribute('aria-label');
     }
-
-    element.setAttribute(ANCHOR_ATTRIBUTE, title);
-    element.removeAttribute('title');
-
-    if (!element.hasAttribute('aria-label')) {
-        element.setAttribute('aria-label', title);
-    }
-}
-
-function migrateTitles(root: Element) {
-    migrateTitle(root);
-    root.querySelectorAll('[title]').forEach(migrateTitle);
 }
 
 function resolveAnchor(target: EventTarget | null) {
@@ -85,19 +143,65 @@ function resolveAnchor(target: EventTarget | null) {
         return null;
     }
 
-    const anchor = target.closest(`[${ANCHOR_ATTRIBUTE}]`);
-
-    return anchor;
+    return target.closest(`[${ANCHOR_ATTRIBUTE}]`);
 }
 
 export function enableNativeSlotTooltips(): Cleanup {
     const renderer = new NativeTooltipRenderer();
     let activeAnchor: Element | null = null;
+    const migrated = new Map<Element, MigratedTitle>();
     let openTimer = 0;
+    let closeTimer = 0;
+
+    const migrateTitle = (element: Element) => {
+        const previous = migrated.get(element);
+        const title = element.getAttribute('title');
+        const anchor = element.getAttribute(ANCHOR_ATTRIBUTE);
+
+        if (previous && (anchor !== previous.title.trim() || title?.trim() === '' || !isInSlot(element))) {
+            releaseTitle(element, previous);
+            migrated.delete(element);
+
+            return;
+        }
+
+        if (!title?.trim() || (anchor !== null && !previous)) {
+            return;
+        }
+
+        const slot = element.closest(SLOT_SELECTOR);
+
+        if (!slot) {
+            return;
+        }
+
+        const state: MigratedTitle = { title, slot };
+        const label = element.getAttribute('aria-label');
+
+        if (previous?.label && previous.label === label) {
+            element.removeAttribute('aria-label');
+        }
+
+        if (
+            !element.hasAttribute('aria-label') &&
+            !element.hasAttribute('aria-labelledby') &&
+            !element.textContent?.trim() &&
+            !element.querySelector('img[alt]:not([alt=""])')
+        ) {
+            state.label = title.trim();
+            element.setAttribute('aria-label', state.label);
+        }
+
+        migrated.set(element, state);
+        element.setAttribute(ANCHOR_ATTRIBUTE, title.trim());
+        element.removeAttribute('title');
+    };
 
     const clearTimer = () => {
         window.clearTimeout(openTimer);
+        window.clearTimeout(closeTimer);
         openTimer = 0;
+        closeTimer = 0;
     };
     const hide = (anchor?: Element | null) => {
         if (anchor && anchor !== activeAnchor) {
@@ -108,45 +212,71 @@ export function enableNativeSlotTooltips(): Cleanup {
         activeAnchor = null;
         renderer.hide();
     };
-    const show = (anchor: Element, immediate = false) => {
-        const title = anchor.getAttribute(ANCHOR_ATTRIBUTE)?.trim();
-        const description = anchor.getAttribute(DESCRIPTION_ATTRIBUTE)?.trim() || undefined;
+    const render = (anchor: Element) => {
+        openTimer = 0;
 
-        if (!title) {
+        if (activeAnchor !== anchor) {
             return;
         }
 
+        const title = anchor.getAttribute(ANCHOR_ATTRIBUTE)?.trim();
+
+        if (!title || anchor.getRootNode() !== document) {
+            hide();
+
+            return;
+        }
+
+        renderer.show(anchor, title, anchor.getAttribute(DESCRIPTION_ATTRIBUTE)?.trim() || undefined);
+    };
+    const show = (anchor: Element, immediate = false) => {
         clearTimer();
+
+        if (activeAnchor !== anchor && !immediate) {
+            renderer.hide();
+        }
+
         activeAnchor = anchor;
 
-        const render = () => {
-            if (activeAnchor === anchor && anchor.isConnected && !renderer.show(anchor, title, description)) {
-                console.warn('[PulseSync Runtime] Failed to render native tooltip component');
-            }
-        };
-
         if (immediate) {
-            render();
+            render(anchor);
         } else {
-            openTimer = window.setTimeout(render, 200);
+            openTimer = window.setTimeout(() => render(anchor), 200);
         }
     };
+    const inTooltip = (target: EventTarget | null) => {
+        const id = target instanceof Element ? target.closest('[role="tooltip"]')?.id : undefined;
 
+        return Boolean(id && activeAnchor?.getAttribute('aria-describedby')?.split(/\s+/).includes(id));
+    };
     const onPointerOver = (event: PointerEvent) => {
         const anchor = resolveAnchor(event.target);
 
         if (anchor && anchor !== activeAnchor) {
             show(anchor);
+        } else if (activeAnchor && (anchor === activeAnchor || inTooltip(event.target))) {
+            window.clearTimeout(closeTimer);
         }
     };
     const onPointerOut = (event: PointerEvent) => {
-        const anchor = resolveAnchor(event.target);
+        const anchor = activeAnchor;
 
-        if (!anchor || (event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget))) {
+        if (
+            !anchor ||
+            anchor.matches(':focus-within') ||
+            (resolveAnchor(event.target) !== anchor && !inTooltip(event.target)) ||
+            (event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget)) ||
+            inTooltip(event.relatedTarget)
+        ) {
             return;
         }
 
-        hide(anchor);
+        if (openTimer) {
+            hide(anchor);
+        } else {
+            window.clearTimeout(closeTimer);
+            closeTimer = window.setTimeout(() => hide(anchor), 120);
+        }
     };
     const onFocusIn = (event: FocusEvent) => {
         const anchor = resolveAnchor(event.target);
@@ -158,7 +288,11 @@ export function enableNativeSlotTooltips(): Cleanup {
     const onFocusOut = (event: FocusEvent) => {
         const anchor = resolveAnchor(event.target);
 
-        if (!anchor || (event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget))) {
+        if (
+            !anchor ||
+            anchor.matches(':hover') ||
+            (event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget))
+        ) {
             return;
         }
 
@@ -179,49 +313,59 @@ export function enableNativeSlotTooltips(): Cleanup {
         }
     };
     const onViewportChange = () => hide();
+    const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape' && activeAnchor) {
+            hide();
+        }
+    };
 
-    migrateTitles(document.body);
+    document.body.querySelectorAll(`${SLOT_SELECTOR}[title], ${SLOT_SELECTOR} [title]`).forEach(migrateTitle);
 
     const observer = new MutationObserver((records) => {
-        records.forEach((record) => {
-            if (record.type === 'attributes') {
-                const target = record.target as Element;
+        const { targets, removed } = collectNativeMutationTargets(records, 'title', SLOT_ATTRIBUTE);
 
-                migrateTitle(target);
+        if (removed) {
+            for (const [element, state] of migrated) {
+                if (
+                    element.getRootNode() !== document ||
+                    !state.slot.hasAttribute(SLOT_ATTRIBUTE) ||
+                    !state.slot.contains(element)
+                ) {
+                    const slot = element.getRootNode() === document && element.closest(SLOT_SELECTOR);
 
-                if (target === activeAnchor && record.attributeName !== 'title') {
-                    const current = getNativeTooltip();
-
-                    if (!target.hasAttribute(ANCHOR_ATTRIBUTE)) {
-                        hide(target);
-                    } else if (
-                        current &&
-                        (current.title !== target.getAttribute(ANCHOR_ATTRIBUTE)?.trim() ||
-                            current.description !== (target.getAttribute(DESCRIPTION_ATTRIBUTE)?.trim() || undefined))
-                    ) {
-                        show(target, true);
+                    if (slot) {
+                        state.slot = slot;
+                        continue;
                     }
+
+                    releaseTitle(element, state);
+                    migrated.delete(element);
                 }
             }
+        }
 
-            record.addedNodes.forEach((node) => {
-                if (node instanceof Element) {
-                    migrateTitles(node);
-                }
-            });
-        });
+        for (const target of targets) {
+            if (target.getRootNode() === document && (target.hasAttribute('title') || migrated.has(target))) {
+                migrateTitle(target);
+            }
+        }
 
-        if (activeAnchor && !activeAnchor.isConnected) {
-            hide();
+        if (activeAnchor) {
+            if (activeAnchor.getRootNode() !== document || !activeAnchor.getAttribute(ANCHOR_ATTRIBUTE)?.trim()) {
+                hide();
+            } else if (targets.has(activeAnchor) && getNativeTooltip()?.anchor === activeAnchor && !openTimer) {
+                render(activeAnchor);
+            }
         }
     });
 
     observer.observe(document.body, {
         attributes: true,
-        attributeFilter: ['title', ANCHOR_ATTRIBUTE, DESCRIPTION_ATTRIBUTE],
+        attributeFilter: ['title', ANCHOR_ATTRIBUTE, DESCRIPTION_ATTRIBUTE, SLOT_ATTRIBUTE],
         childList: true,
         subtree: true,
     });
+    document.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerover', onPointerOver);
     document.addEventListener('pointerout', onPointerOut);
     document.addEventListener('focusin', onFocusIn);
@@ -233,6 +377,7 @@ export function enableNativeSlotTooltips(): Cleanup {
 
     return () => {
         observer.disconnect();
+        document.removeEventListener('keydown', onKeyDown);
         document.removeEventListener('pointerover', onPointerOver);
         document.removeEventListener('pointerout', onPointerOut);
         document.removeEventListener('focusin', onFocusIn);
@@ -243,18 +388,12 @@ export function enableNativeSlotTooltips(): Cleanup {
         window.removeEventListener('resize', onViewportChange);
         clearTimer();
         renderer.dispose();
-        document.querySelectorAll(`[${ANCHOR_ATTRIBUTE}]`).forEach((element) => {
-            if (!isInSlot(element)) {
-                return;
-            }
+        activeAnchor = null;
 
-            const title = element.getAttribute(ANCHOR_ATTRIBUTE);
+        for (const [element, state] of migrated) {
+            releaseTitle(element, state);
+        }
 
-            if (title && !element.hasAttribute('title')) {
-                element.setAttribute('title', title);
-            }
-
-            element.removeAttribute(ANCHOR_ATTRIBUTE);
-        });
+        migrated.clear();
     };
 }

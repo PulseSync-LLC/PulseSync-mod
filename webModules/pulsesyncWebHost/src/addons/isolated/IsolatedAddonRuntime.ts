@@ -1,10 +1,18 @@
 import { copyResourceData } from '../../../../pulsesyncRuntime/src/features/resourceData'
-import { getPulseSyncApi, getPulseSyncClient } from '../../runtime/pulsesyncApi'
+import { clearAddonEffects, getPulseSyncApi, getPulseSyncClient } from '../../runtime/pulsesyncApi'
 import { scopeAddonCss } from './scopedStyle'
+import { setAddonSetting } from '../../runtime/addonResources'
 import { createStorageHandler } from '../../runtime/addonStorage'
-import { readAddonModSetting } from '../../runtime/addonModSettings'
+import {
+    MAX_MOD_SETTING_SUBSCRIPTIONS,
+    isPublicModSetting,
+    readAddonModSetting,
+    subscribeAddonModSetting,
+} from '../../runtime/addonModSettings'
 import type { WebHostAddonAsset } from '../contracts'
-import { ISOLATED_ADDON_SCOPED_API_METHOD_SET } from './apiPolicy'
+import { getAddonClientArgs } from '../../runtime/addonClientPolicy'
+import { runAddonCleanup } from '../../runtime/addonLifecycle'
+import { copyTransportProperties } from '../../runtime/transportProperties'
 import { createAddonDiagnosticConsole } from './addonDiagnostics'
 import {
     describeDiagnosticError,
@@ -25,11 +33,21 @@ type ApiRequest = {
     requestId: number
     method: string
     args: unknown[]
-    target?: 'storage' | 'resources' | 'modSettings'
+    target?: 'storage' | 'resources' | 'modSettings' | 'settings'
 }
 
 type RuntimeStatus = {
-    type: 'registered' | 'ready' | 'log' | 'error' | 'diagnostic' | 'diagnostic-ready'
+    type:
+        | 'registered'
+        | 'ready'
+        | 'disposed'
+        | 'log'
+        | 'error'
+        | 'diagnostic'
+        | 'diagnostic-ready'
+        | 'settings-action-result'
+    requestId?: string
+    ok?: boolean
     event?: DiagnosticEvent
     events?: DiagnosticEvent[]
     error?: DiagnosticError
@@ -47,6 +65,20 @@ export type IsolatedAddonFailure = {
 }
 
 const MAX_API_CALLS_PER_WINDOW = 300
+const MAX_LOCAL_READS_PER_SECOND = 240
+const LOCAL_CLIENT_READS = new Set([
+    'getPlayerSnapshot',
+    'getCurrentTrack',
+    'getProgress',
+    'getDuration',
+    'getVolume',
+    'getRepeatMode',
+    'isPlaying',
+    'isShuffle',
+    'getDisplayMaxFps',
+    'getPlatform',
+    'getRouteSnapshot',
+])
 const RUNTIME_FAILURE_WINDOW_MS = 10_000
 const RUNTIME_FAILURE_THRESHOLD = 3
 const API_RATE_WINDOW_MS = 10_000
@@ -61,6 +93,7 @@ const ISOLATED_SUBSCRIPTIONS = {
     'native-lyrics': { methodName: 'onNativeLyricsChange', eventType: 'native-lyrics-change' },
     'fullscreen-player': { methodName: 'onFullscreenPlayerChange', eventType: 'fullscreen-player-change' },
     'local-tracks': { methodName: 'onLocalTracksChange', eventType: 'local-tracks-change' },
+    subscription: { methodName: 'onSubscriptionChange', eventType: 'subscription-change' },
 } as const
 
 function toTransportValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
@@ -109,28 +142,7 @@ function toTransportValue(value: unknown, depth = 0, seen = new WeakSet<object>(
         }
     }
 
-    const result: Record<string, unknown> = {}
-    let entries: [string, unknown][] = []
-
-    try {
-        entries = Object.entries(value).slice(0, 500)
-    } catch {
-        return null
-    }
-
-    for (const [key, item] of entries) {
-        try {
-            const normalizedValue = toTransportValue(item, depth + 1, seen)
-
-            if (normalizedValue !== undefined) {
-                result[key] = normalizedValue
-            }
-        } catch {
-            // Ignore getters and proxies that cannot cross the isolated-world boundary.
-        }
-    }
-
-    return result
+    return copyTransportProperties(value, 500, item => toTransportValue(item, depth + 1, seen))
 }
 
 function parseEventDetail<T>(event: Event): T | null {
@@ -162,28 +174,39 @@ export class IsolatedAddonRuntime {
     private readonly subscriptionCleanups = new Map<string, () => void>()
     private currentSettings: unknown = {}
     private readonly resourceHooks = new Map<number, () => void>()
+    private readonly modalRequests = new Map<string, ApiRequest>()
     private readonly resourceCalls = new Map<
         number,
         { hookId: number; resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }
     >()
     private nextResourceCall = 0
+    private pendingSettingsAction?: { requestId: string; resolve: (ok: boolean) => void; timer: number }
     private readonly resourceLifetime = new AbortController()
     private destroyed = false
-    private apiCallWindowStartedAt = 0
-    private apiCallCount = 0
+    private executionCompleted = false
+    private isolatedDisposed = false
+    private readonly apiCalls = { startedAt: 0, count: 0 }
+    private readonly clientReads = { startedAt: 0, count: 0 }
+    private readonly storageReads = { startedAt: 0, count: 0 }
     private readonly registrationPromise: Promise<void>
     private resolveRegistration!: () => void
     private rejectRegistration!: (error: Error) => void
     private registrationSettled = false
     private ready = false
     private fatalReported = false
-    private runtimeFailureTimestamps: number[] = []
-    private readonly onFatalError?: (failure: IsolatedAddonFailure) => void
+    private readonly runtimeFailures = new Map<string, number>()
+    private readonly onFatalError: (failure: IsolatedAddonFailure) => void
+    private readonly onDisposed: () => void
 
-    constructor(addon: WebHostAddonAsset, onFatalError?: (failure: IsolatedAddonFailure) => void) {
+    constructor(
+        addon: WebHostAddonAsset,
+        onFatalError: (failure: IsolatedAddonFailure) => void,
+        onDisposed: () => void,
+    ) {
         this.addon = addon
         this.diagnostics = createAddonDiagnosticConsole(addon)
         this.onFatalError = onFatalError
+        this.onDisposed = onDisposed
         this.storage = createStorageHandler(addon.id, () => !this.destroyed)
         this.registrationPromise = new Promise((resolve, reject) => {
             this.resolveRegistration = resolve
@@ -205,6 +228,31 @@ export class IsolatedAddonRuntime {
         }
 
         document.dispatchEvent(new CustomEvent(this.eventName(kind), { detail: JSON.stringify(value) }))
+    }
+
+    async runSettingsAction(actionId: string, requestId: string): Promise<boolean> {
+        if (this.destroyed || !this.ready || this.pendingSettingsAction) {
+            return false
+        }
+
+        return new Promise(resolve => {
+            const timer = window.setTimeout(() => this.completeSettingsAction(requestId, false), 12_000)
+
+            this.pendingSettingsAction = { requestId, resolve, timer }
+            this.dispatch('event', { type: 'settings-action', actionId, requestId })
+        })
+    }
+
+    private completeSettingsAction(requestId: string | undefined, ok: boolean) {
+        const pending = this.pendingSettingsAction
+
+        if (!pending || pending.requestId !== requestId) {
+            return
+        }
+
+        this.pendingSettingsAction = undefined
+        window.clearTimeout(pending.timer)
+        pending.resolve(ok)
     }
 
     private getSettingsStore(): AddonSettingsStore | undefined {
@@ -314,17 +362,51 @@ export class IsolatedAddonRuntime {
         }
     }
 
-    private checkApiRateLimit() {
-        const now = Date.now()
+    private checkApiRateLimit(request: ApiRequest) {
+        const [id] = request.args
 
-        if (now - this.apiCallWindowStartedAt >= API_RATE_WINDOW_MS) {
-            this.apiCallWindowStartedAt = now
-            this.apiCallCount = 0
+        if (
+            request.target === 'resources' &&
+            request.method === 'unregisterHook' &&
+            request.args.length === 1 &&
+            typeof id === 'number' &&
+            this.resourceHooks.has(id)
+        ) {
+            return
         }
 
-        this.apiCallCount += 1
+        if (
+            request.target === undefined &&
+            request.method === 'closeModal' &&
+            request.args.length <= 2 &&
+            typeof id === 'string' &&
+            this.modalRequests.delete(id)
+        ) {
+            return
+        }
 
-        if (this.apiCallCount > MAX_API_CALLS_PER_WINDOW) {
+        const clientRead =
+            request.target === undefined && request.args.length === 0 && LOCAL_CLIENT_READS.has(request.method)
+        const storageRead =
+            request.target === 'storage' &&
+            request.method === 'get' &&
+            request.args.length === 1 &&
+            typeof request.args[0] === 'string' &&
+            request.args[0].length > 0
+        const localRead = clientRead || storageRead
+        const bucket = clientRead ? this.clientReads : storageRead ? this.storageReads : this.apiCalls
+        const windowMs = localRead ? 1000 : API_RATE_WINDOW_MS
+        const limit = localRead ? MAX_LOCAL_READS_PER_SECOND : MAX_API_CALLS_PER_WINDOW
+        const now = performance.now()
+
+        if (!bucket.count || now - bucket.startedAt >= windowMs) {
+            bucket.startedAt = now
+            bucket.count = 0
+        }
+
+        bucket.count += 1
+
+        if (bucket.count > limit) {
             throw diagnosticError(new Error('PulseSync addon API rate limit exceeded'), {
                 operation: 'api.rateLimit',
                 stage: 'validation',
@@ -339,42 +421,97 @@ export class IsolatedAddonRuntime {
         }
 
         const message = parseEventDetail<{ event?: unknown; active?: unknown }>(event)
+        const key = message?.event
 
-        if (typeof message?.event !== 'string' || !(message.event in ISOLATED_SUBSCRIPTIONS)) {
+        if (typeof key !== 'string' || typeof message?.active !== 'boolean') {
             return
         }
 
-        const eventName = message.event as keyof typeof ISOLATED_SUBSCRIPTIONS
-        const subscription = ISOLATED_SUBSCRIPTIONS[eventName]
+        const current = this.subscriptionCleanups.get(key)
+
+        if (current) {
+            if (!message.active) {
+                this.subscriptionCleanups.delete(key)
+                this.runCleanup(`${key} subscription`, current)
+            }
+
+            return
+        }
+
+        if (!message.active) {
+            return
+        }
+
+        if (isPublicModSetting(key)) {
+            const count = [...this.subscriptionCleanups.keys()].filter(name => name.startsWith('modSettings.')).length
+
+            if (count < MAX_MOD_SETTING_SUBSCRIPTIONS) {
+                this.subscribe(key, () =>
+                    subscribeAddonModSetting(
+                        key,
+                        value => this.dispatch('event', { type: key, value }),
+                        this.resourceLifetime.signal,
+                    ),
+                )
+            }
+
+            return
+        }
+
+        if (!Object.hasOwn(ISOLATED_SUBSCRIPTIONS, key)) {
+            return
+        }
+
+        const subscription = ISOLATED_SUBSCRIPTIONS[key as keyof typeof ISOLATED_SUBSCRIPTIONS]
         const api = getPulseSyncApi()
-
-        this.subscriptionCleanups.get(eventName)?.()
-        this.subscriptionCleanups.delete(eventName)
-
-        if (message.active !== true) {
-            return
-        }
-
         const subscribe = api?.[subscription.methodName]
 
         if (typeof subscribe !== 'function') {
             return
         }
 
-        const cleanup = Reflect.apply(subscribe, api, [
-            (value: unknown) =>
-                this.dispatch('event', {
-                    type: subscription.eventType,
-                    value:
-                        eventName === 'native-lyrics'
-                            ? copyResourceData(value, 4 * 1024 * 1024)
-                            : toTransportValue(value),
-                }),
-            ...(eventName === 'downloads' ? [this.addon.id] : []),
-        ])
+        this.subscribe(key, () =>
+            Reflect.apply(subscribe, api, [
+                (value: unknown) =>
+                    this.dispatch('event', {
+                        type: subscription.eventType,
+                        value:
+                            key === 'native-lyrics'
+                                ? copyResourceData(value, 4 * 1024 * 1024)
+                                : toTransportValue(value),
+                    }),
+                ...(key === 'downloads' ? [this.addon.id] : []),
+            ]),
+        )
+    }
 
-        if (typeof cleanup === 'function') {
-            this.subscriptionCleanups.set(eventName, cleanup as () => void)
+    private subscribe(key: string, register: () => unknown) {
+        let cleanup: (() => void) | undefined
+        const release = () => cleanup?.()
+
+        this.subscriptionCleanups.set(key, release)
+
+        try {
+            const result = register()
+
+            if (typeof result === 'function') {
+                cleanup = result as () => void
+
+                if (this.subscriptionCleanups.get(key) !== release) {
+                    this.runCleanup(`${key} subscription`, cleanup)
+                }
+            }
+        } catch (error) {
+            if (this.subscriptionCleanups.get(key) === release) {
+                this.subscriptionCleanups.delete(key)
+            }
+
+            this.diagnostics.record({
+                operation: `subscriptions.${key}`,
+                stage: 'host',
+                status: 'failed',
+                error: describeDiagnosticError(error, { operation: `subscriptions.${key}`, stage: 'host' }),
+            })
         }
     }
 
@@ -451,7 +588,8 @@ export class IsolatedAddonRuntime {
     }
 
     private removeResourceHook(hookId: number) {
-        this.resourceHooks.get(hookId)?.()
+        const cleanup = this.resourceHooks.get(hookId)
+
         this.resourceHooks.delete(hookId)
 
         for (const [callId, pending] of this.resourceCalls) {
@@ -462,12 +600,19 @@ export class IsolatedAddonRuntime {
                 pending.reject(new Error('Resource hook disposed'))
             }
         }
+
+        cleanup?.()
     }
 
     private handleResourceControl(method: string, args: unknown[]) {
-        if (method === 'read' || method === 'getLyrics') {
-            const api = getPulseSyncApi(),
-                handler = api?.[method === 'read' ? 'readResource' : 'getNativeLyrics']
+        if (method === 'read' || method === 'getLyrics' || method === 'getLyricsWithMetadata') {
+            const api = getPulseSyncApi()
+            const handler =
+                method === 'read'
+                    ? api?.readResource
+                    : method === 'getLyrics'
+                      ? api?.getNativeLyrics
+                      : api?.getNativeLyricsWithMetadata
 
             if (typeof handler !== 'function') {
                 throw new Error('Resource reads API is unavailable')
@@ -555,11 +700,11 @@ export class IsolatedAddonRuntime {
         }
 
         try {
-            this.checkApiRateLimit()
-
-            if (!Array.isArray(request.args)) {
-                throw new Error('PulseSync addon API arguments are invalid')
+            if (typeof request.method !== 'string' || !Array.isArray(request.args)) {
+                throw new Error('PulseSync addon API method or arguments are invalid')
             }
+
+            this.checkApiRateLimit(request)
 
             if (request.target === 'resources') {
                 stage = 'host'
@@ -581,6 +726,22 @@ export class IsolatedAddonRuntime {
                 return
             }
 
+            if (request.target === 'settings' && request.method === 'set') {
+                const [key, value] = request.args
+
+                if (
+                    typeof key !== 'string' ||
+                    (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+                ) {
+                    throw new TypeError('Invalid addon setting')
+                }
+
+                stage = 'host'
+                respond(await setAddonSetting(this.addon.id, key, value, this.resourceLifetime.signal))
+
+                return
+            }
+
             if (request.target === 'modSettings' && request.method === 'get') {
                 stage = 'host'
                 respond(await readAddonModSetting(request.args[0]))
@@ -593,10 +754,7 @@ export class IsolatedAddonRuntime {
             }
 
             const api = getPulseSyncClient()
-            const method =
-                typeof request.method === 'string' && api
-                    ? Object.getOwnPropertyDescriptor(api, request.method)?.value
-                    : undefined
+            const method = api && Object.getOwnPropertyDescriptor(api, request.method)?.value
 
             if (typeof method !== 'function') {
                 throw diagnosticError(new Error(`PulseSync addon API method is unavailable: ${request.method}`), {
@@ -606,78 +764,28 @@ export class IsolatedAddonRuntime {
                 })
             }
 
-            let args =
-                request.method === 'showToast'
-                    ? [request.args[0], request.args[1], this.addon.id]
-                    : ISOLATED_ADDON_SCOPED_API_METHOD_SET.has(request.method)
-                      ? [...request.args, this.addon.id]
-                      : request.args
+            const args = getAddonClientArgs(request.method, request.args, this.addon.id)
 
-            if (request.method === 'setNativeLyricsTimings') {
-                args = [copyResourceData(request.args[0], 4 * 1024 * 1024), this.addon.id]
-            }
-
-            if (request.method === 'clearNativeLyricsTimings') {
-                args = [this.addon.id]
-            }
-
-            if (request.method === 'setLibraryOverrides') {
-                args = [request.args[0], this.addon.id]
-            }
-
-            if (request.method === 'removeLibraryOverride') {
-                args = [request.args[0], request.args[1], this.addon.id]
-            }
-
-            if (request.method === 'clearLibraryOverrides') {
-                args = [this.addon.id]
-            }
-
-            if (request.method === 'setMetadataOverrides') {
-                args = [request.args[0], this.addon.id]
-            }
-
-            if (request.method === 'removeMetadataOverride') {
-                args = [request.args[0], request.args[1], this.addon.id]
-            }
-
-            if (request.method === 'clearMetadataOverrides') {
-                args = [this.addon.id]
-            }
-
-            if (request.method === 'startTrackDownloads') {
-                args = [request.args[0], request.args[1] ?? {}, this.addon.id]
-            }
-
-            if (request.method === 'getTrackDownload' || request.method === 'cancelTrackDownload') {
-                args = [request.args[0], this.addon.id]
-            }
-
-            if (request.method === 'clearTrackDownloads') {
-                args = [this.addon.id]
-            }
-
-            if (request.method === 'showNotification') {
-                args = [request.args[0], request.args[1], request.args[2], this.addon.id]
-            }
-
-            if (request.method === 'showModal') {
-                args = [request.args[0], request.args[1], this.addon.id, request.args[3]]
-            }
-
-            if (request.method === 'showFormModal') {
-                args = [request.args[0], this.addon.id, request.args[2]]
-            }
-
-            if (request.method === 'closeModal') {
-                args = [request.args[0], this.addon.id]
+            if (request.method === 'setNativeLyricsTimings' || request.method === 'setNativeLyricsOverride') {
+                args[0] = copyResourceData(args[0], 4 * 1024 * 1024)
             }
 
             stage = 'host'
 
-            const value = await Reflect.apply(method, api, args)
+            const modalId =
+                request.method === 'showModal' ? args[3] : request.method === 'showFormModal' ? args[2] : undefined
 
-            respond(value)
+            if (typeof modalId === 'string' && /^[a-f0-9-]{36}$/i.test(modalId) && !this.modalRequests.has(modalId)) {
+                this.modalRequests.set(modalId, request)
+            }
+
+            try {
+                respond(await Reflect.apply(method, api, args))
+            } finally {
+                if (typeof modalId === 'string' && this.modalRequests.get(modalId) === request) {
+                    this.modalRequests.delete(modalId)
+                }
+            }
         } catch (error) {
             const details = describeDiagnosticError(error, {
                 operation,
@@ -697,27 +805,40 @@ export class IsolatedAddonRuntime {
     }
 
     private reportRuntimeFailure(failure: IsolatedAddonFailure) {
-        if (this.destroyed || this.fatalReported || !this.onFatalError) {
+        if (this.destroyed || this.fatalReported) {
             return
         }
 
         if (failure.category === 'addon-execution-failed' && this.ready) {
             const now = Date.now()
 
-            this.runtimeFailureTimestamps = this.runtimeFailureTimestamps.filter(
-                timestamp => now - timestamp <= RUNTIME_FAILURE_WINDOW_MS,
-            )
-            this.runtimeFailureTimestamps.push(now)
+            for (const [key, timestamp] of this.runtimeFailures) {
+                if (now - timestamp > RUNTIME_FAILURE_WINDOW_MS) {
+                    this.runtimeFailures.delete(key)
+                }
+            }
 
-            if (this.runtimeFailureTimestamps.length < RUNTIME_FAILURE_THRESHOLD) {
+            const location = failure.stack?.split('\n').find(line => /^\s*at /.test(line))
+            const key = JSON.stringify([failure.message, location])
+
+            if (this.runtimeFailures.has(key)) {
                 return
             }
+
+            this.runtimeFailures.set(key, now)
+            console.warn(`[PulseSync WebHost] ${this.addon.id}: ${failure.message}`, failure.stack ?? '')
+
+            if (this.runtimeFailures.size < RUNTIME_FAILURE_THRESHOLD) {
+                return
+            }
+
+            failure = { ...failure, category: 'addon-runtime-failed' }
         }
 
         this.fatalReported = true
         queueMicrotask(() => {
             if (!this.destroyed) {
-                this.onFatalError?.(failure)
+                this.onFatalError(failure)
             }
         })
     }
@@ -726,6 +847,22 @@ export class IsolatedAddonRuntime {
         const status = parseEventDetail<RuntimeStatus>(event)
 
         if (!status) {
+            return
+        }
+
+        if (status.type === 'disposed') {
+            this.isolatedDisposed = true
+
+            if (this.executionCompleted && !this.destroyed) {
+                this.onDisposed()
+            }
+
+            return
+        }
+
+        if (status.type === 'settings-action-result') {
+            this.completeSettingsAction(status.requestId, status.ok === true)
+
             return
         }
 
@@ -820,13 +957,22 @@ export class IsolatedAddonRuntime {
         this.diagnostics.record({ operation: 'runtime.start', stage: 'lifecycle', status: 'started' })
 
         try {
-            await this.startRuntime()
+            const started = await this.startRuntime()
+
             this.diagnostics.record({
                 operation: 'runtime.start',
                 stage: 'lifecycle',
-                status: this.destroyed ? 'cancelled' : 'completed',
+                status: this.destroyed || started === false ? 'cancelled' : 'completed',
             })
+
+            return started
         } catch (error) {
+            if (this.destroyed) {
+                this.diagnostics.record({ operation: 'runtime.start', stage: 'lifecycle', status: 'cancelled' })
+
+                return
+            }
+
             const context = {
                 operation: 'runtime.start',
                 stage: 'lifecycle' as const,
@@ -844,7 +990,7 @@ export class IsolatedAddonRuntime {
         }
     }
 
-    private async startRuntime() {
+    private async startRuntime(): Promise<void | false> {
         if (this.destroyed) {
             throw new Error('PulseSync isolated addon runtime was destroyed')
         }
@@ -872,7 +1018,16 @@ export class IsolatedAddonRuntime {
         this.subscribeDiagnosticSettings()
 
         try {
-            await executeIsolatedAddon(this.addon.id, this.channelToken, clientMethods)
+            const result = await executeIsolatedAddon(this.addon.id, this.channelToken, clientMethods, {
+                fingerprint: this.addon.fingerprint ?? '',
+                directoryName: this.addon.directoryName,
+            })
+
+            if (result === null || this.isolatedDisposed) {
+                return false
+            }
+
+            this.executionCompleted = true
         } finally {
             // The isolated world may start listening only after destroy() sent its first dispose event.
             if (this.destroyed) {
@@ -918,21 +1073,17 @@ export class IsolatedAddonRuntime {
     private readonly handleSubscriptionBound = (event: Event) => this.handleSubscription(event)
     private readonly handleStatusBound = (event: Event) => this.handleStatus(event)
 
-    private runCleanup(resource: string, cleanup: () => unknown) {
-        const reportError = (error: unknown) => {
-            this.diagnostics.record({
-                operation: `cleanup.${resource}`,
-                stage: 'lifecycle',
-                status: 'failed',
-                error: describeDiagnosticError(error, { operation: `cleanup.${resource}`, stage: 'lifecycle' }),
-            })
-        }
+    private readonly reportCleanupError = (resource: string, error: unknown) => {
+        this.diagnostics.record({
+            operation: `cleanup.${resource}`,
+            stage: 'lifecycle',
+            status: 'failed',
+            error: describeDiagnosticError(error, { operation: `cleanup.${resource}`, stage: 'lifecycle' }),
+        })
+    }
 
-        try {
-            void Promise.resolve(cleanup()).catch(reportError)
-        } catch (error) {
-            reportError(error)
-        }
+    private runCleanup(resource: string, cleanup: () => unknown) {
+        runAddonCleanup(cleanup, error => this.reportCleanupError(resource, error))
     }
 
     destroy() {
@@ -941,6 +1092,8 @@ export class IsolatedAddonRuntime {
         }
 
         this.destroyed = true
+        this.modalRequests.clear()
+        this.completeSettingsAction(this.pendingSettingsAction?.requestId, false)
         this.diagnostics.record({ operation: 'runtime.destroy', stage: 'lifecycle', status: 'started' })
         this.resourceLifetime.abort()
 
@@ -954,20 +1107,16 @@ export class IsolatedAddonRuntime {
         document.removeEventListener(this.eventName('resource-result'), this.handleResourceResult)
 
         for (const hookId of this.resourceHooks.keys()) {
-            this.removeResourceHook(hookId)
+            this.runCleanup('resource hook', () => this.removeResourceHook(hookId))
         }
 
-        this.runCleanup('library overrides', () => {
-            const api = getPulseSyncApi(),
-                clear = api?.clearLibraryOverrides
-
-            if (typeof clear === 'function') {
-                Reflect.apply(clear, api, [this.addon.id])
-            }
-        })
         document.removeEventListener(this.eventName('request'), this.handleApiRequestBound)
         document.removeEventListener(this.eventName('subscription'), this.handleSubscriptionBound)
-        this.runCleanup('isolated runtime', () => this.dispatch('dispose', {}))
+
+        if (!this.isolatedDisposed) {
+            this.runCleanup('isolated runtime', () => this.dispatch('dispose', {}))
+        }
+
         document.removeEventListener(this.eventName('status'), this.handleStatusBound)
 
         const diagnosticSettingsCleanup = this.diagnosticSettingsCleanup
@@ -994,54 +1143,7 @@ export class IsolatedAddonRuntime {
             this.runCleanup(`${event} subscription`, cleanup)
         }
 
-        this.runCleanup('native lyrics', () => {
-            const api = getPulseSyncApi(),
-                clear = api?.clearNativeLyricsTimings
-
-            if (typeof clear === 'function') {
-                Reflect.apply(clear, api, [this.addon.id])
-            }
-        })
-        this.runCleanup('metadata overrides', () => {
-            const api = getPulseSyncApi()
-            const clear = api?.clearMetadataOverrides
-
-            if (typeof clear === 'function') {
-                return Reflect.apply(clear, api, [this.addon.id])
-            }
-        })
-        this.runCleanup('downloads', () => {
-            const api = getPulseSyncApi()
-            const clear = api?.clearTrackDownloads
-
-            if (typeof clear === 'function') {
-                Reflect.apply(clear, api, [this.addon.id])
-            }
-        })
-        this.runCleanup('track replacements', () => {
-            const api = getPulseSyncApi()
-            const clearTrackReplacements = api?.clearTrackReplacements
-
-            if (typeof clearTrackReplacements === 'function') {
-                return Reflect.apply(clearTrackReplacements, api, [this.addon.id])
-            }
-        })
-        this.runCleanup('notifications', () => {
-            const api = getPulseSyncApi()
-            const clear = api?.clearAddonNotifications
-
-            if (typeof clear === 'function') {
-                return Reflect.apply(clear, api, [this.addon.id])
-            }
-        })
-        this.runCleanup('modals', () => {
-            const api = getPulseSyncApi()
-            const clear = api?.clearAddonModals
-
-            if (typeof clear === 'function') {
-                return Reflect.apply(clear, api, [this.addon.id])
-            }
-        })
+        clearAddonEffects(this.addon.id, this.reportCleanupError)
 
         const style = this.style
 

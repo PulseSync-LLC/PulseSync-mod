@@ -49,9 +49,18 @@ async function findRelease(tag) {
     }
 }
 
+async function releaseStatuses(ref, tag) {
+    const saved = [];
+    for (let page = 1; ; page++) {
+        const statuses = await github(`commits/${ref}/statuses?per_page=100&page=${page}`);
+        saved.push(...statuses.filter(({ context }) => context.startsWith(`pulsesync/${tag}/`)));
+        if (statuses.length < 100) return saved;
+    }
+}
+
 async function inspect(ref, tag) {
-    if (!/^[a-f0-9]{40}$/.test(ref) || !/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error('Invalid spoof reference.');
-    const [release, { statuses }] = await Promise.all([findRelease(tag), github(`commits/${ref}/status?per_page=100`)]);
+    if (!/^[a-f0-9]{40}$/.test(ref) || !/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error('Invalid release reference.');
+    const [release, statuses] = await Promise.all([findRelease(tag), releaseStatuses(ref, tag)]);
     if (release && (release.prerelease || release.tag_name !== tag)) throw new Error(`Unexpected release for ${tag}`);
     return { release, plan: planRelease(ref, tag, release, statuses) };
 }
@@ -61,11 +70,12 @@ async function record(ref, tag, stage, hash) {
 }
 
 async function restoreDraft(core, release) {
-    const dir = await fs.mkdtemp(path.join(core.constants.TEMP_DIR, 'spoof-'));
+    const dir = await fs.mkdtemp(path.join(core.constants.TEMP_DIR, 'release-'));
     const asar = path.join(dir, 'app.asar');
-    for (const name of ['app.asar', 'app.asar.zst', 'app.asar.unpacked.zip']) {
+    for (const name of assetNames) {
         await fs.writeFile(path.join(dir, name), await downloadAsset(release, name));
     }
+    await require('./windowsNative.js').verifyWindowsPackage(asar);
     await core.runtime.deps.sevenZip.unpack(`${asar}.unpacked.zip`, `${asar}.unpacked`);
     await core.releaseUtils.validateReleaseUnpacked(asar);
     return asar;
@@ -81,12 +91,20 @@ async function resumeRelease(core, ref, tag, { inspectState = inspect, checkpoin
     let payload;
     if (plan.build) {
         payload = await utils.prepareReleasePayload({});
-        if (payload.version !== version || payload.ymVersion !== patchNote.ymVersion) throw new Error('Spoof build version mismatch.');
+        if (payload.version !== version || payload.ymVersion !== patchNote.ymVersion) throw new Error('Release build version mismatch.');
         const prepared = await utils.prepareGitHubRelease(version, payload.dest, payload.patchNote, { draft: release, preserveZip: true });
         if (!prepared?.release?.draft) throw new Error('Expected a staged draft.');
         release = (await inspectState(ref, tag)).release;
-        if (!release?.draft || release.id !== prepared.release.id) throw new Error('Spoof draft changed while uploading.');
+        if (!release?.draft || release.id !== prepared.release.id) throw new Error('Release draft changed while uploading.');
         const hash = fingerprint(ref, tag, release);
+        if (core.runtime?.env.githubActions) {
+            for (const name of assetNames) {
+                const file = path.join(path.dirname(payload.dest), name);
+                if (digest(await fs.readFile(file)) !== release.assets.find((asset) => asset.name === name).digest) {
+                    throw new Error(`Staged draft differs from the verified build: ${name}`);
+                }
+            }
+        }
         await checkpoint(ref, tag, 'artifacts', hash);
         plan = { upload: true, publish: true, notify: true, hash };
     }
@@ -102,9 +120,11 @@ async function resumeRelease(core, ref, tag, { inspectState = inspect, checkpoin
         await checkpoint(ref, tag, 'backend', plan.hash);
     }
     if (plan.publish) {
+        // A retry after backend success still publishes the existing draft to users.
+        if (!plan.upload && core.runtime?.env.githubActions) await restore(core, release);
         const [owner, repo] = process.env.GITHUB_REPOSITORY.split('/');
         const published = await utils.publishGitHubRelease({ owner, repo, release, version, tagName: tag, body: patchNote.toGitHub() });
-        if (!published || published.draft || fingerprint(ref, tag, published) !== plan.hash) throw new Error('Spoof publication verification failed.');
+        if (!published || published.draft || fingerprint(ref, tag, published) !== plan.hash) throw new Error('Release publication verification failed.');
     }
     if (plan.notify) {
         await utils.sendPatchNoteToDiscord(patchNote);
@@ -113,14 +133,28 @@ async function resumeRelease(core, ref, tag, { inspectState = inspect, checkpoin
 }
 
 async function main() {
-    const { SPOOF_REF: ref, RELEASE_TAG: tag } = process.env;
+    const { RELEASE_REF: ref, RELEASE_TAG: tag } = process.env;
+    const { plan } = await inspect(ref, tag);
+    const complete = !plan.build && !plan.notify;
     if (process.argv.includes('--inspect')) {
-        const { plan } = await inspect(ref, tag);
-        await fs.appendFile(process.env.GITHUB_OUTPUT, `build=${plan.build}\nupload=${plan.build || Boolean(plan.upload)}\n`);
+        await fs.appendFile(process.env.GITHUB_OUTPUT, `build=${plan.build}\nupload=${plan.build || Boolean(plan.upload)}\ncomplete=${complete}\n`);
+        const tasks = ['build', 'upload', 'publish', 'notify'].filter((stage) => plan.build || plan[stage]);
+        await fs.appendFile(process.env.GITHUB_STEP_SUMMARY, `### ${tag} · \`${ref}\`\n\n${complete ? 'Already published.' : tasks.join(' → ')}\n`);
         return;
     }
+    if (complete) return;
     const core = await require('../core.js').createToolsetCore();
     await resumeRelease(core, ref, tag);
+    const result = await inspect(ref, tag);
+    if (result.plan.build || result.plan.notify || result.release?.draft || result.plan.legacy) throw new Error('Release checkpoints incomplete.');
+    const sizes = assetNames.map((name) => {
+        const asset = result.release.assets.find((entry) => entry.name === name);
+        return `- ${name} — ${(asset.size / 1024 ** 2).toFixed(2)} MiB`;
+    });
+    await fs.appendFile(
+        process.env.GITHUB_STEP_SUMMARY,
+        [`### ${tag} · Яндекс Музыка ${require('../../src/package.json').version}`, '', 'Артефакты, backend и Discord подтверждены.', '', ...sizes, ''].join('\n'),
+    );
 }
 
 if (require.main === module)
@@ -129,4 +163,4 @@ if (require.main === module)
         process.exitCode = 1;
     });
 
-module.exports = { inspect, planRelease, fingerprint, resumeRelease };
+module.exports = { inspect, planRelease, fingerprint, resumeRelease, releaseStatuses };

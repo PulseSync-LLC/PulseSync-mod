@@ -1,3 +1,7 @@
+const { randomUUID } = require('node:crypto');
+const { pipeline } = require('node:stream/promises');
+const { createZstdCompress, constants } = require('node:zlib');
+
 function createZstdUtils(runtime) {
     const { fs, fsp, path } = runtime.deps;
 
@@ -6,43 +10,27 @@ function createZstdUtils(runtime) {
     }
 
     async function compressZstdToFile(sourcePath, outputPath) {
-        const { ZstdCodec } = require('zstd-codec');
-        const sourceBuffer = await fsp.readFile(sourcePath);
-
-        const compressedBuffer = await new Promise((resolve, reject) => {
-            try {
-                ZstdCodec.run((zstd) => {
-                    try {
-                        const input = new Uint8Array(sourceBuffer.buffer, sourceBuffer.byteOffset, sourceBuffer.byteLength);
-                        const level = 3;
-                        const simpleLimitBytes = 10 * 1024 * 1024;
-
-                        if (input.byteLength <= simpleLimitBytes) {
-                            const simple = new zstd.Simple();
-                            resolve(Buffer.from(simple.compress(input, level)));
-                            return;
-                        }
-
-                        const streaming = new zstd.Streaming();
-                        const chunkSize = 2 * 1024 * 1024;
-                        const chunks = [];
-
-                        for (let index = 0; index < input.byteLength; index += chunkSize) {
-                            chunks.push(input.subarray(index, Math.min(index + chunkSize, input.byteLength)));
-                        }
-
-                        resolve(Buffer.from(streaming.compressChunks(chunks, input.byteLength, level)));
-                    } catch (error) {
-                        reject(error);
-                    }
-                });
-            } catch (error) {
-                reject(error);
-            }
-        });
+        if (typeof createZstdCompress !== 'function') {
+            throw new Error('Zstandard compression requires Node.js 22.15.0 or later in the 22.x series, or Node.js 24 or later.');
+        }
 
         await fsp.mkdir(path.dirname(outputPath), { recursive: true });
-        await fsp.writeFile(outputPath, compressedBuffer);
+        const temporaryPath = `${outputPath}.${randomUUID()}.tmp`;
+        const compressor = createZstdCompress({
+            params: { [constants.ZSTD_c_compressionLevel]: 3 },
+            chunkSize: 256 * 1024,
+        });
+        try {
+            await pipeline(
+                fs.createReadStream(sourcePath, { highWaterMark: 1024 * 1024 }),
+                compressor,
+                fs.createWriteStream(temporaryPath, { flags: 'wx', highWaterMark: 256 * 1024 }),
+            );
+            await fsp.rename(temporaryPath, outputPath);
+        } catch (error) {
+            await fsp.rm(temporaryPath, { force: true });
+            throw error;
+        }
         return outputPath;
     }
 

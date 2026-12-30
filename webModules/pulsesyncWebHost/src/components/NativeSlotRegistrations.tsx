@@ -1,7 +1,20 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef } from 'react'
 
 const ACTIVATE_EVENT = 'pulsesync:native-slot-activate'
 const CHANGE_EVENT = 'pulsesync:native-slot-change'
+const pendingChanges = new Set<string>()
+
+function notifySlotChange(slotName: string) {
+    if (pendingChanges.has(slotName)) {
+        return
+    }
+
+    pendingChanges.add(slotName)
+    queueMicrotask(() => {
+        pendingChanges.delete(slotName)
+        document.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: slotName }))
+    })
+}
 
 export type NativeSlotRegistration = {
     readonly id: string
@@ -12,6 +25,7 @@ export type NativeSlotRegistration = {
 
 type NativeSlotRegistrationElementProps = {
     addonId: string
+    index: number
     item: NativeSlotRegistration
     slotName: string
 }
@@ -30,34 +44,32 @@ function parseActivationDetail(event: Event) {
     }
 }
 
-function NativeSlotRegistrationElement({ addonId, item, slotName }: NativeSlotRegistrationElementProps) {
+function NativeSlotRegistrationElement({ addonId, index, item, slotName }: NativeSlotRegistrationElementProps) {
     const registrationRef = useRef<HTMLSpanElement>(null)
+    const activate = useEffectEvent((event: Event) => item.onActivate?.(parseActivationDetail(event)))
+    const interactive = Boolean(item.onActivate)
+    const payload = JSON.stringify(item.payload)
+    const position = item.position ?? 'end'
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const registration = registrationRef.current
 
-        if (!registration) {
+        if (!registration || !interactive) {
             return
         }
 
-        if (!item.onActivate) {
-            return
-        }
-
-        const onActivate = (event: Event) => item.onActivate?.(parseActivationDetail(event))
+        const onActivate = (event: Event) => activate(event)
 
         registration.addEventListener(ACTIVATE_EVENT, onActivate)
 
         return () => registration.removeEventListener(ACTIVATE_EVENT, onActivate)
-    }, [item])
+    }, [interactive])
 
     useLayoutEffect(() => {
-        const notify = () => document.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: slotName }))
+        notifySlotChange(slotName)
 
-        notify()
-
-        return () => queueMicrotask(notify)
-    }, [item, slotName])
+        return () => notifySlotChange(slotName)
+    }, [addonId, index, item.id, payload, position, slotName])
 
     return (
         <span
@@ -66,8 +78,8 @@ function NativeSlotRegistrationElement({ addonId, item, slotName }: NativeSlotRe
             data-pulsesync-native-slot={slotName}
             data-pulsesync-addon-id={addonId}
             data-pulsesync-native-slot-item-id={item.id}
-            data-pulsesync-native-slot-payload={JSON.stringify(item.payload)}
-            data-pulsesync-native-slot-position={item.position ?? 'end'}
+            data-pulsesync-native-slot-payload={payload}
+            data-pulsesync-native-slot-position={position}
         />
     )
 }
@@ -81,7 +93,7 @@ export function NativeSlotRegistrations({
     items: readonly NativeSlotRegistration[]
     slotName: string
 }) {
-    return items.map(item => (
-        <NativeSlotRegistrationElement key={item.id} addonId={addonId} item={item} slotName={slotName} />
+    return items.map((item, index) => (
+        <NativeSlotRegistrationElement key={item.id} addonId={addonId} index={index} item={item} slotName={slotName} />
     ))
 }

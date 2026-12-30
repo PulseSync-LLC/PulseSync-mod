@@ -1,4 +1,4 @@
-import { mountTargetKey } from '../mountTargets'
+import { createMountScheduler, getMountAttributeFilter, mountTargetKey } from '../mountTargets'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { installNativeSlotTooltips } from '../runtime/pulsesyncApi'
@@ -24,7 +24,11 @@ type PortalTargets = ReadonlyMap<string, readonly Element[]>
 function resolvePortalTargets(addons: ReadonlyMap<string, RegisteredAddon>): PortalTargets {
     const targets = new Map<string, readonly Element[]>()
 
-    addons.forEach(({ definition, generation }) => {
+    addons.forEach(({ definition, generation, pending }) => {
+        if (pending) {
+            return
+        }
+
         Object.entries(definition.slots ?? {}).forEach(([name, component]) => {
             if (component) {
                 const element = resolveSlot(name)
@@ -63,16 +67,17 @@ function samePortalTargets(previous: PortalTargets, current: PortalTargets) {
 }
 
 export function PulseSyncWebHost() {
-    useSyncExternalStore(subscribeRegistry, getRegistryRevision, getRegistryRevision)
+    const registryRevision = useSyncExternalStore(subscribeRegistry, getRegistryRevision, getRegistryRevision)
 
     const [, setDomRevision] = useState(0)
     const addons = getRegisteredAddons()
     const portalTargets = resolvePortalTargets(addons)
     const hasPortals = portalTargets.size > 0
     const committedTargets = useRef(portalTargets)
+    const trackMenu = [...addons.values()].some(addon => !addon.pending && addon.definition.slots?.trackContextMenuItem)
 
     useEffect(() => installNativeSlotTooltips(), [])
-    useEffect(() => installTrackContextMenuTracking(), [])
+    useEffect(() => (trackMenu ? installTrackContextMenuTracking() : undefined), [trackMenu])
 
     useLayoutEffect(() => {
         committedTargets.current = portalTargets
@@ -83,7 +88,6 @@ export function PulseSyncWebHost() {
             return
         }
 
-        let animationFrame = 0
         const checkTargets = () => {
             const targets = resolvePortalTargets(getRegisteredAddons())
 
@@ -91,6 +95,7 @@ export function PulseSyncWebHost() {
                 setDomRevision(revision => revision + 1)
             }
         }
+        const scheduler = createMountScheduler(checkTargets)
         const observer = new MutationObserver(records => {
             if (
                 records.every(
@@ -100,24 +105,26 @@ export function PulseSyncWebHost() {
                 return
             }
 
-            if (animationFrame) {
-                return
-            }
-
-            animationFrame = requestAnimationFrame(() => {
-                animationFrame = 0
-                checkTargets()
-            })
+            scheduler.schedule()
         })
 
-        observer.observe(document.body, { childList: true, subtree: true, attributes: true })
+        const mounts = [...getRegisteredAddons().values()].flatMap(({ definition, pending }) =>
+            pending ? [] : (definition.mounts ?? []),
+        )
+
+        observer.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: getMountAttributeFilter(mounts),
+        })
         checkTargets()
 
         return () => {
-            cancelAnimationFrame(animationFrame)
+            scheduler.cancel()
             observer.disconnect()
         }
-    }, [hasPortals])
+    }, [hasPortals, registryRevision])
 
     const content: ReactNode[] = []
 
@@ -125,6 +132,10 @@ export function PulseSyncWebHost() {
         content.push(
             <AddonModals key={`${addonId}:modals:${addon.generation}`} modals={addon.api.modals} addonId={addonId} />,
         )
+
+        if (addon.pending) {
+            return
+        }
 
         const AddonComponent = addon.definition.component
 

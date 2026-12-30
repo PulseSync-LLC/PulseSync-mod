@@ -1,5 +1,25 @@
 import type { PulseSyncPlayer } from '../contracts';
 
+function runPlayerCall(callback: (player: PulseSyncPlayer) => unknown, player: PulseSyncPlayer) {
+    const result = callback(player);
+
+    if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        void Promise.resolve(result).catch((error) => console.error('[PulseSync] Player command failed', error));
+    }
+}
+
+export function flushPlayerCalls(player: PulseSyncPlayer) {
+    const pending = window.pulsesyncApi?._pendingCalls.splice(0) ?? [];
+
+    for (const callback of pending) {
+        try {
+            runPlayerCall(callback, player);
+        } catch (error) {
+            console.error('[PulseSync] Player command failed', error);
+        }
+    }
+}
+
 export function callWithPlayer(callback: (player: PulseSyncPlayer) => void) {
     const api = window.pulsesyncApi;
 
@@ -8,7 +28,7 @@ export function callWithPlayer(callback: (player: PulseSyncPlayer) => void) {
     }
 
     if (api.playerInstance) {
-        callback(api.playerInstance);
+        runPlayerCall(callback, api.playerInstance);
 
         return;
     }

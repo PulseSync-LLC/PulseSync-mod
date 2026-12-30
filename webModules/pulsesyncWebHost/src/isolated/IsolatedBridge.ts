@@ -1,5 +1,10 @@
 import type { PulseSyncResourceReadTarget } from '../../../pulsesyncRuntime/src/features/resourceReads'
 import type { DownloadOperation } from '../../../shared/downloads'
+import {
+    notifySubscriptionListeners,
+    type PulseSyncSubscription,
+    type SubscriptionListener,
+} from '../../../shared/subscription'
 import type {
     PulseSyncResourceHooks,
     PulseSyncResourceTarget,
@@ -9,10 +14,13 @@ import { copyResourceData } from '../../../pulsesyncRuntime/src/features/resourc
 import type { PulseSyncAddonApi, PulseSyncApi, PulseSyncWebHostClient } from '../contracts'
 import type { PulseSyncPlayerSnapshot, PulseSyncQueueSnapshot, PulseSyncRouteSnapshot } from '@pulsesync/yamusic-types'
 import type { NativeLyricsSnapshot, FullscreenPlayerSnapshot, LocalTracksChange } from '@pulsesync/yamusic-types'
+import { MAX_MOD_SETTING_SUBSCRIPTIONS, isPublicModSetting, type ModSettingValue } from '../runtime/addonModSettings'
 import { createAddonAssets, createAddonIdentity, createAddonNamespaces } from '../runtime/addonResources'
 import { createAddonNet } from '../runtime/addonNet'
-import { createAddonLifecycle } from '../runtime/addonLifecycle'
+import { createAddonLifecycle, runAddonCleanup } from '../runtime/addonLifecycle'
+import { canCallAddonClient } from '../runtime/addonClientPolicy'
 import { createAddonStorage } from '../runtime/addonStorage'
+import { copyTransportProperties } from '../runtime/transportProperties'
 import {
     AddonDiagnostics,
     diagnosticError,
@@ -20,7 +28,7 @@ import {
     diagnosticFailureStatus,
     type DiagnosticEvent,
 } from '../runtime/addonDiagnostics'
-import type { ApiResponse, IsolatedEventKind, IsolatedInit, IsolatedLogLevel } from './contracts'
+import type { ApiResponse, IsolatedEventKind, IsolatedInit, IsolatedLogLevel, IsolatedWindow } from './contracts'
 
 type PendingCall = {
     resolve: (value: unknown) => void
@@ -106,29 +114,7 @@ function toSerializableValue(value: unknown, depth = 0, seen = new WeakSet<objec
         return value.slice(0, 100).map(item => toSerializableValue(item, depth + 1, seen))
     }
 
-    let entries: [string, unknown][]
-
-    try {
-        entries = Object.entries(value).slice(0, 100)
-    } catch {
-        return String(value)
-    }
-
-    const result: Record<string, unknown> = {}
-
-    for (const [key, item] of entries) {
-        try {
-            const normalized = toSerializableValue(item, depth + 1, seen)
-
-            if (normalized !== undefined) {
-                result[key] = normalized
-            }
-        } catch {
-            // Ignore getters and proxies that cannot be serialized.
-        }
-    }
-
-    return result
+    return copyTransportProperties(value, 100, item => toSerializableValue(item, depth + 1, seen))
 }
 
 // Validate before JSON transport so functions, getters and undefined cannot silently disappear.
@@ -186,6 +172,9 @@ export class IsolatedBridge {
     private readonly diagnosticQueue: DiagnosticEvent[] = []
     private diagnosticTimer = 0
     private readonly lifetime = new AbortController()
+    private readonly modSettingListeners = new Map<string, Set<(value: ModSettingValue | undefined) => void>>()
+    private readonly settingsActions = new Map<string, () => void | Promise<void>>()
+    private runningAction?: { handler: () => void | Promise<void>; requestId: string }
     private readonly settingsListeners = new Set<(value: Record<string, unknown>) => void>()
     private readonly currentTrackListeners = new Set<(track: Record<string, unknown> | null) => void>()
     private readonly pageEntityListeners = new Set<(snapshot: Record<string, unknown>) => void>()
@@ -196,7 +185,7 @@ export class IsolatedBridge {
     private readonly nativeLyricsListeners = new Set<(snapshot: NativeLyricsSnapshot) => void>()
     private readonly fullscreenPlayerListeners = new Set<(snapshot: FullscreenPlayerSnapshot) => void>()
     private readonly localTracksListeners = new Set<(change: LocalTracksChange) => void>()
-    private readonly observedListeners = new WeakMap<object, WeakMap<object, unknown>>()
+    private readonly subscriptionListeners = new Set<SubscriptionListener>()
     private currentSettings: Record<string, unknown>
     private nextRequestId = 0
     private started = false
@@ -207,26 +196,90 @@ export class IsolatedBridge {
         this.diagnostics = new AddonDiagnostics(init.addon.id, event => this.queueDiagnostic(event))
         this.clientMethods = new Set(init.clientMethods)
         this.currentSettings = toSettings(init.initialSettings)
+        this.addonApi = this.createActivationApi(this.lifetime.signal)
+        this.pulsesyncApi = this.addonApi.client as PulseSyncApi & PulseSyncWebHostClient
+    }
+
+    createActivationApi(signal: AbortSignal): PulseSyncAddonApi {
+        const init = this.init
+        const lifecycle = createAddonLifecycle(signal)
+        const call = (method: string, args: unknown[], target: 'settings' | 'modSettings' | 'storage' | 'resources') =>
+            signal.aborted ? Promise.reject(signal.reason) : this.callRequest(method, args, target)
+        const subscribe = <T>(event: string, listeners: Set<(value: T) => void>, listener: (value: T) => void) => {
+            signal.throwIfAborted()
+
+            return lifecycle.onCleanup(this.subscribeEvent(event, listeners, listener))
+        }
 
         const identity = createAddonIdentity(init.addon)
 
-        const settingsStore = this.diagnostics.instrument(
+        const settings = this.diagnostics.instrument(
             {
                 getCurrent: () => this.currentSettings,
+                set: (key: string, value: string | number | boolean) =>
+                    call('set', [key, value], 'settings') as Promise<boolean>,
+                onAction: (id: string, handler: () => void | Promise<void>) => {
+                    signal.throwIfAborted()
+
+                    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id) || typeof handler !== 'function') {
+                        throw new TypeError('Invalid addon settings action handler')
+                    }
+
+                    if (this.settingsActions.has(id)) {
+                        throw new Error(`Addon settings action already registered: ${id}`)
+                    }
+
+                    const registration = () => handler()
+
+                    this.settingsActions.set(id, registration)
+
+                    return lifecycle.onCleanup(() => {
+                        if (this.settingsActions.get(id) === registration) {
+                            this.settingsActions.delete(id)
+                        }
+
+                        if (this.runningAction?.handler === registration) {
+                            this.finishSettingsAction(this.runningAction.requestId, false)
+                        }
+                    })
+                },
                 onChange: (listener: (value: Record<string, unknown>) => void) => {
+                    signal.throwIfAborted()
+
                     if (typeof listener !== 'function') {
                         return () => {}
                     }
 
-                    this.settingsListeners.add(listener)
+                    const registration = (value: Record<string, unknown>) => listener(value)
 
-                    return () => this.settingsListeners.delete(listener)
+                    this.settingsListeners.add(registration)
+
+                    return lifecycle.onCleanup(() => this.settingsListeners.delete(registration))
                 },
             },
             'settings',
         )
 
-        this.pulsesyncApi = Object.freeze(
+        const secrets = (window as IsolatedWindow).__PULSESYNC_ADDON_SECRETS__
+        const capability = init.secretCapability
+        const settingsStore = Object.freeze({
+            ...settings,
+            ...(secrets && capability
+                ? {
+                      getSecret: async (key: string) => {
+                          signal.throwIfAborted()
+
+                          const value = await secrets.read(capability, key)
+
+                          signal.throwIfAborted()
+
+                          return value
+                      },
+                  }
+                : {}),
+        })
+
+        const client = Object.freeze(
             new Proxy(Object.create(null) as PulseSyncApi & PulseSyncWebHostClient, {
                 get: (_target, property) => {
                     if (property === 'getSettings') {
@@ -241,54 +294,62 @@ export class IsolatedBridge {
 
                     if (property === 'onCurrentTrackChange') {
                         return (listener: (track: Record<string, unknown> | null) => void) =>
-                            this.subscribeCurrentTrack(listener)
+                            subscribe('current-track', this.currentTrackListeners, listener)
                     }
 
                     if (property === 'onPageEntityChange') {
                         return (listener: (snapshot: Record<string, unknown>) => void) =>
-                            this.subscribeEvent('page-entity', this.pageEntityListeners, listener)
+                            subscribe('page-entity', this.pageEntityListeners, listener)
                     }
 
                     if (property === 'onPlayerSnapshotChange') {
                         return (listener: (snapshot: PulseSyncPlayerSnapshot) => void) =>
-                            this.subscribeEvent('player-snapshot', this.playerSnapshotListeners, listener)
+                            subscribe('player-snapshot', this.playerSnapshotListeners, listener)
                     }
 
                     if (property === 'onTrackDownloadProgress') {
                         return (listener: (operation: DownloadOperation) => void) =>
-                            this.subscribeEvent('downloads', this.downloadListeners, listener)
+                            subscribe('downloads', this.downloadListeners, listener)
                     }
 
                     if (property === 'onQueueChange') {
                         return (listener: (snapshot: PulseSyncQueueSnapshot) => void) =>
-                            this.subscribeEvent('queue', this.queueListeners, listener)
+                            subscribe('queue', this.queueListeners, listener)
                     }
 
                     if (property === 'onRouteChange') {
                         return (listener: (snapshot: PulseSyncRouteSnapshot) => void) =>
-                            this.subscribeEvent('route', this.routeListeners, listener)
+                            subscribe('route', this.routeListeners, listener)
                     }
 
                     if (property === 'onNativeLyricsChange') {
                         return (listener: (snapshot: NativeLyricsSnapshot) => void) =>
-                            this.subscribeEvent('native-lyrics', this.nativeLyricsListeners, listener)
+                            subscribe('native-lyrics', this.nativeLyricsListeners, listener)
                     }
 
                     if (property === 'onFullscreenPlayerChange') {
                         return (listener: (snapshot: FullscreenPlayerSnapshot) => void) =>
-                            this.subscribeEvent('fullscreen-player', this.fullscreenPlayerListeners, listener)
+                            subscribe('fullscreen-player', this.fullscreenPlayerListeners, listener)
                     }
 
                     if (property === 'onLocalTracksChange') {
                         return (listener: (change: LocalTracksChange) => void) =>
-                            this.subscribeEvent('local-tracks', this.localTracksListeners, listener)
+                            subscribe('local-tracks', this.localTracksListeners, listener)
+                    }
+
+                    if (property === 'onSubscriptionChange' && this.clientMethods.has(property)) {
+                        return (listener: SubscriptionListener) =>
+                            subscribe('subscription', this.subscriptionListeners, listener)
                     }
 
                     if (property === 'then' || typeof property !== 'string' || !this.clientMethods.has(property)) {
                         return undefined
                     }
 
-                    return (...args: unknown[]) => this.callApi(property, args)
+                    return (...args: unknown[]) =>
+                        canCallAddonClient(signal, property)
+                            ? this.callApi(property, args)
+                            : Promise.reject(signal.reason)
                 },
                 has: (_target, property) =>
                     property === 'getSettings' ||
@@ -305,40 +366,73 @@ export class IsolatedBridge {
             }),
         )
 
-        const namespaces = createAddonNamespaces(this.pulsesyncApi, undefined, this.lifetime.signal, this.diagnostics)
+        const namespaces = createAddonNamespaces(client, undefined, signal, this.diagnostics)
 
-        this.addonApi = Object.freeze({
+        return Object.freeze({
             addonId: init.addon.id,
             addon: identity,
             resources: this.diagnostics.instrument(
                 {
                     read: (target: PulseSyncResourceReadTarget, request: PulseSyncResourceRequest) =>
-                        this.callRequest(
-                            'read',
-                            [copyResourceData(target), copyResourceData(request, 64 * 1024)],
-                            'resources',
-                        ),
+                        call('read', [copyResourceData(target), copyResourceData(request, 64 * 1024)], 'resources'),
                     getLyrics: (trackId: string, format: 'LRC' | 'TEXT' = 'LRC') =>
-                        this.callRequest('getLyrics', [trackId, format], 'resources') as Promise<string | null>,
-                    registerHook: (target: PulseSyncResourceTarget, hooks: PulseSyncResourceHooks) =>
-                        this.registerResourceHook(target, hooks),
+                        call('getLyrics', [trackId, format], 'resources') as Promise<string | null>,
+                    getLyricsWithMetadata: (trackId: string, format: 'LRC' | 'TEXT' = 'LRC') =>
+                        call('getLyricsWithMetadata', [trackId, format], 'resources') as ReturnType<
+                            PulseSyncAddonApi['resources']['getLyricsWithMetadata']
+                        >,
+                    registerHook: async (target: PulseSyncResourceTarget, hooks: PulseSyncResourceHooks) => {
+                        signal.throwIfAborted()
+
+                        const cleanup = lifecycle.onCleanup(await this.registerResourceHook(target, hooks))
+
+                        signal.throwIfAborted()
+
+                        return cleanup
+                    },
                 },
                 'resources',
             ),
-            client: this.pulsesyncApi,
-            pulsesyncApi: this.pulsesyncApi,
+            client,
+            pulsesyncApi: client,
             ...namespaces,
-            ...this.diagnostics.instrument(createAddonLifecycle(this.lifetime.signal), 'lifecycle', 'lifecycle'),
+            ...this.diagnostics.instrument(lifecycle, 'lifecycle', 'lifecycle'),
             settings: settingsStore,
             modSettings: Object.freeze({
+                onChange: (key: string, listener: (value: ModSettingValue | undefined) => void) => {
+                    signal.throwIfAborted()
+
+                    if (!isPublicModSetting(key) || typeof listener !== 'function') {
+                        return () => {}
+                    }
+
+                    let listeners = this.modSettingListeners.get(key)
+
+                    if (!listeners) {
+                        if (this.modSettingListeners.size >= MAX_MOD_SETTING_SUBSCRIPTIONS) {
+                            throw new RangeError('Too many mod setting subscriptions')
+                        }
+
+                        listeners = new Set()
+                        this.modSettingListeners.set(key, listeners)
+                    }
+
+                    const unsubscribe = this.subscribeEvent(key, listeners, listener)
+
+                    return lifecycle.onCleanup(() => {
+                        unsubscribe()
+
+                        if (!listeners.size && this.modSettingListeners.get(key) === listeners) {
+                            this.modSettingListeners.delete(key)
+                        }
+                    })
+                },
                 get: (key: string) =>
-                    this.callRequest('get', [key], 'modSettings') as ReturnType<
-                        PulseSyncAddonApi['modSettings']['get']
-                    >,
+                    call('get', [key], 'modSettings') as ReturnType<PulseSyncAddonApi['modSettings']['get']>,
             }),
-            assets: this.diagnostics.instrument(createAddonAssets(init.addon.id, this.lifetime.signal), 'assets'),
-            net: this.diagnostics.instrument(createAddonNet(this.lifetime.signal), 'net'),
-            storage: createAddonStorage((method, args) => this.callRequest(method, args, 'storage')),
+            assets: this.diagnostics.instrument(createAddonAssets(init.addon.id, signal), 'assets'),
+            net: this.diagnostics.instrument(createAddonNet(signal), 'net'),
+            storage: createAddonStorage((method, args) => call(method, args, 'storage')),
             logger: Object.freeze({
                 info: (...args: unknown[]) => this.log('info', args),
                 warn: (...args: unknown[]) => this.log('warn', args),
@@ -376,6 +470,10 @@ export class IsolatedBridge {
         this.dispatch('status', { type: 'ready' })
     }
 
+    reportDisposed() {
+        this.dispatch('status', { type: 'disposed' })
+    }
+
     reportError(category: string, error: unknown) {
         const context = {
             operation: category,
@@ -403,7 +501,7 @@ export class IsolatedBridge {
     }
 
     log(level: IsolatedLogLevel, args: unknown[]) {
-        this.dispatch('status', { type: 'log', level, args: args.map(arg => toSerializableValue(arg)) })
+        this.dispatch('status', { type: 'log', level, args: args.slice(0, 20).map(arg => toSerializableValue(arg)) })
     }
 
     private dispatch(kind: 'request' | 'subscription' | 'status' | 'resource-result', value: unknown) {
@@ -582,14 +680,12 @@ export class IsolatedBridge {
     }
 
     private callApi(method: string, args: unknown[]) {
-        if (
-            method === 'setMetadataOverrides' ||
-            method === 'setLibraryOverrides' ||
-            method === 'setNativeLyricsTimings'
-        ) {
+        const isLyricsWrite = method === 'setNativeLyricsTimings' || method === 'setNativeLyricsOverride'
+
+        if (method === 'setMetadataOverrides' || method === 'setLibraryOverrides' || isLyricsWrite) {
             try {
-                if (method === 'setLibraryOverrides' || method === 'setNativeLyricsTimings') {
-                    copyResourceData(args[0], method === 'setNativeLyricsTimings' ? 4 * 1024 * 1024 : undefined)
+                if (method === 'setLibraryOverrides' || isLyricsWrite) {
+                    copyResourceData(args[0], isLyricsWrite ? 4 * 1024 * 1024 : undefined)
                 } else {
                     assertMetadataSerializable(args[0])
                 }
@@ -616,7 +712,11 @@ export class IsolatedBridge {
         return this.callRequest(method, args)
     }
 
-    private callRequest(method: string, args: unknown[], target?: 'storage' | 'resources' | 'modSettings') {
+    private callRequest(
+        method: string,
+        args: unknown[],
+        target?: 'storage' | 'resources' | 'modSettings' | 'settings',
+    ) {
         if (this.disposed) {
             return Promise.reject(
                 diagnosticError(new Error('PulseSync isolated addon disposed'), {
@@ -630,7 +730,13 @@ export class IsolatedBridge {
         }
 
         const requestId = (this.nextRequestId += 1)
-        const span = this.diagnostics.begin(`${target ?? 'client'}.${method}`, 'transport', args, undefined, requestId)
+        const span = this.diagnostics.begin(
+            `${target ?? 'client'}.${method}`,
+            'transport',
+            target === 'settings' ? args.slice(0, 1) : args,
+            undefined,
+            requestId,
+        )
 
         return new Promise<unknown>((resolve, reject) => {
             const timeout =
@@ -664,10 +770,6 @@ export class IsolatedBridge {
         })
     }
 
-    private subscribeCurrentTrack(listener: (track: Record<string, unknown> | null) => void) {
-        return this.subscribeEvent('current-track', this.currentTrackListeners, listener)
-    }
-
     private subscribeEvent<T>(event: string, listeners: Set<(value: T) => void>, listener: (value: T) => void) {
         if (typeof listener !== 'function' || this.disposed) {
             return () => {}
@@ -676,24 +778,15 @@ export class IsolatedBridge {
         const shouldSubscribe = listeners.size === 0
 
         const span = this.diagnostics.begin(`subscriptions.${event}`, 'sdk')
-        let wrappers = this.observedListeners.get(listeners)
+        const observed = (value: T) =>
+            this.diagnostics.invoke(
+                `subscriptions.${event}.callback`,
+                'callback',
+                () => listener(value),
+                undefined,
+                span.operationId,
+            )
 
-        if (!wrappers) {
-            wrappers = new WeakMap()
-            this.observedListeners.set(listeners, wrappers)
-        }
-
-        const observed = (wrappers.get(listener) ??
-            ((value: T) =>
-                this.diagnostics.invoke(
-                    `subscriptions.${event}.callback`,
-                    'callback',
-                    () => listener(value),
-                    undefined,
-                    span.operationId,
-                ))) as (value: T) => void
-
-        wrappers.set(listener, observed)
         listeners.add(observed)
         span.finish('completed')
 
@@ -778,6 +871,26 @@ export class IsolatedBridge {
         }
     }
 
+    private notify<T>(listeners: ReadonlySet<(value: T) => void>, value: T) {
+        const report = (error: unknown) => this.reportError('addon-execution-failed', error)
+
+        for (const listener of [...listeners]) {
+            if (!listeners.has(listener)) {
+                continue
+            }
+
+            try {
+                const result: unknown = listener(value)
+
+                if (result !== undefined) {
+                    void Promise.resolve(result).catch(report)
+                }
+            } catch (error) {
+                report(error)
+            }
+        }
+    }
+
     private readonly handleSettings = (event: Event) => {
         const message = parseEventDetail<{ value?: unknown }>(event)
 
@@ -786,13 +899,74 @@ export class IsolatedBridge {
         }
 
         this.currentSettings = toSettings(message.value)
-        this.settingsListeners.forEach(listener => listener(this.currentSettings))
+        this.notify(this.settingsListeners, this.currentSettings)
+    }
+
+    private finishSettingsAction(requestId: string, ok: boolean) {
+        this.runningAction = undefined
+
+        if (!this.disposed) {
+            this.dispatch('status', { type: 'settings-action-result', requestId, ok })
+        }
+    }
+
+    private async handleSettingsAction(actionId: string, requestId: string) {
+        const handler = this.settingsActions.get(actionId)
+
+        if (!handler || this.runningAction) {
+            this.dispatch('status', { type: 'settings-action-result', requestId, ok: false })
+
+            return
+        }
+
+        const action = { handler, requestId }
+
+        this.runningAction = action
+
+        let ok = false
+
+        try {
+            await handler()
+            ok = true
+        } catch (error) {
+            this.log('warn', ['Addon settings action failed', actionId, error])
+        } finally {
+            if (this.runningAction === action) {
+                this.finishSettingsAction(requestId, ok)
+            }
+        }
     }
 
     private readonly handleEvent = (event: Event) => {
-        const message = parseEventDetail<{ type?: unknown; value?: unknown }>(event)
+        const message = parseEventDetail<{ type?: unknown; value?: unknown; actionId?: unknown; requestId?: unknown }>(
+            event,
+        )
 
         if (!message) {
+            return
+        }
+
+        if (
+            message.type === 'settings-action' &&
+            typeof message.actionId === 'string' &&
+            typeof message.requestId === 'string'
+        ) {
+            void this.handleSettingsAction(message.actionId, message.requestId)
+
+            return
+        }
+
+        if (typeof message.type === 'string' && message.type.startsWith('modSettings.')) {
+            const { value } = message
+
+            if (value == null || typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
+                const listeners = this.modSettingListeners.get(message.type)
+
+                if (listeners) {
+                    this.notify(listeners, value)
+                }
+            }
+
             return
         }
 
@@ -800,45 +974,62 @@ export class IsolatedBridge {
             const track =
                 message.value && typeof message.value === 'object' ? (message.value as Record<string, unknown>) : null
 
-            this.currentTrackListeners.forEach(listener => listener(track))
+            this.notify(this.currentTrackListeners, track)
         }
 
         if (message.type === 'page-entity-change' && message.value && typeof message.value === 'object') {
             const snapshot = message.value as Record<string, unknown>
 
-            this.pageEntityListeners.forEach(listener => listener(snapshot))
+            this.notify(this.pageEntityListeners, snapshot)
         }
 
         if (message.type === 'player-snapshot-change' && message.value && typeof message.value === 'object') {
-            this.playerSnapshotListeners.forEach(listener => listener(message.value as PulseSyncPlayerSnapshot))
+            this.notify(this.playerSnapshotListeners, message.value as PulseSyncPlayerSnapshot)
         }
 
         if (message.type === 'download-progress' && message.value && typeof message.value === 'object') {
-            this.downloadListeners.forEach(listener => listener(message.value as DownloadOperation))
+            this.notify(this.downloadListeners, message.value as DownloadOperation)
         }
 
         if (message.type === 'queue-change' && message.value && typeof message.value === 'object') {
-            this.queueListeners.forEach(listener => listener(message.value as PulseSyncQueueSnapshot))
+            this.notify(this.queueListeners, message.value as PulseSyncQueueSnapshot)
         }
 
         if (message.type === 'route-change' && message.value && typeof message.value === 'object') {
-            this.routeListeners.forEach(listener => listener(message.value as PulseSyncRouteSnapshot))
+            this.notify(this.routeListeners, message.value as PulseSyncRouteSnapshot)
         }
 
         if (message.type === 'native-lyrics-change' && message.value && typeof message.value === 'object') {
-            this.nativeLyricsListeners.forEach(listener => listener(message.value as NativeLyricsSnapshot))
+            this.notify(this.nativeLyricsListeners, message.value as NativeLyricsSnapshot)
         }
 
         if (message.type === 'fullscreen-player-change' && message.value && typeof message.value === 'object') {
-            this.fullscreenPlayerListeners.forEach(listener => listener(message.value as FullscreenPlayerSnapshot))
+            this.notify(this.fullscreenPlayerListeners, message.value as FullscreenPlayerSnapshot)
         }
 
         if (message.type === 'local-tracks-change' && message.value && typeof message.value === 'object') {
-            this.localTracksListeners.forEach(listener => listener(message.value as LocalTracksChange))
+            this.notify(this.localTracksListeners, message.value as LocalTracksChange)
+        }
+
+        if (message.type === 'subscription-change' && typeof message.value === 'object') {
+            notifySubscriptionListeners(
+                this.subscriptionListeners,
+                message.value as PulseSyncSubscription | null,
+                error => this.log('error', ['Subscription listener failed', error]),
+            )
         }
     }
 
     private readonly handleWindowError = (event: ErrorEvent) => {
+        // Chromium also delivers page-wide observer notifications to unrelated isolated worlds.
+        if (
+            event.error == null &&
+            (event.message === 'ResizeObserver loop completed with undelivered notifications.' ||
+                event.message === 'ResizeObserver loop limit exceeded')
+        ) {
+            return
+        }
+
         this.reportError('addon-execution-failed', event.error ?? new Error(event.message))
     }
 
@@ -857,6 +1048,14 @@ export class IsolatedBridge {
 
         this.disposed = true
         this.lifetime.abort(new DOMException('Addon disabled', 'AbortError'))
+
+        const secrets = (window as IsolatedWindow).__PULSESYNC_ADDON_SECRETS__
+
+        const capability = this.init.secretCapability
+
+        if (capability) {
+            runAddonCleanup(() => secrets?.dispose(capability))
+        }
 
         if (this.started) {
             document.removeEventListener(this.eventName('resource-cancel'), this.handleResourceCancel)
@@ -885,7 +1084,10 @@ export class IsolatedBridge {
         this.pendingCalls.clear()
         this.resourceHooks.clear()
         this.activeResourceCalls.clear()
+        this.modSettingListeners.forEach(listeners => listeners.clear())
+        this.modSettingListeners.clear()
         this.settingsListeners.clear()
+        this.settingsActions.clear()
         this.currentTrackListeners.clear()
         this.pageEntityListeners.clear()
         this.playerSnapshotListeners.clear()
@@ -895,6 +1097,7 @@ export class IsolatedBridge {
         this.nativeLyricsListeners.clear()
         this.fullscreenPlayerListeners.clear()
         this.localTracksListeners.clear()
+        this.subscriptionListeners.clear()
         this.flushDiagnostics()
     }
 }

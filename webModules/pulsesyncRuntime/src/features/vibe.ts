@@ -27,7 +27,7 @@ export function playVibeBySeeds(params: VibeParams = {}) {
 
         const from = params.from || player.state?.currentContext?.value?.contextData?.from || 'external';
 
-        player.playContext({
+        return player.playContext({
             contextData: {
                 type: 'vibe',
                 meta: { id: nextSeeds.join(',') },

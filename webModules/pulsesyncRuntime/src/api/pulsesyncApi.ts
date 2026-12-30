@@ -1,5 +1,15 @@
-import { setLibraryOverrides, removeLibraryOverride, clearLibraryOverrides } from '../features/libraryOverrides';
-import { registerNativeResourceResolver, readResource, getNativeLyrics } from '../features/resourceReads';
+import {
+    setLibraryOverrides,
+    removeLibraryOverride,
+    clearLibraryOverrides,
+    hasLibraryAlbum,
+} from '../features/libraryOverrides';
+import {
+    registerNativeResourceResolver,
+    readResource,
+    getNativeLyrics,
+    getNativeLyricsWithMetadata,
+} from '../features/resourceReads';
 import {
     executeResourceCall,
     registerResourceHook,
@@ -12,7 +22,7 @@ import {
     clearMetadataOverrides,
     applyMetadataResponse,
 } from '../features/metadataOverrides';
-import { registerNativeMetadataModel } from '../features/metadataLive';
+import { registerNativeMetadataModel, releasePlayerMetadata } from '../features/metadataLive';
 import { registerNativeMetadataRoot } from '../features/libraryLive';
 import { registerNativeLocalTracks, listLocalTracks, onLocalTracksChange } from '../features/localTracks';
 import { navigate } from '../features/navigation';
@@ -21,6 +31,8 @@ import {
     onNativeLyricsChange,
     setNativeLyricsTimings,
     clearNativeLyricsTimings,
+    setNativeLyricsOverride,
+    clearNativeLyricsOverride,
 } from '../features/nativeLyrics';
 import {
     getFullscreenPlayerSnapshot,
@@ -38,13 +50,16 @@ import {
     clearTrackDownloads,
 } from '../features/downloads';
 import type { DownloadsClient } from '../../../shared/downloads';
-import type { PulseSyncApi as PublicPulseSyncApi, PulseSyncToastOptions } from '@pulsesync/yamusic-types';
-import type { AddonSettings, PulseSyncApi, PulseSyncPlayer, RuntimeServices } from '../contracts';
+import { notifySubscriptionListeners, type SubscriptionListener } from '../../../shared/subscription';
+import type { PulseSyncToastOptions } from '@pulsesync/yamusic-types';
+import type { AddonSettings, PulseSyncApi, PulseSyncClient, PulseSyncPlayer, RuntimeServices } from '../contracts';
 import { clamp, cloneValue, createEntityId, getPlayerInstance, normalizeAddonId } from '../core/values';
-import { callWithPlayer, tryStoreMethod } from '../features/player';
+import { callWithPlayer, flushPlayerCalls, tryStoreMethod } from '../features/player';
+import { wouldPauseOnToggle } from '../features/playerMethods';
 import { enableNativeSlotTooltips } from '../features/nativeUi';
 import { injectNativeSlotItems } from '../features/nativeSlots';
 import { createNativeControlsRenderer } from '../features/nativeControls';
+import { getListeningRoomPanel, subscribeListeningRoomPanel } from '../features/listening/roomPanel';
 import {
     clearAddonNotifications,
     registerNativeNotifications,
@@ -74,6 +89,8 @@ import {
     removeTrackReplacement,
     setTrackReplacement,
     setTrackReplacements,
+    subscribePlayer,
+    updatePlayerBindings,
 } from '../features/addonCapabilities';
 
 function getCurrentEntity() {
@@ -135,12 +152,23 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         return window.pulsesyncApi;
     }
 
-    const client: PublicPulseSyncApi & DownloadsClient & { navigate: typeof navigate } = {
+    const subscriptionListeners = new Set<SubscriptionListener>();
+    let currentPlayer: PulseSyncPlayer | null = null;
+    let unsubscribeSubscription: (() => void) | undefined;
+
+    const client: PulseSyncClient &
+        DownloadsClient & {
+            navigate: typeof navigate;
+            setNativeLyricsOverride: typeof setNativeLyricsOverride;
+            clearNativeLyricsOverride: typeof clearNativeLyricsOverride;
+        } = {
         navigate,
         getNativeLyricsSnapshot,
         onNativeLyricsChange,
         setNativeLyricsTimings,
         clearNativeLyricsTimings,
+        setNativeLyricsOverride,
+        clearNativeLyricsOverride,
         getFullscreenPlayerSnapshot,
         onFullscreenPlayerChange,
         openFullscreenPlayer,
@@ -171,10 +199,21 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         togglePlayPause: () => callWithPlayer((player) => player.togglePause?.()),
         next: () => callWithPlayer((player) => player.moveForward?.()),
         previous: () => callWithPlayer((player) => player.moveBackward?.()),
-        setRepeatMode: (mode: unknown) => callWithPlayer((player) => player.setRepeatMode?.(mode)),
+        setRepeatMode: (mode: unknown) =>
+            callWithPlayer((player) => player.setRepeatMode?.(mode === 'all' ? 'context' : mode)),
         toggleShuffle: () => callWithPlayer((player) => player.toggleShuffle?.()),
-        setVolume: (volume: number) => callWithPlayer((player) => player.setExponentVolume?.(clamp(volume, 0, 100))),
-        setProgress: (progress: number) => callWithPlayer((player) => player.setProgress?.(Math.max(progress, 0))),
+        setVolume(volume: number) {
+            if (Number.isFinite(volume)) {
+                const normalized = clamp(volume > 1 ? volume / 100 : volume, 0, 1);
+
+                callWithPlayer((player) => player.setExponentVolume?.(normalized));
+            }
+        },
+        setProgress(progress: number) {
+            if (Number.isFinite(progress)) {
+                callWithPlayer((player) => player.setProgress?.(Math.max(progress, 0)));
+            }
+        },
         async reloadPlayer(trackId?: string) {
             const state = getPlayerInstance()?.state;
             const entity = state?.queueState?.currentEntity?.value?.entity;
@@ -194,22 +233,26 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
             return true;
         },
         playTrackById(trackId: unknown, options: Record<string, any> = {}) {
+            if (trackId == null || !String(trackId).trim()) {
+                return;
+            }
+
             callWithPlayer((player) => {
-                const entityId = createEntityId(trackId, options.albumId);
-                const queue = player.state?.queueState?.entityList?.value ?? [];
-                const currentId = player.state?.queueState?.currentEntity?.value?.entity?.entityData?.meta?.id;
+                const entityId = String(createEntityId(trackId, options.albumId));
+                const queue = player.state?.queueState;
+                const matches = (item: any) => {
+                    const meta = item?.entity?.entityData?.meta ?? item?.entity?.data?.meta;
 
-                if (currentId === entityId) {
-                    player.setProgress?.(0);
+                    return meta?.id != null && String(meta.id) === entityId;
+                };
 
-                    if (player.state?.playerState?.status?.value !== 'playing') {
-                        player.togglePause?.();
-                    }
+                if (matches(queue?.currentEntity?.value)) {
+                    const seek = player.setProgress?.(0);
 
-                    return;
+                    return wouldPauseOnToggle(player) ? seek : Promise.all([seek, player.togglePause?.()]);
                 }
 
-                const trackIndex = queue.findIndex((item: any) => item?.entity?.entityData?.meta?.id === entityId);
+                const trackIndex = queue?.entityList?.value?.findIndex(matches) ?? -1;
 
                 if (trackIndex !== -1) {
                     return player.setEntityByIndex?.(trackIndex);
@@ -217,7 +260,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
 
                 const from = options.from || player.state?.currentContext?.value?.contextData?.from || 'external';
 
-                player.playContext?.({
+                return player.playContext?.({
                     contextData: { type: 'various', meta: { id: entityId }, from },
                     queueParams: { entityId },
                     loadContextMeta: true,
@@ -230,7 +273,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
                 const from = options.from || player.state?.currentContext?.value?.contextData?.from || 'external';
                 const meta = options.uuid ? { id: playlistId, uuid: options.uuid } : { id: playlistId };
 
-                player.playContext?.({
+                return player.playContext?.({
                     contextData: {
                         type: 'playlist',
                         meta,
@@ -249,7 +292,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
                     return player.injectNext({ entitiesData });
                 }
 
-                player.injectLast?.({ entitiesData });
+                return player.injectLast?.({ entitiesData });
             });
         },
         likeTrack: (trackId?: unknown, options?: Record<string, any>) =>
@@ -311,19 +354,26 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
 
                     listeners.add(listener);
 
-                    if (Object.prototype.hasOwnProperty.call(currentApi._addonSettings, key)) {
-                        listener(cloneValue(currentApi._addonSettings[key] ?? {}));
-                    }
+                    const unsubscribe = () => {
+                        listeners.delete(listener);
 
-                    return () => {
-                        const currentListeners = window.pulsesyncApi?._addonSettingsListeners.get(key);
-
-                        currentListeners?.delete(listener);
-
-                        if (!currentListeners?.size) {
-                            window.pulsesyncApi?._addonSettingsListeners.delete(key);
+                        if (!listeners.size && currentApi._addonSettingsListeners.get(key) === listeners) {
+                            currentApi._addonSettingsListeners.delete(key);
                         }
                     };
+
+                    if (Object.hasOwn(currentApi._addonSettings, key)) {
+                        try {
+                            void Promise.resolve(listener(cloneValue(currentApi._addonSettings[key]))).catch((error) =>
+                                console.error('[PulseSync] Addon settings listener failed:', key, error),
+                            );
+                        } catch (error) {
+                            unsubscribe();
+                            throw error;
+                        }
+                    }
+
+                    return unsubscribe;
                 },
             };
         },
@@ -343,6 +393,31 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         async getPremiumStatus() {
             return Boolean(await getDesktopBridge().app.isPremiumUser());
         },
+        getSubscription() {
+            return getDesktopBridge().app.getSubscription();
+        },
+        onSubscriptionChange(listener) {
+            if (typeof listener !== 'function') {
+                return () => {};
+            }
+
+            unsubscribeSubscription ??= getDesktopBridge().app.onSubscriptionChange((subscription) => {
+                notifySubscriptionListeners(subscriptionListeners, subscription, (error) =>
+                    console.error('[PulseSync] Subscription listener failed', error),
+                );
+            });
+
+            const callback: SubscriptionListener = (subscription) => listener(subscription);
+
+            subscriptionListeners.add(callback);
+
+            return () => {
+                if (subscriptionListeners.delete(callback) && subscriptionListeners.size === 0) {
+                    unsubscribeSubscription?.();
+                    unsubscribeSubscription = undefined;
+                }
+            };
+        },
         async showToast(message: string, options: PulseSyncToastOptions | null = {}, ownerId?: string) {
             await getDesktopBridge().notifications.show({
                 message: String(message ?? '').trim(),
@@ -355,28 +430,10 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
                 return () => {};
             }
 
-            let active = true;
-            let unsubscribe: (() => void) | undefined;
-
-            callWithPlayer((player) => {
-                if (!active) {
-                    return;
-                }
-
-                const emit = () => listener(cloneValue(getCurrentEntity()?.entityData?.meta ?? null));
-                const cleanup = player.state?.queueState?.currentEntity?.onChange?.(emit);
-
-                if (typeof cleanup === 'function') {
-                    unsubscribe = cleanup;
-                }
-
-                emit();
-            });
-
-            return () => {
-                active = false;
-                unsubscribe?.();
-            };
+            return subscribePlayer(
+                () => listener(cloneValue(getCurrentEntity()?.entityData?.meta ?? null)),
+                (player) => [player.state?.queueState?.currentEntity],
+            );
         },
         onPlayerSnapshotChange,
         onQueueChange,
@@ -402,15 +459,35 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         registerNativeLocalTracks,
         registerNativeTrackDownloads,
         client: Object.freeze(client),
-        playerInstance: null,
+        get playerInstance() {
+            return currentPlayer;
+        },
+        set playerInstance(player) {
+            const next = player ?? null;
+
+            if (next === currentPlayer) {
+                return;
+            }
+
+            if (currentPlayer) {
+                releasePlayerMetadata();
+            }
+
+            currentPlayer = next;
+            services.installStationPlayerProxy(next);
+            services.bindWasapiCrossfadePlayer(next);
+            updatePlayerBindings(next);
+        },
         _pendingCalls: [],
-        _addonSettings: {},
+        _addonSettings: Object.create(null),
         _addonSettingsListeners: new Map(),
         _modSettingsListeners: new Map(),
         _waitForPlayer: callWithPlayer,
         enableNativeSlotTooltips,
         injectNativeSlotItems,
         createNativeControlsRenderer,
+        getListeningRoomPanel,
+        subscribeListeningRoomPanel,
         registerNativeNotifications,
         clearAddonNotifications,
         clearAddonModals,
@@ -484,6 +561,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         registerNativeResourceResolver,
         readResource,
         getNativeLyrics,
+        getNativeLyricsWithMetadata,
         isInternalResourceCall,
         executeResourceCall,
         registerResourceHook,
@@ -491,6 +569,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         applyMetadataResponse,
         registerNativeMetadataModel,
         registerNativeMetadataRoot,
+        hasLibraryAlbum,
         async selectWasapiExclusiveDevice(deviceId: unknown) {
             return cloneValue(await window.nativeAudioOutput?.selectWasapiExclusiveDevice?.(deviceId || null));
         },
@@ -529,28 +608,23 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
                 api._modSettingsListeners.set(normalizedKey, (listeners = new Set()));
             }
 
-            listeners.add(listener);
+            const callback = (value: unknown) => listener(value);
+
+            listeners.add(callback);
 
             return () => {
-                const currentListeners = api._modSettingsListeners.get(normalizedKey);
+                listeners.delete(callback);
 
-                currentListeners?.delete(listener);
-
-                if (!currentListeners?.size) {
+                if (!listeners.size && api._modSettingsListeners.get(normalizedKey) === listeners) {
                     api._modSettingsListeners.delete(normalizedKey);
                 }
             };
         },
         setPlayerInstance(player: PulseSyncPlayer) {
-            services.installStationPlayerProxy(player);
             api.playerInstance = player;
-            services.bindWasapiCrossfadePlayer(player);
             services.syncWasapiCrossfadePolicy();
             services.syncWasapiPlayerHold(services.getLastWasapiOutputState());
-
-            while (api._pendingCalls.length) {
-                api._pendingCalls.shift()?.(player);
-            }
+            flushPlayerCalls(player);
         },
     };
 

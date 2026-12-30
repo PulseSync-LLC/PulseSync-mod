@@ -1,0 +1,5 @@
+{
+    "backend": "rust",
+    "targetName": "taskbar_support",
+    "rustTarget": "x86_64-pc-windows-msvc"
+}

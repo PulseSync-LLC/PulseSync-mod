@@ -12,7 +12,7 @@ on:
 
 concurrency:
     group: spoof-mod-release
-    cancel-in-progress: false
+    queue: max
 
 permissions:
     contents: read
@@ -46,7 +46,7 @@ jobs:
             - name: Set up Node.js
               uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
-                  node-version: 22
+                  node-version: 24
 
             - name: Prepare source branch
               id: source
@@ -75,10 +75,13 @@ jobs:
             - name: Check release candidate before updating main
               if: steps.prepare.outputs.prepared == 'true'
               env:
+                  HAS_SIGNING_KEY: ${{ secrets.PULSESYNC_WINDOWS_PFX_BASE64 != '' && secrets.PULSESYNC_WINDOWS_PFX_PASSWORD != '' }}
                   HAS_PUBLISH_SECRETS: ${{ secrets.SERVER_URL != '' && secrets.AUTH_TOKEN != '' && secrets.DISCORD_WEBHOOK_URL != '' }}
               run: |
-                  if ($env:HAS_PUBLISH_SECRETS -ne 'true') { throw 'Release secrets are missing.' }
-                  yarn test:release
+                  if ($env:HAS_SIGNING_KEY -ne 'true' -or $env:HAS_PUBLISH_SECRETS -ne 'true') { throw 'Signing or release secrets are missing.' }
+                  yarn --cwd src install --immutable --mode=skip-build
+                  if ($LASTEXITCODE -ne 0) { throw 'Application dependency installation failed.' }
+                  yarn test
 
             - name: Push only main and its release tag
               if: steps.prepare.outputs.prepared == 'true'
@@ -105,7 +108,7 @@ jobs:
                   fetch-depth: 0
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
-                  node-version: 22
+                  node-version: 24
             - name: Preserve dev history and pending notes
               id: sync
               env:
@@ -130,7 +133,7 @@ jobs:
 
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
-                  node-version: 22
+                  node-version: 24
 
             - name: Install dependencies
               shell: pwsh
@@ -181,8 +184,7 @@ jobs:
         if: needs.sync_dev.outputs.ref != ''
         permissions:
             contents: write
-        # The signed dev build is not yet available on main.
-        uses: PulseSync-LLC/PulseSync-mod/.github/workflows/branch-build.yml@7b3f6d735b037021f0fbbc2066c437a2d88fba94
+        uses: ./.github/workflows/branch-build.yml
         with:
             ref: ${{ needs.sync_dev.outputs.ref }}
         secrets:
@@ -201,6 +203,8 @@ jobs:
             ref: ${{ needs.spoof.outputs.ref }}
             release_tag: ${{ needs.spoof.outputs.release_tag }}
         secrets:
+            PULSESYNC_WINDOWS_PFX_BASE64: ${{ secrets.PULSESYNC_WINDOWS_PFX_BASE64 }}
+            PULSESYNC_WINDOWS_PFX_PASSWORD: ${{ secrets.PULSESYNC_WINDOWS_PFX_PASSWORD }}
             SERVER_URL: ${{ secrets.SERVER_URL }}
             AUTH_TOKEN: ${{ secrets.AUTH_TOKEN }}
             DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

@@ -3,6 +3,8 @@ import type { Cleanup, PulseSyncAddonApi, PulseSyncAddonDefinition, PulseSyncAdd
 import { resolveStandardSlot } from '../slots'
 import { resolveAddonMountTargets } from '../mountTargets'
 import { createAddonApi } from './pulsesyncApi'
+import { runAddonCleanup } from './addonLifecycle'
+import { withAddonClientCleanup } from './addonClientPolicy'
 
 export type RegisteredAddon = {
     api: PulseSyncAddonApi
@@ -15,7 +17,7 @@ export type RegisteredAddon = {
 }
 
 const addons = new Map<string, RegisteredAddon>()
-const slots = new Map<string, Element>()
+const slots = new Map<string, WeakRef<Element>>()
 const subscribers = new Set<() => void>()
 const SLOT_MARKER_ATTRIBUTE = 'data-pulsesync-slots'
 
@@ -40,7 +42,7 @@ export function getRegistryRevision() {
 }
 
 export function getRegisteredAddons(): ReadonlyMap<string, RegisteredAddon> {
-    return new Map([...addons].filter(([, addon]) => !addon.pending))
+    return new Map(addons)
 }
 
 function unregisterAddonInternal(addonId: string, expectedGeneration: number | undefined, allowSystem: boolean) {
@@ -59,13 +61,14 @@ function unregisterAddonInternal(addonId: string, expectedGeneration: number | u
     }
 
     addons.delete(addonId)
-    addon.lifetime.abort(new DOMException('Addon disabled', 'AbortError'))
+    withAddonClientCleanup(addon.api.signal, () => {
+        addon.lifetime.abort(new DOMException('Addon disabled', 'AbortError'))
 
-    try {
-        addon.cleanup?.()
-    } catch (error) {
-        addon.api.logger.error('Cleanup failed', error)
-    }
+        runAddonCleanup(
+            () => addon.cleanup?.(),
+            error => addon.api.logger.error('Cleanup failed', error),
+        )
+    })
 
     emitRegistryChange()
 
@@ -131,7 +134,7 @@ function registerAddonInternal(definition: PulseSyncAddonDefinition, system: boo
                     current.pending = false
                     emitRegistryChange()
                 } else if (typeof result === 'function') {
-                    result()
+                    runAddonCleanup(result, error => api.logger.error('Cleanup failed', error))
                 }
             })
             .catch(error => {
@@ -173,18 +176,20 @@ export function registerSlot(slotName: string, element: Element) {
         throw new Error(`PulseSync slot ${normalizedName} requires a DOM element`)
     }
 
-    const previousElement = slots.get(normalizedName)
+    const previousElement = slots.get(normalizedName)?.deref()
 
     if (previousElement && previousElement !== element) {
         updateSlotMarker(previousElement, normalizedName, false)
     }
 
-    slots.set(normalizedName, element)
+    const registration = new WeakRef(element)
+
+    slots.set(normalizedName, registration)
     updateSlotMarker(element, normalizedName, true)
     emitRegistryChange()
 
     return () => {
-        if (slots.get(normalizedName) !== element) {
+        if (slots.get(normalizedName) !== registration) {
             return
         }
 
@@ -211,13 +216,14 @@ function updateSlotMarker(element: Element, slotName: string, present: boolean) 
 }
 
 export function resolveSlot(slotName: string) {
-    const registeredSlot = slots.get(slotName)
+    const registration = slots.get(slotName)
+    const registeredSlot = registration?.deref()
 
     if (registeredSlot?.isConnected) {
         return registeredSlot
     }
 
-    if (registeredSlot) {
+    if (registration && !registeredSlot) {
         slots.delete(slotName)
     }
 

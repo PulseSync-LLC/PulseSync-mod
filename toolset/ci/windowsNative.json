@@ -1,0 +1,8 @@
+{
+    "rust": ["pulsesync_hotkeys.exe", "taskbar_support.node", "wasapi_exclusive.node"],
+    "prebuilt": {
+        "name": "taskbar_thumbnail.node",
+        "directory": "node_modules/@pulsesync/electron-taskbar-thumbnail/prebuilds/win32-x64",
+        "sha256": "779009263b6437306ea0b501b7acd1356b86d1686ba8a84a4a1fe02e4c394e7d"
+    }
+}

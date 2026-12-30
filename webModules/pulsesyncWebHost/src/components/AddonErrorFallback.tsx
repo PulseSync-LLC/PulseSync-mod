@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 type AddonErrorFallbackProps = {
@@ -12,12 +12,23 @@ type AddonErrorFallbackProps = {
 const CLOSE_ANIMATION_MS = 180
 
 const styles = `
-    .pulsesync-addon-error-backdrop {
+    .pulsesync-addon-error-backdrop::backdrop {
+        background: transparent;
+    }
+
+    .pulsesync-addon-error-backdrop[open] {
         position: fixed;
         inset: 0;
-        z-index: var(--ym-z-index-overlay, 700);
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        border: 0;
         display: grid;
+        grid-template: minmax(0, 1fr) / minmax(0, 1fr);
         place-items: center;
+        overscroll-behavior: contain;
         box-sizing: border-box;
         padding: var(--ym-spacer-size-xxl, 1.5rem);
         background: var(--ym-background-color-primary-enabled-overlay, rgba(0, 0, 0, 0.5));
@@ -29,9 +40,12 @@ const styles = `
     .pulsesync-addon-error-card {
         position: relative;
         width: min(26.875rem, 100%);
+        max-height: 100%;
         box-sizing: border-box;
         padding: var(--ym-spacer-size-xxl, 1.5rem);
-        overflow: hidden;
+        overflow: auto;
+        overflow-wrap: anywhere;
+        overscroll-behavior: contain;
         background: var(--ym-background-color-primary-enabled-popover, #1a1a1a);
         border-radius: var(--ym-radius-size-xl, 1rem);
         box-shadow:
@@ -226,25 +240,43 @@ const styles = `
     }
 
     @media (max-width: 480px) {
-        .pulsesync-addon-error-backdrop {
+        .pulsesync-addon-error-backdrop[open] {
             padding: var(--ym-spacer-size-l, 1rem);
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .pulsesync-addon-error-backdrop[open],
+        .pulsesync-addon-error-backdrop[open] .pulsesync-addon-error-card {
+            animation: none;
         }
     }
 
 `
 
 export function AddonErrorFallback({ addonId, error, onRetry, onDismiss, stopped = false }: AddonErrorFallbackProps) {
+    const dialogRef = useRef<HTMLDialogElement>(null)
+    const [titleId] = useState(() => `pulsesync-addon-error-${crypto.randomUUID()}`)
     const [closing, setClosing] = useState<{ error: Error; action: () => void } | null>(null)
     const closeAction = closing?.error === error ? closing.action : null
     const portalTarget = document.body || document.documentElement
     const technicalDetails = error.stack || error.message
+
+    useLayoutEffect(() => {
+        const dialog = dialogRef.current!
+
+        dialog.showModal()
+
+        return () => dialog.close()
+    }, [])
 
     useEffect(() => {
         if (!closeAction) {
             return
         }
 
-        const timeout = window.setTimeout(closeAction, CLOSE_ANIMATION_MS)
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        const timeout = window.setTimeout(closeAction, reducedMotion ? 0 : CLOSE_ANIMATION_MS)
 
         return () => window.clearTimeout(timeout)
     }, [closeAction])
@@ -255,13 +287,22 @@ export function AddonErrorFallback({ addonId, error, onRetry, onDismiss, stopped
     return createPortal(
         <>
             <style>{styles}</style>
-            <div
+            <dialog
+                ref={dialogRef}
                 className="pulsesync-addon-error-backdrop"
-                role="dialog"
-                aria-modal="true"
-                aria-label={`Ошибка аддона ${addonId}`}
+                aria-labelledby={titleId}
+                aria-describedby={`${titleId}-description`}
                 data-pulsesync-addon-error={addonId}
                 data-closing={Boolean(closeAction)}
+                onKeyDown={event => {
+                    if (event.key === 'Escape') {
+                        event.stopPropagation()
+                    }
+                }}
+                onCancel={event => {
+                    event.preventDefault()
+                    close(onDismiss)
+                }}
             >
                 <section className="pulsesync-addon-error-card">
                     <button
@@ -281,8 +322,10 @@ export function AddonErrorFallback({ addonId, error, onRetry, onDismiss, stopped
                         </svg>
                     </button>
 
-                    <h2 className="pulsesync-addon-error-title">Ошибка аддона</h2>
-                    <p className="pulsesync-addon-error-description">
+                    <h2 id={titleId} className="pulsesync-addon-error-title">
+                        Ошибка аддона
+                    </h2>
+                    <p id={`${titleId}-description`} className="pulsesync-addon-error-description">
                         {!stopped ? (
                             <>
                                 Не удалось отобразить часть интерфейса аддона <code>{addonId}</code>. Попробуйте ещё
@@ -312,7 +355,7 @@ export function AddonErrorFallback({ addonId, error, onRetry, onDismiss, stopped
                         {onRetry ? 'Попробовать снова' : 'Закрыть'}
                     </button>
                 </section>
-            </div>
+            </dialog>
         </>,
         portalTarget,
     )

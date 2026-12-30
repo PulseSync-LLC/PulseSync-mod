@@ -8,8 +8,11 @@ Command reference: `node toolset.js help migrate-sectors`. Baseline/target paths
 | --- | --- |
 | `manifest.json` | Donor SHA, baseline/target versions and roots, hashes of supported snapshot text inputs and inventory |
 | `inventory.json` | Immutable marker pairs, changed/added unmarked modules, complete changed/added files, and files removed by the donor |
-| `ledger.json` | Editable sectors, substeps, and a disposition for each inventory ID |
-| `PROGRESS.md` | Agent-maintained stages, completed substeps, commits, and validation limits |
+| `ledger.json` | Coordinator-owned sectors, substeps and dispositions for every inventory ID |
+| `PROGRESS.md` | Coordinator-maintained stages, completed substeps, commits, and validation limits |
+| `packets.json`, `packet-budgets.json` | Reviewed feature graph, estimated reading costs and per-packet reasoning targets, see [packets.md](packets.md) |
+| `packet-state.json`, `packets/<id>/` | Dispatch, current reasoning, worker replacements, recovery, cards and review findings |
+| `packets/<id>/scope.json`, `packets/<id>/drafts-*/` | Coordinator-approved scope, original bundles and private working copies. Keep every attempt until integration. |
 | `work/Pxxxxx/` | Extracted inputs, diffs, and raw merge draft |
 | `renderer-links.json` | Final static renderer audit report |
 
@@ -34,7 +37,7 @@ Example after a manual port:
 }
 ```
 
-Omit `module` for CSS/main/standalone JS. Reassign sectors to the actual owner; add sectors/substeps to `ledger.sectors` as needed while keeping IDs unique. Never delete or duplicate inventory IDs in `ledger.items`.
+Omit `module` for CSS/main/standalone JS. Include supporting source targets under `webModules/` when changed, without a webpack ID. Use repository-relative forward slashes. Reassign sectors to the actual owner and extend `ledger.sectors` as needed while keeping IDs unique. Never delete or duplicate inventory IDs in `ledger.items`.
 
 Dispositions:
 
@@ -48,7 +51,7 @@ Fill `commit` after an authorized local commit. It is a navigation field, not pr
 ## Preparation and manual adaptation
 
 ```powershell
-node toolset.js migrate-sectors prepare --workDir=analysis/ym-<new>-sectors --item=P00001 --targetFile=app/_next/static/chunks/<new>.js --targetModule=<new-id>
+node toolset.js migrate-sectors prepare --workDir=analysis/ym-<new>-sectors --item=P00001 --targetFile=app/_next/static/chunks/<new>.js --targetModule=<new-id> --reuse=true
 ```
 
 `--targetModule` is required when the selected file has multiple candidates. You may supply a manually verified correspondence absent from heuristic candidates. Pass module ID zero as `--targetModule=0`; the CLI normalizes it to a string.
@@ -63,7 +66,7 @@ node toolset.js migrate-sectors prepare --workDir=analysis/ym-<new>-sectors --it
 
 Extracts use `.txt` because a webpack object property is not a standalone JS program. Wrap it in `({ ... })` for Babel parsing and account for the offset when applying text edits. Review the merge before applying it; do not execute extracted modules to determine correspondence.
 
-To prepare again, rename the previous `work/Pxxxxx` with a meaningful suffix, preserving manual edits; the tool refuses to overwrite results. A fresh inventory requires a separate directory and newly frozen inputs, not changes to the old manifest/hash.
+Use `--reuse=true` from the first prepare through align. Matching source triples in the same workspace share a verified output. Read the returned `output` path. A second ID may have only `reference.json` pointing to the canonical item. Its own ledger disposition is still required. Never edit shared drafts, rename a referenced owner or reuse a dirty result. Preserve alternate mappings in separate runs. Without reuse the original no-overwrite behavior is unchanged. For pre-existing work without reuse metadata keep the original workflow for those IDs. A fresh inventory needs a separate directory.
 
 After preparing JS, use `align` for binding renames: [AST alignment and mapping overrides](alignment.md). For CSS/HTML, use the raw three-way diff. Large `missingDonorBindings` counts are expected when main has been heavily reorganized into separate services; the report does not replace manual main adaptation.
 

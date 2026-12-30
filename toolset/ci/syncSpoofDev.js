@@ -3,11 +3,6 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const { publishedBase } = require('./branchRelease.js');
 
-// The stable backport calls the signed workflow at this revision. Only keep
-// the corresponding dev files automatically while they still match that revision.
-const signedDev = '7b3f6d735b037021f0fbbc2066c437a2d88fba94';
-const backportedCI = ['.github/workflows/spoof.yml', 'toolset/ci/syncSpoofDev.js', 'toolset/ci/branchRelease.js'];
-
 function git(...args) {
     return execFileSync('git', args, { encoding: 'utf8' }).trim();
 }
@@ -27,19 +22,16 @@ function mergeRelease(dev, ref, tag) {
         .split(/\r?\n\r?\n/)[0]
         .trim()
         .split(/\r?\n/);
-    const keepDev = conflicts.filter((file) => backportedCI.includes(file) && !git('diff', '--name-only', signedDev, dev, '--', file));
-    const canResolve = conflicts.length > 0 && conflicts.every((file) => file === 'PATCHNOTES.md' || keepDev.includes(file));
-    if (merge.status !== 0 && !(merge.status === 1 && canResolve)) {
+    if (merge.status !== 0 && !(merge.status === 1 && conflicts.length === 1 && conflicts[0] === 'PATCHNOTES.md')) {
         throw new Error(`Cannot merge ${tag} cleanly. Sync main into dev manually. The stable release is independent of this job.`);
     }
 
     // Keep unreleased notes written on dev, including a deliberate removal.
     let mergedTree = tree;
     const base = git('merge-base', dev, ref);
-    if (git('diff', '--name-only', base, dev, '--', 'PATCHNOTES.md')) keepDev.push('PATCHNOTES.md');
-    if (keepDev.length) {
+    if (git('diff', '--name-only', base, dev, '--', 'PATCHNOTES.md')) {
         git('read-tree', tree);
-        git('restore', '--staged', '--source', dev, '--', ...keepDev);
+        git('restore', '--staged', '--source', dev, '--', 'PATCHNOTES.md');
         mergedTree = git('write-tree');
     }
     return git('commit-tree', mergedTree, '-p', dev, '-p', ref, '-m', `chore(spoof): sync ${tag} into dev`);

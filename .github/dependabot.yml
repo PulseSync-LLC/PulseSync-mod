@@ -1,0 +1,13 @@
+version: 2
+updates:
+    - package-ecosystem: github-actions
+      directories:
+          - /
+          - /.github/actions/pack-checkout
+          - /.github/actions/setup-mod-build
+          - /.github/actions/windows-node
+      schedule:
+          interval: weekly
+      groups:
+          github-actions:
+              patterns: ['*']

@@ -28,7 +28,7 @@ function throwIfAborted(signal) {
 }
 
 class PipelineStage extends EventEmitter {
-    constructor({ name, concurrency = 1, maxQueued = concurrency * 2, retries = 0, retryDelayMs = 500, handler, logger, signal }) {
+    constructor({ name, concurrency = 1, maxQueued = concurrency * 2, retries = 0, retryDelayMs = 500, handler, logger, signal, priority }) {
         super();
 
         this.name = name;
@@ -38,6 +38,7 @@ class PipelineStage extends EventEmitter {
         this.retries = Math.max(0, retries);
         this.retryDelayMs = Math.max(0, retryDelayMs);
         this.handler = handler;
+        this.priority = priority;
         this.logger = logger;
         this.signal = signal;
 
@@ -193,7 +194,16 @@ class PipelineStage extends EventEmitter {
         }
 
         this.accountMetrics();
-        this.queue.push(job);
+        // Prioritize long tracks within a bounded lookahead. Keep ties in playlist order.
+        if (this.priority) {
+            const start = Math.max(0, this.queue.length - 48);
+            let index = this.queue.length;
+            const score = this.priority(job);
+            while (index > start && this.priority(this.queue[index - 1]) < score) index--;
+            this.queue.splice(index, 0, job);
+        } else {
+            this.queue.push(job);
+        }
         this.stats.queuedJobs++;
         this.emit('queued', job, this.metrics);
         this.drain();

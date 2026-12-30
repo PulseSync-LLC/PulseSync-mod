@@ -1,0 +1,4 @@
+interface:
+  display_name: "PulseSync Mod · Разбор Яндекс Музыки"
+  short_description: "Изменения в Яндекс Музыке и их влияние на мод"
+  default_prompt: "Используй $pulsesync-mod-analysis для разбора последнего обновления Яндекс Музыки. Что изменилось в поведении, что пропустил DataMiner и что стоит проверить в PulseSync?"

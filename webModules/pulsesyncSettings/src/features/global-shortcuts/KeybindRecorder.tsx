@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { formatAccelerator } from './model';
+import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { acceleratorParts, formatAccelerator } from './model';
+import { ShortcutIcon } from './ShortcutIcon';
 import styles from './KeybindRecorder.module.scss';
 
 type KeybindRecorderProps = {
+    recordInitially?: boolean;
     disabled?: boolean;
     onChange: (value: string) => void;
     onRecordingChange: (recording: boolean) => void;
@@ -105,14 +107,20 @@ function getKey(event: KeyboardEvent) {
     return CODE_KEYS[event.code];
 }
 
-export function KeybindRecorder({ disabled = false, onChange, onRecordingChange, value }: KeybindRecorderProps) {
-    const [isRecording, setIsRecording] = useState(false);
-    const [preview, setPreview] = useState('Нажмите сочетание...');
-    const rootRef = useRef<HTMLDivElement>(null);
+export function KeybindRecorder({
+    disabled = false,
+    recordInitially,
+    onChange,
+    onRecordingChange,
+    value,
+}: KeybindRecorderProps) {
+    const [isRecording, setIsRecording] = useState(Boolean(recordInitially && !disabled));
+    const [preview, setPreview] = useState('Нажмите клавиши…');
+    const rootRef = useRef<HTMLButtonElement>(null);
 
     const stopRecording = useCallback(() => {
         setIsRecording(false);
-        setPreview('Нажмите сочетание...');
+        setPreview('Нажмите клавиши…');
     }, []);
 
     const notifyRecordingChange = useEffectEvent(onRecordingChange);
@@ -122,6 +130,7 @@ export function KeybindRecorder({ disabled = false, onChange, onRecordingChange,
             return;
         }
 
+        rootRef.current?.focus({ preventScroll: true });
         notifyRecordingChange(true);
 
         return () => notifyRecordingChange(false);
@@ -143,7 +152,7 @@ export function KeybindRecorder({ disabled = false, onChange, onRecordingChange,
             if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) {
                 const modifiers = getModifiers(event);
 
-                setPreview(modifiers.length ? `${modifiers.join(' + ')} + ...` : 'Нажмите сочетание...');
+                setPreview(modifiers.length ? `${modifiers.join(' + ')} + …` : 'Нажмите клавиши…');
 
                 return;
             }
@@ -183,39 +192,57 @@ export function KeybindRecorder({ disabled = false, onChange, onRecordingChange,
         };
         const onOutsideClick = (event: MouseEvent) => {
             if (!rootRef.current?.contains(event.target as Node)) {
+                onRecordingChange(false);
                 stopRecording();
             }
         };
         const onBlur = () => stopRecording();
 
         document.addEventListener('keydown', onKeyDown, true);
-        document.addEventListener('mousedown', onOutsideClick, true);
+        document.addEventListener('click', onOutsideClick, true);
         window.addEventListener('blur', onBlur);
 
         return () => {
             document.removeEventListener('keydown', onKeyDown, true);
-            document.removeEventListener('mousedown', onOutsideClick, true);
+            document.removeEventListener('click', onOutsideClick, true);
             window.removeEventListener('blur', onBlur);
         };
     }, [isRecording, onChange, onRecordingChange, stopRecording]);
 
     return (
-        <div className={styles.row} ref={rootRef}>
-            <span className={styles.text}>
-                <span className={styles.title}>Сочетание</span>
-                <span className={styles.description}>
-                    Нажмите справа и введите комбинацию. Esc отменяет запись, Backspace/Delete очищает поле.
-                </span>
-            </span>
+        <>
             <button
+                ref={rootRef}
                 className={styles.recorder}
                 data-recording={isRecording}
+                data-empty={!value}
+                aria-label={isRecording ? 'Отменить запись' : `Сменить сочетание. ${formatAccelerator(value)}`}
                 type="button"
                 disabled={disabled}
                 onClick={() => setIsRecording((recording) => !recording)}
             >
-                {isRecording ? preview : formatAccelerator(value)}
+                {isRecording
+                    ? preview
+                    : !value
+                      ? 'Записать'
+                      : acceleratorParts(value).map((part, index) => (
+                            <Fragment key={`${index}-${part}`}>
+                                {index > 0 && <span className={styles.separator}> + </span>}
+                                <kbd>
+                                    {['Up', 'Down', 'Left', 'Right'].includes(part) ? (
+                                        <ShortcutIcon name={part} size={15} />
+                                    ) : (
+                                        part
+                                    )}
+                                </kbd>
+                            </Fragment>
+                        ))}
             </button>
-        </div>
+            {isRecording && (
+                <span className={styles.hint} role="status">
+                    Esc отменяет запись. Backspace или Delete очищает сочетание.
+                </span>
+            )}
+        </>
     );
 }

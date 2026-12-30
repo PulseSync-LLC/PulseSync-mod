@@ -3,7 +3,8 @@ import type { LegacyAssetsSnapshot, LegacyScriptAsset, LegacyStyleAsset } from '
 import { attachLegacyThemeTimers, wrapLegacyThemeScript } from './themeScript'
 
 let lastAppliedRevision = -1
-const themeCleanup = new Map<string, () => void>()
+const styleElements = new Map<string, HTMLStyleElement>()
+const scriptElements = new Map<string, { element: HTMLScriptElement; cleanup?: () => void }>()
 
 function getStyleRegistry() {
     return (window.__PS_STYLES__ ??= Object.create(null) as Record<string, string>)
@@ -18,40 +19,39 @@ function normalizeId(value: unknown) {
 }
 
 function removeStyle(id: string) {
-    document.getElementById(id)?.remove()
+    styleElements.get(id)?.remove()
+    styleElements.delete(id)
     delete getStyleRegistry()[id]
     console.log('PulseSync removeCss:', id)
 }
 
 function applyStyle(asset: LegacyStyleAsset) {
     const id = normalizeId(asset.id)
-    const css = typeof asset.css === 'string' ? asset.css : ''
-
-    if (!id || !css.trim() || css.trim() === '{}') {
-        return
-    }
-
+    const css = asset.css
     const registry = getStyleRegistry()
+    const previous = styleElements.get(id)
 
-    if (registry[id] === css && document.getElementById(id)) {
+    if (registry[id] === css && previous?.isConnected) {
         return
     }
-
-    document.getElementById(id)?.remove()
 
     const style = document.createElement('style')
 
     style.id = id
     style.textContent = css
     ;(document.head || document.documentElement).appendChild(style)
+    previous?.remove()
+    styleElements.set(id, style)
     registry[id] = css
     console.log('PulseSync applyCss:', id)
 }
 
 function removeScript(id: string) {
-    themeCleanup.get(id)?.()
-    themeCleanup.delete(id)
-    document.getElementById(id)?.remove()
+    const previous = scriptElements.get(id)
+
+    previous?.cleanup?.()
+    previous?.element.remove()
+    scriptElements.delete(id)
     delete getScriptRegistry()[id]
     console.log('PulseSync removeScript:', id)
 }
@@ -88,23 +88,54 @@ async function sendRecoveryAction(action: 'begin' | 'complete' | 'failure', asse
             ...(reason ? { reason } : {}),
         })
     } catch (error) {
+        if (action === 'begin') {
+            throw error
+        }
+
         console.error(`[PulseSync WebHost] Legacy addon recovery ${action} failed for ${recoveryAsset.id}:`, error)
 
         return { allowed: false, quarantined: false }
     }
 }
 
-async function applyScript(asset: LegacyScriptAsset) {
-    const id = normalizeId(asset.id)
-
-    if (!id || typeof asset.code !== 'string' || !asset.code.trim()) {
-        return
+function appendScript(
+    script: HTMLScriptElement & { themeError?: { cause: unknown }; themeFinished?: boolean },
+    theme: boolean,
+) {
+    let failure: ErrorEvent | undefined
+    const onError = (event: ErrorEvent) => {
+        if (document.currentScript === script && event instanceof ErrorEvent && event.isTrusted) {
+            failure = event
+        }
     }
 
+    window.addEventListener('error', onError, true)
+
+    try {
+        ;(document.head || document.documentElement).appendChild(script)
+    } finally {
+        window.removeEventListener('error', onError, true)
+    }
+
+    if (failure) {
+        throw failure.error ?? new Error(failure.message)
+    }
+
+    if (script.themeError) {
+        throw script.themeError.cause
+    }
+
+    if (theme && !script.themeFinished) {
+        throw new Error('Legacy theme did not execute')
+    }
+}
+
+async function applyScript(asset: LegacyScriptAsset, isCurrent: () => boolean) {
+    const id = normalizeId(asset.id)
     const code = asset.kind === 'theme' ? wrapLegacyThemeScript(asset.code, asset.timerReceivers) : asset.code
     const registry = getScriptRegistry()
 
-    if (registry[id] === code && document.getElementById(id)) {
+    if (registry[id] === code && scriptElements.get(id)?.element.isConnected) {
         return
     }
 
@@ -116,70 +147,88 @@ async function applyScript(asset: LegacyScriptAsset) {
         return
     }
 
-    const parent = document.head || document.documentElement
+    if (recovery.allowed !== true) {
+        throw new Error('Invalid legacy recovery response')
+    }
 
-    themeCleanup.get(id)?.()
-    themeCleanup.delete(id)
-    parent.querySelector(`script#${CSS.escape(id)}`)?.remove()
+    if (!isCurrent()) {
+        await sendRecoveryAction('complete', asset, 'superseded')
+
+        return
+    }
+
+    if (scriptElements.has(id)) {
+        removeScript(id)
+    }
 
     const script = document.createElement('script')
 
     script.id = id
+    script.nonce = document.querySelector<HTMLScriptElement>('script[data-csp-hash][nonce]')?.nonce ?? ''
     script.textContent = code
 
-    if (asset.kind === 'theme') {
-        themeCleanup.set(id, attachLegacyThemeTimers(script))
-    }
-
     try {
-        parent.appendChild(script)
+        const theme = asset.kind === 'theme'
+
+        scriptElements.set(id, { element: script, cleanup: theme ? attachLegacyThemeTimers(script) : undefined })
+        appendScript(script, theme)
         registry[id] = code
         console.log('PulseSync applyScript:', id)
         await sendRecoveryAction('complete', asset)
     } catch (error) {
         removeScript(id)
-        await sendRecoveryAction('failure', asset, error instanceof Error ? error.message : String(error))
+        await sendRecoveryAction('failure', asset, 'legacy-execution-failed')
         console.error('PulseSync applyScript failed:', id, error)
     }
 }
 
-function normalizeSnapshot(snapshot: unknown): LegacyAssetsSnapshot | null {
+function normalizeSnapshot(snapshot: unknown): LegacyAssetsSnapshot {
     if (!snapshot || typeof snapshot !== 'object') {
-        return null
+        throw new TypeError('Invalid legacy snapshot')
     }
 
     const value = snapshot as Partial<LegacyAssetsSnapshot>
 
-    if (value.runtime !== undefined && value.runtime !== LEGACY_ADDON_RUNTIME) {
-        return null
+    if (
+        (value.runtime !== undefined && value.runtime !== LEGACY_ADDON_RUNTIME) ||
+        !Array.isArray(value.styles) ||
+        !Array.isArray(value.scripts)
+    ) {
+        throw new TypeError('Invalid legacy snapshot')
     }
 
     return {
         runtime: LEGACY_ADDON_RUNTIME,
         revision: Number.isFinite(Number(value.revision)) ? Number(value.revision) : 0,
-        styles: Array.isArray(value.styles) ? value.styles : [],
-        scripts: Array.isArray(value.scripts) ? value.scripts : [],
+        styles: value.styles,
+        scripts: value.scripts,
     }
 }
 
-export async function applyLegacyAssetsSnapshot(snapshot: unknown) {
+export async function applyLegacyAssetsSnapshot(snapshot: unknown, isCurrent: () => boolean) {
     const normalized = normalizeSnapshot(snapshot)
 
-    if (!normalized || normalized.revision <= lastAppliedRevision) {
+    if (normalized.revision <= lastAppliedRevision) {
         return false
     }
 
-    const styles = normalized.styles.filter(asset => normalizeId(asset?.id) && typeof asset?.css === 'string')
-    const scripts = normalized.scripts.filter(asset => normalizeId(asset?.id) && typeof asset?.code === 'string')
+    const styles = normalized.styles.filter(asset => {
+        const css = typeof asset?.css === 'string' && asset.css.trim()
+
+        return normalizeId(asset?.id) && css && css !== '{}'
+    })
+    const scripts = normalized.scripts.filter(
+        asset => normalizeId(asset?.id) && typeof asset?.code === 'string' && asset.code.trim(),
+    )
     const nextStyleIds = new Set(styles.map(asset => normalizeId(asset.id)))
     const nextScriptIds = new Set(scripts.map(asset => normalizeId(asset.id)))
 
-    Object.keys(getStyleRegistry()).forEach(id => {
+    styleElements.forEach((_, id) => {
         if (!nextStyleIds.has(id)) {
             removeStyle(id)
         }
     })
-    Object.keys(getScriptRegistry()).forEach(id => {
+    scriptElements.forEach((_, id) => {
         if (!nextScriptIds.has(id)) {
             removeScript(id)
         }
@@ -187,8 +236,22 @@ export async function applyLegacyAssetsSnapshot(snapshot: unknown) {
 
     styles.forEach(applyStyle)
 
+    const errors: unknown[] = []
+
     for (const script of scripts) {
-        await applyScript(script)
+        if (!isCurrent()) {
+            return false
+        }
+
+        try {
+            await applyScript(script, isCurrent)
+        } catch (error) {
+            errors.push(error)
+        }
+    }
+
+    if (errors.length) {
+        throw new AggregateError(errors, 'Failed to apply legacy scripts')
     }
 
     lastAppliedRevision = normalized.revision

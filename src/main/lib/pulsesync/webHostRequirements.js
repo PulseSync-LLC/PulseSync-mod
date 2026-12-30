@@ -14,8 +14,10 @@ const WEB_HOST_CAPABILITIES = Object.freeze([
     'resource-hooks-v1',
     'resource-read-v1',
     'native-lyrics-v1',
+    'native-lyrics-overrides-v1',
     'fullscreen-player-v1',
     'local-tracks-v1',
+    'subscription-v1',
 ]);
 
 function normalizeWebHostRequirements(requirements) {

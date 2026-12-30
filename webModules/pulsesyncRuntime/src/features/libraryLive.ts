@@ -1,12 +1,18 @@
 import { registerNativePlayerRoot, type NativePlayerAdapter } from './nativePlayer';
 
 type Store = Record<string, any>;
-type Changes = { artists: Iterable<string>; albums: Iterable<string> };
-type Root = { store: Store; environment: (store: Store) => Store };
+type Changes = { artists: Iterable<string>; albums: Iterable<string>; tracks: Iterable<string> };
+type Root = {
+    store: Store;
+    environment: (store: Store) => Store;
+    adapter?: NativePlayerAdapter;
+    deferred?: { page: Store; route: string; tracks: Set<string>; dispose: () => void };
+};
 
 const roots = new Set<Root>();
 const pendingArtists = new Set<string>();
 const pendingAlbums = new Set<string>();
+const pendingTracks = new Set<string>();
 let scheduled = false;
 let running = false;
 let revision = 0;
@@ -16,13 +22,14 @@ export function registerNativeMetadataRoot(
     environment: Root['environment'],
     adapter?: NativePlayerAdapter,
 ) {
-    const entry = { store, environment };
+    const entry: Root = { store, environment, adapter };
 
     roots.add(entry);
 
     const disposePlayer = registerNativePlayerRoot(store, adapter);
 
     return () => {
+        entry.deferred?.dispose();
         disposePlayer();
         roots.delete(entry);
     };
@@ -39,6 +46,10 @@ export function notifyLibraryChanges(changes: Changes) {
 
     for (const id of changes.albums) {
         pendingAlbums.add(id);
+    }
+
+    for (const id of changes.tracks) {
+        pendingTracks.add(id);
     }
 
     revision++;
@@ -63,14 +74,83 @@ function routeId(type: 'album' | 'artist') {
     return new URLSearchParams(window.location.search).get(`${type}Id`) ?? '';
 }
 
-async function refreshAlbum(root: Root, ids: Set<string>, generation: number, route: string) {
+function deferUntilLoaded(
+    root: Root,
+    type: 'artist' | 'album',
+    id: string,
+    route: string,
+    tracks: Set<string>,
+    loading: () => boolean,
+) {
+    const { adapter } = root;
+    const page = root.store[type];
+
+    if (!adapter || !loading()) {
+        return false;
+    }
+
+    if (root.deferred && root.deferred.page === page && root.deferred.route === route) {
+        for (const track of tracks) {
+            root.deferred.tracks.add(track);
+        }
+
+        return true;
+    }
+
+    root.deferred?.dispose();
+
+    const changed = new Set(tracks);
+    let queued = false;
+    const dispose = adapter.subscribe(page, () => {
+        if (queued) {
+            return;
+        }
+
+        queued = true;
+        queueMicrotask(() => {
+            queued = false;
+
+            if (!roots.has(root) || root.deferred?.dispose !== dispose) {
+                return;
+            }
+
+            const active =
+                currentRoute() === route &&
+                root.store[type] === page &&
+                adapter.isAlive(page) &&
+                String(page.id) === id;
+
+            if (active && loading()) {
+                return;
+            }
+
+            dispose();
+            root.deferred = undefined;
+
+            if (active) {
+                notifyLibraryChanges({
+                    artists: type === 'artist' ? [id] : [],
+                    albums: type === 'album' ? [id] : [],
+                    tracks: changed,
+                });
+            }
+        });
+    });
+
+    root.deferred = { page, route, tracks: changed, dispose };
+
+    return true;
+}
+
+async function refreshAlbum(root: Root, ids: Set<string>, tracks: Set<string>, generation: number, route: string) {
     const id = routeId('album');
     const page = root.store.album;
 
     if (
         !ids.has(id) ||
         String(page?.id) !== id ||
-        !page?.isResolved ||
+        deferUntilLoaded(root, 'album', id, route, tracks, () => page.loadingState === 'PENDING') ||
+        (!page.isResolved && !page.isNotFound) ||
         typeof page.refreshLibraryVolumes !== 'function'
     ) {
         return;
@@ -82,14 +162,27 @@ async function refreshAlbum(root: Root, ids: Set<string>, generation: number, ro
         return;
     }
 
-    const album = await resource.getAlbumWithTracksIds({ albumId: Number(id), resumeStream: false });
+    const isCurrent = () =>
+        roots.has(root) &&
+        revision === generation &&
+        currentRoute() === route &&
+        root.store.album === page &&
+        String(page.id) === id;
+    let album;
+
+    try {
+        album = await resource.getAlbumWithTracksIds({ albumId: Number(id), resumeStream: false });
+    } catch (error) {
+        if ((error as Store)?.statusCode !== 404) {
+            throw error;
+        }
+
+        album = { error: 'not-found' };
+    }
 
     if (
-        !roots.has(root) ||
-        revision !== generation ||
-        currentRoute() !== route ||
-        String(page.id) !== id ||
-        !Array.isArray(album?.volumes)
+        !isCurrent() ||
+        (!Array.isArray(album?.volumes) && album?.error !== 'not-found' && !album?.deprecation?.targetAlbumId)
     ) {
         return;
     }
@@ -98,8 +191,8 @@ async function refreshAlbum(root: Root, ids: Set<string>, generation: number, ro
         albumId: Number(id),
         preloadedAlbum: album,
         sonataState: root.store.sonataState,
-        isCurrent: () =>
-            roots.has(root) && revision === generation && currentRoute() === route && String(page.id) === id,
+        changedTracks: tracks,
+        isCurrent,
     });
 }
 
@@ -118,11 +211,72 @@ function artistBlocks(landing: Store): Store[] {
         );
 }
 
-async function refreshArtist(root: Root, ids: Set<string>, generation: number, route: string) {
+async function refreshArtistTracks(
+    list: Store,
+    trackIds: string[],
+    changed: Set<string>,
+    stillCurrent: () => boolean,
+    id: string,
+) {
+    await list.getTracksIds({ artistId: id, preloadedTrackIds: trackIds });
+
+    if (!stillCurrent() || !list.isResolved) {
+        return;
+    }
+
+    const loaded = [...changed].filter((trackId) => list.tracks.has(trackId));
+
+    for (let index = 0; index < loaded.length; index += 100) {
+        if (!stillCurrent() || !list.isResolved) {
+            return;
+        }
+
+        await list.getTracks({ trackIds: loaded.slice(index, index + 100), isCurrent: stillCurrent });
+    }
+}
+
+async function refreshArtist(root: Root, ids: Set<string>, tracks: Set<string>, generation: number, route: string) {
     const id = routeId('artist');
     const page = root.store.artist;
 
-    if (!ids.has(id) || String(page?.id) !== id || !page?.meta) {
+    if (!id || String(page?.id) !== id) {
+        return;
+    }
+
+    const stillCurrent = () =>
+        roots.has(root) && revision === generation && currentRoute() === route && String(page.id) === id;
+    const subpage = window.location.pathname.split('/')[2];
+
+    if (
+        ids.has(id) &&
+        deferUntilLoaded(
+            root,
+            'artist',
+            id,
+            route,
+            tracks,
+            () => page.infoLoadingState?.isLoading || (subpage === 'tracks' && page.fullTracksListSubpage?.isLoading),
+        )
+    ) {
+        return;
+    }
+
+    if (!page.meta) {
+        return;
+    }
+
+    if (!ids.has(id)) {
+        const list = page.fullTracksListSubpage;
+
+        if (
+            subpage === 'tracks' &&
+            list?.isResolved &&
+            tracks.size &&
+            list.ids?.some((key: string) => tracks.has(key))
+        ) {
+            await refreshArtistTracks(list, [...list.ids], tracks, stillCurrent, id);
+        }
+
         return;
     }
 
@@ -132,8 +286,6 @@ async function refreshArtist(root: Root, ids: Set<string>, generation: number, r
         return;
     }
 
-    const stillCurrent = () =>
-        roots.has(root) && revision === generation && currentRoute() === route && String(page.id) === id;
     const info = await resource.getInfo({ artistId: id });
 
     if (!stillCurrent()) {
@@ -145,8 +297,6 @@ async function refreshArtist(root: Root, ids: Set<string>, generation: number, r
     if (!stillCurrent()) {
         return;
     }
-
-    const subpage = window.location.pathname.split('/')[2];
 
     if (!subpage) {
         for (const block of artistBlocks(page.landing)) {
@@ -165,11 +315,11 @@ async function refreshArtist(root: Root, ids: Set<string>, generation: number, r
 
         const trackIds = await resource.getArtistTrackIds({ artistId: id });
 
-        if (!stillCurrent() || !Array.isArray(trackIds)) {
+        if (!stillCurrent() || !list.isResolved || !Array.isArray(trackIds)) {
             return;
         }
 
-        await list.getTracksIds({ artistId: id, preloadedTrackIds: trackIds });
+        await refreshArtistTracks(list, trackIds, tracks, stillCurrent, id);
     } else if (subpage === 'albums') {
         await refreshArtistAlbums(page.albumsSubpage, resource, id, stillCurrent);
     }
@@ -233,33 +383,26 @@ async function refresh() {
     running = true;
 
     try {
-        while (pendingArtists.size || pendingAlbums.size) {
-            const artists = new Set(pendingArtists);
-            const albums = new Set(pendingAlbums);
-
-            pendingArtists.clear();
-            pendingAlbums.clear();
-
+        while (pendingArtists.size || pendingAlbums.size || pendingTracks.size) {
             const generation = revision;
             const route = currentRoute();
 
             for (const root of roots) {
                 try {
-                    await refreshAlbum(root, albums, generation, route);
-                    await refreshArtist(root, artists, generation, route);
+                    await refreshAlbum(root, pendingAlbums, pendingTracks, generation, route);
+
+                    if (revision === generation && roots.has(root) && currentRoute() === route) {
+                        await refreshArtist(root, pendingArtists, pendingTracks, generation, route);
+                    }
                 } catch (error) {
                     console.warn('[PulseSync] Could not refresh library page', error);
                 }
             }
 
-            if (revision !== generation) {
-                for (const id of artists) {
-                    pendingArtists.add(id);
-                }
-
-                for (const id of albums) {
-                    pendingAlbums.add(id);
-                }
+            if (revision === generation) {
+                pendingArtists.clear();
+                pendingAlbums.clear();
+                pendingTracks.clear();
             }
         }
     } finally {

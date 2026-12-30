@@ -7,16 +7,7 @@ import {
     YNISON_EXPERIMENT_DISABLED_DESCRIPTION,
 } from '../../hooks/useYnisonExperimentEnabled';
 
-type LastFmImage = {
-    '#text'?: string;
-    size?: string;
-};
-
-type LastFmUser = {
-    image?: LastFmImage[];
-    name?: string;
-    playcount?: number | string;
-};
+type LastFmUser = { name: string };
 
 const LASTFM_PREFIX = 'modSettings.scrobblers.lastfm.';
 
@@ -25,8 +16,6 @@ const lastFmText = {
     logout: 'Выйти из LastFM',
     enable: 'Скробблинг в LastFM',
     separator: 'Разделитель между артистами при скробблинге треков с несколькими артистами',
-    sync: 'Синхронизировать лайки',
-    syncDescription: 'Автоматически лайкает/анлайкает треки в LastFM',
     ynison: 'Использовать Ynison',
     ynisonDescription: 'Скробблить проигрывания даже с других устройств',
     restricted: 'Недоступно в вашем регионе или регионе VPN',
@@ -43,7 +32,7 @@ LastFmSettings.searchTerms = [
     'lastfm-account',
     ...Object.values(lastFmText),
     YNISON_EXPERIMENT_DISABLED_DESCRIPTION,
-    ...['enable', 'separatorType', 'autoLike', 'fromYnison'].map((key) => LASTFM_PREFIX + key),
+    ...['enable', 'separatorType', 'fromYnison'].map((key) => LASTFM_PREFIX + key),
     ...separatorOptions.flatMap(({ label, description }) => [label, description]),
 ];
 
@@ -58,29 +47,11 @@ function normalizeUserInfo(value: unknown): LastFmUser | null {
         return null;
     }
 
-    return candidate as LastFmUser;
-}
-
-function getAvatarUrl(userInfo: LastFmUser | null) {
-    const images = userInfo?.image;
-
-    return (
-        images?.find((image) => image.size === 'extralarge')?.['#text'] ??
-        images?.find((image) => image.size === 'large')?.['#text'] ??
-        images?.find((image) => image.size === 'medium')?.['#text'] ??
-        images?.[0]?.['#text']
-    );
+    return { name: candidate.name };
 }
 
 function getUserTitle(userInfo: LastFmUser | null) {
-    if (!userInfo) {
-        return 'LastFM';
-    }
-
-    const name = userInfo.name || 'LastFM';
-    const playcount = Number(userInfo.playcount);
-
-    return Number.isFinite(playcount) ? `${name} (${playcount.toLocaleString()})` : name;
+    return userInfo?.name || 'LastFM';
 }
 
 LastFmSettings.loadSearchTerms = async (api: ModSettingsApi) => {
@@ -91,7 +62,6 @@ export function LastFmSettings({ api }: { api: ModSettingsApi | undefined }) {
     const ynisonExperimentEnabled = useYnisonExperimentEnabled();
     const enabled = useModSetting<boolean>(api, `${LASTFM_PREFIX}enable`, false);
     const separator = useModSetting<number>(api, `${LASTFM_PREFIX}separatorType`, 0);
-    const autoLike = useModSetting<boolean>(api, `${LASTFM_PREFIX}autoLike`, false);
     const fromYnison = useModSetting<boolean>(api, `${LASTFM_PREFIX}fromYnison`, false);
     const [userInfo, setUserInfo] = useState<LastFmUser | null>(null);
     const [isYnisonAvailable, setIsYnisonAvailable] = useState(false);
@@ -178,7 +148,6 @@ export function LastFmSettings({ api }: { api: ModSettingsApi | undefined }) {
             id: 'lastfm-account',
             type: 'action',
             props: {
-                avatarUrl: getAvatarUrl(userInfo),
                 title: getUserTitle(userInfo),
                 description: userInfo ? lastFmText.logout : (authError ?? lastFmText.login),
                 disabled: !api || isAuthBusy,
@@ -208,17 +177,6 @@ export function LastFmSettings({ api }: { api: ModSettingsApi | undefined }) {
             },
         },
         {
-            id: `${LASTFM_PREFIX}autoLike`,
-            type: 'toggle',
-            props: {
-                title: lastFmText.sync,
-                description: lastFmText.syncDescription,
-                checked: autoLike.value,
-                disabled: !hasUser || !enabled.value || autoLike.isLoading,
-                onChange: (value) => void autoLike.update(value),
-            },
-        },
-        {
             id: `${LASTFM_PREFIX}fromYnison`,
             type: 'toggle',
             props: {
@@ -240,7 +198,7 @@ export function LastFmSettings({ api }: { api: ModSettingsApi | undefined }) {
         <SettingsSection
             title="Скробблинг"
             items={items}
-            error={enabled.error ?? separator.error ?? autoLike.error ?? fromYnison.error}
+            error={enabled.error ?? separator.error ?? fromYnison.error}
         />
     );
 }

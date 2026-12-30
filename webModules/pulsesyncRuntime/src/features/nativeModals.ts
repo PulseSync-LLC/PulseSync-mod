@@ -2,6 +2,8 @@ import type { FormModalOptions, FormValues, ModalOptions, NativeField } from '@p
 import type { Cleanup } from '../contracts';
 import { initialFormValues, normalizeNativeFields, validateFormValues } from './nativeFields';
 
+type NativeModalTrack = { artists?: string; coverUri?: string };
+
 export type NativeModal = {
     id: string;
     kind: 'alert' | 'confirm' | 'form';
@@ -9,6 +11,7 @@ export type NativeModal = {
     message: string;
     confirmLabel: string;
     cancelLabel: string;
+    track?: NativeModalTrack;
     fields?: readonly NativeField[];
     values?: FormValues;
     errors?: Record<string, string>;
@@ -86,9 +89,18 @@ export async function showFormModal(
     requestId?: string,
 ): Promise<FormValues | null> {
     const fields = normalizeNativeFields(options?.fields);
-    const result = await enqueueModal('form', options, ownerId, requestId, fields);
+    const result = await enqueueModal('form', options, ownerId, requestId, { fields });
 
     return result && typeof result === 'object' ? result : null;
+}
+
+export async function showTrackModal(
+    options: ModalOptions,
+    loadTrack: () => Promise<NativeModalTrack>,
+    ownerId: string,
+    requestId: string,
+): Promise<boolean> {
+    return (await enqueueModal('confirm', options, ownerId, requestId, { loadTrack })) === true;
 }
 
 function enqueueModal(
@@ -96,7 +108,7 @@ function enqueueModal(
     options: ModalOptions,
     ownerId?: string,
     requestId?: string,
-    fields?: NativeField[],
+    { fields, loadTrack }: { fields?: NativeField[]; loadTrack?: () => Promise<NativeModalTrack> } = {},
 ): Promise<ModalResult> {
     const title = readText(options?.title, 'title', 200);
     const message = readText(options?.message, 'message', 5000);
@@ -134,6 +146,7 @@ function enqueueModal(
             message,
             confirmLabel,
             cancelLabel,
+            ...(loadTrack ? { track: {} } : {}),
             ...(fields
                 ? {
                       fields,
@@ -202,6 +215,17 @@ function enqueueModal(
         entry = { modal, ownerId: owner, resolve, reject };
         pending.set(id, entry);
         listener?.();
+
+        if (loadTrack) {
+            void loadTrack()
+                .then((track) => {
+                    if (pending.get(id) === entry) {
+                        entry.modal = { ...entry.modal, track };
+                        listener?.();
+                    }
+                })
+                .catch(() => undefined);
+        }
     });
 }
 

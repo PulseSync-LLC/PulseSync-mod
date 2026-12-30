@@ -11,6 +11,21 @@ export function callOriginalPlayerMethod(player: PulseSyncPlayer, methodName: st
     return originalMethod?.apply(player, args);
 }
 
+export function wouldPauseOnToggle(player: PulseSyncPlayer) {
+    const controller = player.playbackController?.getPlayback?.()?.mediaController;
+    const mediaPlayer = controller?.currentMediaPlayer?.value;
+
+    if (controller?.pausedEntityPlay || mediaPlayer?.pausedGaplessPlay) {
+        return false;
+    }
+
+    return Boolean(
+        (controller?.playDiagnostic && !controller.playDiagnostic.finished) ||
+        mediaPlayer?.pendingGaplessPlay ||
+        ['playing', 'loadingMediaSource', 'buffering'].includes(player.state?.playerState?.status?.value),
+    );
+}
+
 export function syncLocalPlaybackState(shouldPlay: boolean) {
     const player = getPlayerInstance();
 
@@ -18,9 +33,7 @@ export function syncLocalPlaybackState(shouldPlay: boolean) {
         return;
     }
 
-    const isPlaying = player.state?.playerState?.status?.value === 'playing';
-
-    if (isPlaying === shouldPlay) {
+    if (wouldPauseOnToggle(player) === shouldPlay) {
         return;
     }
 

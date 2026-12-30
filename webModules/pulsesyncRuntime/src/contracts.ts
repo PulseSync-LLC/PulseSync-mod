@@ -1,4 +1,5 @@
 import type { MusicDesktopBridge, ShortcutsHelperAction, ShortcutsHelperResult } from '../../shared/musicDesktop';
+import type { PulseSyncSubscriptionApi } from '../../shared/subscription';
 import type { DownloadsClient } from '../../shared/downloads';
 import type { PulseSyncApi as PublicPulseSyncApi } from '@pulsesync/yamusic-types';
 import type { NativeControlTools, NativeControlsRenderer } from './features/nativeControls';
@@ -30,10 +31,12 @@ export type PulseSyncPlayer = Record<string, any> & {
     togglePause?: (...args: unknown[]) => unknown;
 };
 
-export type PulseSyncApi = PublicPulseSyncApi &
+export type PulseSyncClient = PublicPulseSyncApi & PulseSyncSubscriptionApi;
+
+export type PulseSyncApi = PulseSyncClient &
     DownloadsClient &
     UnknownRecord & {
-        readonly client: Readonly<PublicPulseSyncApi>;
+        readonly client: Readonly<PulseSyncClient>;
         _addonSettings: AddonSettingsSnapshot;
         _addonSettingsListeners: Map<string, Set<(settings: AddonSettings) => void>>;
         _modSettingsListeners: Map<string, Set<ModSettingListener>>;
@@ -45,6 +48,8 @@ export type PulseSyncApi = PublicPulseSyncApi &
         clearAddonNotifications: (ownerId: string) => void;
         registerNativeModals: (listener: () => void) => Cleanup;
         getNativeModal: () => NativeModal | undefined;
+        getListeningRoomPanel: typeof import('./features/listening/roomPanel').getListeningRoomPanel;
+        subscribeListeningRoomPanel: typeof import('./features/listening/roomPanel').subscribeListeningRoomPanel;
         clearAddonModals: (ownerId: string) => void;
         getModSetting: (key: unknown) => Promise<unknown>;
         getModSettingSnapshot: (key: unknown) => unknown;
@@ -53,6 +58,7 @@ export type PulseSyncApi = PublicPulseSyncApi &
         registerNativeResourceResolver: typeof import('./features/resourceReads').registerNativeResourceResolver;
         readResource: typeof import('./features/resourceReads').readResource;
         getNativeLyrics: typeof import('./features/resourceReads').getNativeLyrics;
+        getNativeLyricsWithMetadata: typeof import('./features/resourceReads').getNativeLyricsWithMetadata;
         isInternalResourceCall: typeof import('./features/resourceHooks').isInternalResourceCall;
         executeResourceCall: typeof import('./features/resourceHooks').executeResourceCall;
         registerResourceHook: typeof import('./features/resourceHooks').registerResourceHook;
@@ -60,6 +66,7 @@ export type PulseSyncApi = PublicPulseSyncApi &
         applyMetadataResponse: (kind: string, value: unknown) => unknown;
         registerNativeMetadataModel: typeof import('./features/metadataLive').registerNativeMetadataModel;
         registerNativeMetadataRoot: typeof import('./features/libraryLive').registerNativeMetadataRoot;
+        hasLibraryAlbum: typeof import('./features/libraryOverrides').hasLibraryAlbum;
         registerNativeTrackDownloads: typeof import('./features/downloads').registerNativeTrackDownloads;
         registerNativeLocalTracks: typeof import('./features/localTracks').registerNativeLocalTracks;
         getTrackReplacement: (trackId: unknown) => string | null;
@@ -89,8 +96,8 @@ export type PulseSyncApi = PublicPulseSyncApi &
 
 export type RuntimeServices = {
     getLastWasapiOutputState: () => unknown;
-    installStationPlayerProxy: (player: PulseSyncPlayer) => void;
-    bindWasapiCrossfadePlayer: (player: PulseSyncPlayer) => void;
+    installStationPlayerProxy: (player: PulseSyncPlayer | null) => void;
+    bindWasapiCrossfadePlayer: (player: PulseSyncPlayer | null) => void;
     syncWasapiCrossfadePolicy: () => void;
     syncWasapiPlayerHold: (state: unknown) => void;
 };
@@ -187,6 +194,7 @@ declare global {
         __pulseSyncYaspNativeAudioSourceConfigHookInstalled?: boolean;
         Ya?: { YaspAudioElement?: Record<string, any> };
         __pulseSyncYandexStationCastEnabled?: boolean;
+        __pulseSyncListeningLockUntil?: number;
         ENABLE_YANDEX_STATION_CAST?: () => boolean;
         pulseSyncYandexStationCast?: Record<string, any>;
         __pulsesyncDesktopListenerRegistered?: boolean;

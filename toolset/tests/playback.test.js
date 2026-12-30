@@ -33,12 +33,13 @@ function loadMain(file, globals = {}) {
                 return {
                     default: class {
                         get() {
-                            return { key: 'dummy' };
+                            return { key: 'dummy', name: 'Listener' };
                         }
                     },
                 };
-            if (name.endsWith('LastFmApi')) return { LastFmApi: class {} };
+            if (name.endsWith('LastFmApi')) return loadMain('scrobble/services/lastfm/api/LastFmApi.js');
             if (name.includes('store')) return store;
+            if (name === './yaspAudioFormat.js') return require('../../src/main/lib/yaspAudioFormat.js');
             if (['crypto', 'events'].includes(name)) return require(name);
             return {};
         },
@@ -60,7 +61,6 @@ const playback = (id, liked, status = 'playing') => ({
     isPlaying: status === 'playing',
     actionsStore: { isLiked: liked },
 });
-const remote = (name, loved) => ({ name, loved, artist: { name: 'artist' } });
 const drain = () => new Promise((resolve) => setImmediate(resolve));
 
 function setup() {
@@ -72,12 +72,22 @@ function setup() {
     const calls = [];
     const manager = new ScrobblerManager();
     const last = new LastFmScrobbler();
-    last.updateNowPlaying = async (track) => remote(track.title, '0');
-    last.sendScrobble = (track) => calls.push('last:' + track.id);
+    const methods = [];
+    last.api.request = async (method, params) => {
+        methods.push(method);
+        const result = { ignoredMessage: { code: '0' } };
+        if (method === 'track.updateNowPlaying') return { nowplaying: result };
+        if (method === 'track.scrobble') {
+            calls.push('last:' + params.track);
+            return { scrobbles: { scrobble: result } };
+        }
+        assert.fail('Unexpected Last.fm request: ' + method);
+    };
     manager.registerScrobbler(last, new PulseSyncScrobbler({ updateTrackInfo: (track) => calls.push('ps:' + track.id) }));
     return {
         manager,
         last,
+        methods,
         calls,
         advance: (seconds) => {
             now += seconds * 1000;
@@ -121,43 +131,43 @@ test('local end leaves remote playback intact, empty Ynison queue closes its own
     assert.equal(manager.currentTrackId, null);
 });
 
-test('like changes bypass the status throttle, serialize in-flight changes and skip repeats or absent flags', async () => {
-    const { manager, last, calls } = setup();
-    const pending = Promise.withResolvers();
-    last.api.like = (name) => {
-        calls.push('love:' + name);
-        return pending.promise;
+test('Last.fm uses only token and session requests for authentication and reads the stored username locally', async () => {
+    const { last, methods } = setup();
+    last.api.request = async (method, params) => {
+        methods.push(method);
+        if (method === 'auth.getToken') return { token: 'token' };
+        assert.equal(method, 'auth.getSession');
+        assert.equal(params.token, 'token');
+        return { session: { name: 'Listener', key: 'dummy' } };
     };
-    last.api.unlike = (name) => calls.push('unlove:' + name);
-    manager.processPlayingState(playback('A', false));
-    await drain();
-    for (const value of [true, true, undefined, '0', false]) manager.handlePlayingState(playback('A', value));
-    assert.deepEqual(calls, ['love:A']);
-    pending.resolve();
-    await drain();
-    manager.handlePlayingState(playback('A', false));
-    assert.deepEqual(calls, ['love:A', 'unlove:A']);
+
+    const token = await last.api.getToken();
+    const session = await last.api.getSession(token);
+    assert.deepEqual({ ...last.getUserInfo().user }, { name: session.name });
+    assert.deepEqual(methods, ['auth.getToken', 'auth.getSession']);
 });
 
-test('stale Last.fm replies and mismatches for the same artist cannot update another track', async () => {
-    const { manager, last, calls } = setup();
-    last.api.like = (name) => calls.push(name);
-    const pending = Promise.withResolvers();
-    last.updateNowPlaying = (track) => (track.id === 'A' ? pending.promise : Promise.resolve(remote('A', '0')));
-    manager.processPlayingState(playback('A', true));
-    manager.handlePlayingState(playback('B', true));
-    pending.resolve(remote('A', '0'));
+test('legacy autoLike and like changes leave Last.fm requests limited to now playing and scrobbling', async () => {
+    const { manager, methods, advance } = setup();
+    manager.processPlayingState(playback('A', false));
     await drain();
-    assert.deepEqual(calls, []);
-    clearTimeout(manager.debounceTimeout);
-    manager.processPlayingState(playback('B', true));
+    for (const liked of [true, true, undefined, '0', false]) manager.handlePlayingState(playback('A', liked));
+    advance(95);
+    manager.handlePlayingState(playback('A', false, 'ended'));
     await drain();
-    assert.deepEqual(calls, []);
+    assert.deepEqual(methods, ['track.updateNowPlaying', 'track.scrobble']);
 });
 
 function loadPlayerSignals() {
+    const chunks = 'src/app/_next/static/chunks';
+    const chunk = fs.readdirSync(path.resolve(__dirname, '../..', chunks)).find((name) => {
+        if (!name.endsWith('.js')) return false;
+        const code = read(`${chunks}/${name}`);
+        return /^\s*82141: /m.test(code) && /^\s*43297: /m.test(code);
+    });
+    assert.ok(chunk, 'Missing player signals chunk');
     const self = {};
-    vm.runInNewContext(read('src/app/_next/static/chunks/8614-57c2a4261c79ad9b.js'), { self });
+    vm.runInNewContext(read(`${chunks}/${chunk}`), { self });
     const modules = self.webpackChunk_N_E[0][1];
     const signals = {};
     const exports = {};
@@ -206,12 +216,16 @@ test('unsubscribed player callbacks are collectible after 100 and 500 transition
     }
     for (const count of [100, 400]) {
         for (let i = 0; i < count; i++) bind();
-        // V8 may keep the latest callback for each signal alive in the current stack.
-        await drain();
-        global.gc();
-        await drain();
-        global.gc();
-        assert.ok(refs.filter((entry) => entry.deref()).length <= 2);
+        // A successful deref() keeps its target alive until the end of the current turn.
+        // Give V8 separate turns to finish collection, allowing one recent callback per signal.
+        let retained;
+        for (let attempt = 0; attempt < 8; attempt++) {
+            await drain();
+            await global.gc({ type: 'major', execution: 'async' });
+            retained = refs.filter((entry) => entry.deref()).length;
+            if (retained <= 2) break;
+        }
+        assert.ok(retained <= 2, `Retained ${retained} of ${refs.length} unsubscribed callbacks after collection`);
         assert.equal(computed.value, 'track');
     }
 });

@@ -3,12 +3,22 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const semver = require('semver');
 const { createToolsetCore } = require('../core.js');
+const { compareDependencies } = require('../../dataminer/dependencies.js');
 const sources = require('./dataminer-sources.json');
 
 const root = path.resolve(__dirname, '../..');
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 let stage = 'checking version inputs';
-const requiredSnapshots = ['simpleRoutes.json', 'simplePages.json', 'experiments.json', 'formatted_ru.json', 'icons.json', 'mobxConstructs.json', 'cssClasses.json'];
+const requiredSnapshots = [
+    'simpleRoutes.json',
+    'simplePages.json',
+    'experiments.json',
+    'formatted_ru.json',
+    'icons.json',
+    'mobxConstructs.json',
+    'cssClasses.json',
+    'dependencies.json',
+];
 
 function runNode(args) {
     const result = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
@@ -45,6 +55,22 @@ async function main() {
         const output = path.join(root, 'dataminer/output', version.replaceAll('.', '_'));
         runNode(['dataminer/dataminer.js', destination, output]);
         for (const file of requiredSnapshots) JSON.parse(fs.readFileSync(path.join(output, file), 'utf8'));
+    }
+
+    stage = 'comparing vanilla and mod dependencies';
+    const output = path.join(root, 'dataminer/output');
+    const dependencies = compareDependencies(path.join(output, newVersion.replaceAll('.', '_')), newVersion);
+    fs.writeFileSync(path.join(output, 'dependencies.json'), JSON.stringify(dependencies, null, 2));
+    if (process.env.GITHUB_STEP_SUMMARY) {
+        const { same, changed, onlyVanilla, onlyMod } = dependencies;
+        const summary = [
+            `### Зависимости ЯМ ${newVersion} и PulseSync ${dependencies.modVersion}`,
+            '',
+            `Совпадают ${same.length} · отличаются ${changed.length} · только ЯМ ${onlyVanilla.length} · только мод ${onlyMod.length}.`,
+            `За пределами диапазона ЯМ — ${changed.filter((item) => item.outsideRange).length}. Сменили основную версию — ${changed.filter((item) => item.majorChanged).length}.`,
+            '',
+        ];
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n'));
     }
 
     stage = 'comparing snapshots';

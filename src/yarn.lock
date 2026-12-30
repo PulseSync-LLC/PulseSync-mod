@@ -513,6 +513,21 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@pulsesync/electron-taskbar-thumbnail@npm:0.2.0":
+  version: 0.2.0
+  resolution: "@pulsesync/electron-taskbar-thumbnail@npm:0.2.0"
+  peerDependencies:
+    electron: ">=38"
+  dependenciesMeta:
+    electron:
+      built: false
+  peerDependenciesMeta:
+    electron:
+      optional: true
+  checksum: 10c0/12567d89cccab035a1e384f4f24e54c7f3fccdea8db3213b7e0ecf9b1abe2811a151b1c33c9f476f4ec7837e983c102f0df8c8b2cd34cd8869b66acdb1438052
+  languageName: node
+  linkType: hard
+
 "@sapphire/async-queue@npm:^1.5.3":
   version: 1.5.5
   resolution: "@sapphire/async-queue@npm:1.5.5"
@@ -585,6 +600,7 @@ __metadata:
   dependencies:
     "@babel/parser": "npm:^8.1.2"
     "@formatjs/icu-messageformat-parser": "npm:~3.5.23"
+    "@pulsesync/electron-taskbar-thumbnail": "npm:0.2.0"
     "@xhayper/discord-rpc": "npm:^1.5.1"
     "@yandex-music-int/electron-certificate-verification": "file:vendor/electron-certificate-verification-0.0.1-canary-7cde337ab64229053db49b22b436a9788aac602b.tgz"
     axios: "npm:^1.21.1"
@@ -804,14 +820,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"discord-api-types@npm:^0.38.33, discord-api-types@npm:^0.38.50":
-  version: 0.38.53
-  resolution: "discord-api-types@npm:0.38.53"
-  checksum: 10c0/fb101743794e2b17be5056eff5eda1fd5c0970f9fb909f0c77ab1a79d989cacbfba71a7130e4fc3ac68bc6b46cf42e14462ab55ba6aeb645ae409215ef505783
-  languageName: node
-  linkType: hard
-
-"discord-api-types@npm:^0.38.55":
+"discord-api-types@npm:^0.38.33, discord-api-types@npm:^0.38.50, discord-api-types@npm:^0.38.55":
   version: 0.38.57
   resolution: "discord-api-types@npm:0.38.57"
   checksum: 10c0/84970528136bc6950a000fb4b382cc6e8bab435f28e752db358b16ca2593c34869b749eb17a3206c47b5ca98f1c616eeb32c984701ff4b5edc51c0f2e2ce32d4
@@ -1431,12 +1440,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"semver@npm:^7.8.5":
-  version: 7.8.5
-  resolution: "semver@npm:7.8.5"
+"semver@npm:^7.8.5, semver@npm:~7.8.6":
+  version: 7.8.6
+  resolution: "semver@npm:7.8.6"
   bin:
     semver: bin/semver.js
-  checksum: 10c0/b1f3127a5be8125a94f37188b361c212466c292c6910adce3ec106cff5dc211ccaedc4739c11bb70fda59d6fc1f040a9bca289f4e093451521a2372e5231fe0c
+  checksum: 10c0/bf0a4d16eb067e5391323649e46b4a268644d7f8ee88e37c7668d35e861ec145b6e7df576d898007fc0d9a2cedcbc33f71460aa3bbea18eedfa5af58c064d7fe
   languageName: node
   linkType: hard
 
@@ -1446,15 +1455,6 @@ __metadata:
   bin:
     semver: bin/semver.js
   checksum: 10c0/5215ad0234e2845d4ea5bb9d836d42b03499546ddafb12075566899fc617f68794bb6f146076b6881d755de17d6c6cc73372555879ec7dce2c2feee947866ad2
-  languageName: node
-  linkType: hard
-
-"semver@npm:~7.8.6":
-  version: 7.8.6
-  resolution: "semver@npm:7.8.6"
-  bin:
-    semver: bin/semver.js
-  checksum: 10c0/bf0a4d16eb067e5391323649e46b4a268644d7f8ee88e37c7668d35e861ec145b6e7df576d898007fc0d9a2cedcbc33f71460aa3bbea18eedfa5af58c064d7fe
   languageName: node
   linkType: hard
 
@@ -1654,16 +1654,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"type-fest@npm:^5.0.0":
-  version: 5.8.0
-  resolution: "type-fest@npm:5.8.0"
-  dependencies:
-    tagged-tag: "npm:^1.0.0"
-  checksum: 10c0/c8aae118a763d550a9552a511dff6b71840a23dab4edf693cf1c4df22596942794e6f6723389bd9036a90182249d915158bacf0815a1ae87f05f901b1d5f574e
-  languageName: node
-  linkType: hard
-
-"type-fest@npm:^5.10.0":
+"type-fest@npm:^5.0.0, type-fest@npm:^5.10.0":
   version: 5.10.0
   resolution: "type-fest@npm:5.10.0"
   dependencies:

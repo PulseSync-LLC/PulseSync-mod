@@ -130,5 +130,7 @@ export const STANDARD_SLOT_RESOLVERS = Object.freeze({
 export type PulseSyncStandardSlotName = keyof typeof STANDARD_SLOT_RESOLVERS
 
 export function resolveStandardSlot(slotName: string): Element | null {
-    return STANDARD_SLOT_RESOLVERS[slotName as PulseSyncStandardSlotName]?.() ?? null
+    return Object.hasOwn(STANDARD_SLOT_RESOLVERS, slotName)
+        ? STANDARD_SLOT_RESOLVERS[slotName as PulseSyncStandardSlotName]()
+        : null
 }

@@ -93,11 +93,27 @@ export function readResource(
     });
 }
 
-export function getNativeLyrics(
+export type NativeLyricsResult = {
+    text: string;
+    writers: string[];
+    major: { id: string | number | null; name: string; prettyName: string | null } | null;
+};
+
+export async function getNativeLyrics(
     trackId: string,
     format: 'LRC' | 'TEXT' = 'LRC',
     signal: AbortSignal,
 ): Promise<string | null> {
+    const result = await getNativeLyricsWithMetadata(trackId, format, signal);
+
+    return result?.text ?? null;
+}
+
+export function getNativeLyricsWithMetadata(
+    trackId: string,
+    format: 'LRC' | 'TEXT' = 'LRC',
+    signal: AbortSignal,
+): Promise<NativeLyricsResult | null> {
     if (
         typeof trackId !== 'string' ||
         !/^[0-9]{1,16}(?::[0-9]{1,16})?$/.test(trackId) ||
@@ -129,25 +145,70 @@ export function getNativeLyrics(
         );
         const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${trackId}${timeStamp}`));
         const sign = btoa(String.fromCharCode(...new Uint8Array(signature)));
-        const response = await callNativeResource(
-            resolve('TracksResource'),
-            'getLyrics',
-            { trackId, format, timeStamp, sign },
-            signal,
-        );
 
-        if (!response?.downloadUrl) {
-            return null;
+        try {
+            const response = await callNativeResource(
+                resolve('TracksResource'),
+                'getLyrics',
+                { trackId, format, timeStamp, sign },
+                signal,
+            );
+
+            if (!response?.downloadUrl) {
+                return null;
+            }
+
+            const url = new URL(response.downloadUrl);
+
+            if (url.protocol !== 'https:') {
+                throw new TypeError('Invalid native lyrics URL');
+            }
+
+            const text = await callNativeResource(resolve('PrefixlessResource'), 'getLyricsText', url.href, signal);
+
+            if (typeof text !== 'string') {
+                return null;
+            }
+
+            const major = response.major;
+
+            return copyResourceData({
+                text,
+                writers: Array.isArray(response.writers)
+                    ? response.writers.filter((writer: unknown) => typeof writer === 'string')
+                    : [],
+                major:
+                    major && typeof major.name === 'string'
+                        ? {
+                              id: typeof major.id === 'number' || typeof major.id === 'string' ? major.id : null,
+                              name: major.name,
+                              prettyName: typeof major.prettyName === 'string' ? major.prettyName : null,
+                          }
+                        : null,
+            });
+        } catch (error) {
+            signal.throwIfAborted();
+
+            const failure = error as {
+                status?: number;
+                statusCode?: number;
+                response?: { status?: number; statusCode?: number };
+                cause?: { status?: number; statusCode?: number; response?: { status?: number; statusCode?: number } };
+            } | null;
+            const response = failure?.response ?? failure?.cause?.response;
+            const status =
+                failure?.status ??
+                failure?.statusCode ??
+                response?.statusCode ??
+                response?.status ??
+                failure?.cause?.statusCode ??
+                failure?.cause?.status;
+
+            if (status === 404) {
+                return null;
+            }
+
+            throw error;
         }
-
-        const url = new URL(response.downloadUrl);
-
-        if (url.protocol !== 'https:') {
-            throw new TypeError('Invalid native lyrics URL');
-        }
-
-        const text = await callNativeResource(resolve('PrefixlessResource'), 'getLyricsText', url.href, signal);
-
-        return typeof text === 'string' ? copyResourceData(text) : null;
     });
 }

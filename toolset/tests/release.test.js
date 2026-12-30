@@ -429,23 +429,31 @@ test('missing base commit enables the build instead of silently skipping it', (t
     );
 });
 
-test('development publication uses change detection or a spoof ref without installing dependencies or running tests', (t) => {
+test('dev checks share the verified base and only build the current head for relevant changes, Spoof or manual runs', (t) => {
     const yaml = require('js-yaml');
     const workflow = yaml.load(fs.readFileSync(path.join(__dirname, '../../.github/workflows/branch-build.yml'), 'utf8'));
-    assert.equal(workflow.jobs.build.needs, 'changes');
-    assert(workflow.jobs.build.if.includes("needs.changes.outputs.build == 'true'"));
-    assert.equal(workflow.jobs.changes.outputs.build, '${{ steps.changes.outputs.build }}');
-    assert.equal(workflow.jobs.changes['runs-on'], 'ubuntu-latest');
-    assert.equal(workflow.jobs.changes.permissions.contents, 'read');
-    const changes = workflow.jobs.changes.steps.find((step) => step.id === 'changes');
-    assert.equal(changes.env.SPOOF_REF, '${{ inputs.ref }}');
-    const commands = workflow.jobs.changes.steps.map((step) => step.run).filter(Boolean);
-    assert.equal(commands.length, 1);
+    const ci = yaml.load(fs.readFileSync(path.join(__dirname, '../../.github/workflows/ci.yml'), 'utf8'));
+    assert.equal(workflow.jobs.build.needs, 'checks');
+    assert(workflow.jobs.build.if.includes("needs.checks.outputs.build == 'true'"));
+    assert.equal(workflow.jobs.checks.uses, './.github/workflows/ci.yml');
+    assert.equal(workflow.jobs.checks.with.force_build, "${{ inputs.ref != '' || github.event_name == 'workflow_dispatch' }}");
+    assert.equal(ci.on.workflow_call.outputs.build.value, '${{ jobs.checks.outputs.build }}');
+    assert.equal(ci.jobs.checks.outputs.build, '${{ steps.changes.outputs.build }}');
+    assert.equal(ci.jobs.checks['runs-on'], 'ubuntu-latest');
+    assert.equal(ci.permissions.contents, 'read');
+    const step = (id) => ci.jobs.checks.steps.find((entry) => entry.id === id);
+    assert.equal(step('published').run, 'node toolset/ci/branchRelease.js --base');
+    assert.equal(step('scope').env.CI_BASE, '${{ github.event.pull_request.base.sha || steps.published.outputs.base }}');
+    const changes = step('changes');
+    assert.equal(changes.if, "inputs.ref != ''");
+    assert.equal(changes.env.CI_BASE, '${{ steps.published.outputs.base }}');
+    assert.equal(changes.env.FORCE_BUILD, '${{ inputs.force_build }}');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pulsesync-branch-workflow-test-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const outputPath = path.join(root, 'output');
     const callsPath = path.join(root, 'calls');
     const script = `
+gh() { printf '%s\\n' "$DEV_HEAD"; }
 node() {
     printf '%s\\n' "$*" >> "$NODE_CALLS"
     [ "$#" -eq 1 ] && [ "$1" = 'toolset/utils/branchBuildChanges.js' ] || return 1
@@ -453,11 +461,13 @@ node() {
 }
 npm() { return 1; }
 yarn() { return 1; }
-${commands[0]}`;
-    for (const { spoofRef, detectedBuild, expectedBuild } of [
-        { spoofRef: '', detectedBuild: 'true', expectedBuild: 'true' },
-        { spoofRef: '', detectedBuild: 'false', expectedBuild: 'false' },
-        { spoofRef: 'a'.repeat(40), detectedBuild: 'false', expectedBuild: 'true' },
+${changes.run}`;
+    const ref = 'a'.repeat(40);
+    for (const { forceBuild, detectedBuild, expectedBuild, head = ref } of [
+        { forceBuild: false, detectedBuild: 'true', expectedBuild: 'true' },
+        { forceBuild: false, detectedBuild: 'false', expectedBuild: 'false' },
+        { forceBuild: true, detectedBuild: 'false', expectedBuild: 'true' },
+        { forceBuild: true, detectedBuild: 'true', expectedBuild: 'false', head: 'b'.repeat(40) },
     ]) {
         fs.writeFileSync(outputPath, '');
         fs.writeFileSync(callsPath, '');
@@ -465,14 +475,18 @@ ${commands[0]}`;
             cwd: root,
             env: {
                 ...process.env,
-                SPOOF_REF: spoofRef,
+                BUILD_SHA: ref,
+                DEV_HEAD: head,
+                FORCE_BUILD: String(forceBuild),
+                GITHUB_REPOSITORY: 'owner/mod',
+                GITHUB_STEP_SUMMARY: path.join(root, 'summary').replaceAll('\\', '/'),
                 DETECTED_BUILD: detectedBuild,
                 GITHUB_OUTPUT: outputPath.replaceAll('\\', '/'),
                 NODE_CALLS: callsPath.replaceAll('\\', '/'),
             },
         });
         assert.equal(fs.readFileSync(outputPath, 'utf8').trim(), `build=${expectedBuild}`);
-        assert.equal(fs.readFileSync(callsPath, 'utf8').trim(), spoofRef ? '' : 'toolset/utils/branchBuildChanges.js');
+        assert.equal(fs.readFileSync(callsPath, 'utf8').trim(), forceBuild || head !== ref ? '' : 'toolset/utils/branchBuildChanges.js');
     }
     assert(workflow.on.workflow_dispatch !== undefined);
 });

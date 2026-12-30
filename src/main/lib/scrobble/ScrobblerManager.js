@@ -81,16 +81,15 @@ class ScrobblerManager {
 
         // Close the previous session immediately, before the next now-playing request is debounced.
         if (!sameTrack && !this.fromYnison) this.finishPlayback();
+        if (sameTrack && !this.fromYnison && playingState.pulseSyncSharedUpload) {
+            for (const service of this.scrobblers) {
+                if (service.isEnabled()) service.refreshTrackMetadata?.(playingState);
+            }
+        }
         if (sameTrack && !playingState.isPlaying && this.currentTrackPlaying && !this.fromYnison) {
             this.processPlayingState(playingState);
             return;
         }
-        if (sameTrack) {
-            for (const service of this.scrobblers) {
-                if (service.handleLikeState && service.isEnabled()) service.handleLikeState(playingState);
-            }
-        }
-
         if (sameTrack && samePlayingState) {
             const restarted = progress !== null && this.lastProcessedProgress !== null && progress < this.lastProcessedProgress;
             const restartedFromZero = progress === 0 && this.lastProcessedProgress && this.lastProcessedProgress > 0;

@@ -3,9 +3,14 @@ const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { randomUUID } = require('crypto');
 const { artists2string } = require('../utils.js');
 const { getFfmpegUpdater } = require('../ffmpegInstaller.js');
 const { createLyricsFrames, writeLyricsFrames } = require('./id3Lyrics.js');
+const { writeDirectMp3 } = require('./directMp3.js');
+const { writeDirectTags } = require('./directTags.js');
+
+const STDERR_LIMIT = 8192;
 
 function getReleaseYear(track) {
     const album = track?.albums?.[0];
@@ -17,48 +22,143 @@ function getReleaseYear(track) {
     }
 }
 
-function runProcess(command, args, logger, options = {}) {
-    return new Promise((resolve, reject) => {
-        const { signal } = options;
-        if (signal?.aborted) {
-            reject(signal.reason ?? new Error('ffmpeg aborted'));
-            return;
-        }
+async function getCoverCodec(coverPath) {
+    // The downloader uses a .jpg filename for every response, including PNG and WebP.
+    let file;
+    try {
+        file = await fs.open(coverPath, 'r');
+        const header = Buffer.alloc(3);
+        await file.read(header, 0, header.length, 0);
+        return header.readUIntBE(0, 3) === 0xffd8ff ? 'copy' : 'mjpeg';
+    } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+    } finally {
+        await file?.close();
+    }
+}
+
+async function runProcess(command, args, logger, { signal, streamTo } = {}) {
+    let transfer;
+    await new Promise((resolve, reject) => {
+        signal?.throwIfAborted();
 
         const child = spawn(command, args, {
             windowsHide: true,
-            stdio: ['ignore', 'pipe', 'pipe'],
+            stdio: [streamTo ? 'pipe' : 'ignore', 'ignore', 'pipe'],
         });
 
-        let stdout = '';
         let stderr = '';
-        let settled = false;
-        const finish = (fn, value) => {
-            if (settled) return;
-            settled = true;
-            signal?.removeEventListener('abort', abortProcess);
-            fn(value);
-        };
-
+        let processError;
+        let killTimer;
         const abortProcess = () => {
-            child.kill('SIGTERM');
-            finish(reject, signal.reason ?? new Error('ffmpeg aborted'));
+            if (child.kill('SIGTERM')) {
+                killTimer = setTimeout(() => child.kill('SIGKILL'), 2000);
+                killTimer.unref();
+            }
         };
 
         signal?.addEventListener('abort', abortProcess, { once: true });
-
-        child.stdout.on('data', (d) => (stdout += d.toString()));
-        child.stderr.on('data', (d) => (stderr += d.toString()));
-
-        child.on('error', (err) => finish(reject, err));
-        child.on('close', (code) => {
-            if (stdout) logger.info(stdout);
+        child.stderr?.setEncoding('utf8').on('data', (chunk) => {
+            stderr = (stderr + chunk).slice(-STDERR_LIMIT);
+        });
+        child.on('error', (error) => {
+            processError = error;
+        });
+        if (streamTo) {
+            child.stdin.on('error', (error) => {
+                processError ??= error;
+            });
+            child.once('spawn', () => {
+                transfer = streamTo(child.stdin).catch((error) => {
+                    processError = error;
+                    child.stdin.destroy();
+                    abortProcess();
+                });
+            });
+        }
+        // Even on abort, keep the job alive until FFmpeg has released its files.
+        child.once('close', async (code, exitSignal) => {
+            // The input pipeline may report its final write error after the child exits.
+            await transfer;
+            clearTimeout(killTimer);
+            signal?.removeEventListener('abort', abortProcess);
+            if (signal?.aborted) return reject(signal.reason ?? new Error('ffmpeg aborted'));
+            if (processError) return reject(processError);
             if (stderr) logger.warn(stderr);
-
-            if (code === 0) finish(resolve, { stdout, stderr });
-            else finish(reject, new Error(`ffmpeg exited with code ${code}`));
+            if (code === 0) resolve();
+            else reject(new Error(`ffmpeg exited with ${exitSignal ? 'signal ' + exitSignal : 'code ' + code}`));
         });
     });
+}
+
+async function removeTemporaryFile(filepath, logger) {
+    try {
+        await fs.rm(filepath, { force: true });
+    } catch (error) {
+        logger.warn(`Failed to remove temporary file: ${error.message}`);
+    }
+}
+
+// Different jobs may resolve to the same album/title or share an LRC basename.
+// Serialize just the final replacements, including rollback, for that path.
+const publishing = new Map();
+async function publishTrack(stagedTrack, finalFilepath, lrc, signal, logger) {
+    const { dir, name } = path.parse(path.resolve(finalFilepath));
+    const key = path.join(dir, name).toLowerCase();
+    const previous = publishing.get(key);
+    const pending = (async () => {
+        await previous?.catch(() => {});
+        await commitFiles(stagedTrack, finalFilepath, lrc, signal, logger);
+    })();
+    publishing.set(key, pending);
+    try {
+        await pending;
+    } finally {
+        if (publishing.get(key) === pending) publishing.delete(key);
+    }
+}
+
+async function commitFiles(stagedTrack, finalFilepath, lrc, signal, logger) {
+    signal?.throwIfAborted();
+    if (!lrc) return fs.rename(stagedTrack, finalFilepath);
+
+    // A rename commits one file at a time. Publish the audio last and restore the
+    // previous sidecar if the destination is locked or the download is canceled.
+    const { dir, name } = path.parse(finalFilepath);
+    const lyricsPath = path.join(dir, `${name}.lrc`);
+    const stagedLyrics = `${stagedTrack}.lrc`;
+    const backupLyrics = `${stagedLyrics}.bak`;
+    let hasBackup = false;
+    let lyricsPublished = false;
+    try {
+        await fs.writeFile(stagedLyrics, lrc, { flag: 'wx', signal });
+        try {
+            await fs.copyFile(lyricsPath, backupLyrics, fsSync.constants.COPYFILE_EXCL);
+            hasBackup = true;
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+        }
+
+        signal?.throwIfAborted();
+        await fs.rename(stagedLyrics, lyricsPath);
+        lyricsPublished = true;
+        signal?.throwIfAborted();
+        await fs.rename(stagedTrack, finalFilepath);
+    } catch (error) {
+        if (lyricsPublished) {
+            if (hasBackup) {
+                // Retain the backup for recovery if the rollback itself fails.
+                hasBackup = false;
+                await fs.rename(backupLyrics, lyricsPath);
+            } else {
+                await fs.rm(lyricsPath, { force: true });
+            }
+        }
+        throw error;
+    } finally {
+        if (!lyricsPublished) await removeTemporaryFile(stagedLyrics, logger);
+        if (hasBackup) await removeTemporaryFile(backupLyrics, logger);
+    }
 }
 
 class FfmpegWrapper {
@@ -75,28 +175,30 @@ class FfmpegWrapper {
     }
 
     async writeTrackFile(data, finalFilepath, tempDirPath, tempFilepath, fileExtension = undefined, lrc = undefined, options = {}) {
-        if (!fsSync.existsSync(tempDirPath) || !fsSync.existsSync(tempFilepath)) {
+        const { signal } = options;
+        signal?.throwIfAborted();
+        if (!fsSync.existsSync(tempDirPath) || (!options.streamTo && !fsSync.existsSync(tempFilepath))) {
             throw new Error(`Temporary ffmpeg input is missing: ${tempFilepath}`);
         }
 
-        let withCover = false;
         const coverPath = path.join(tempDirPath, '400x400.jpg');
-        if (fsSync.existsSync(coverPath)) withCover = true;
+        const coverCodec = options.coverCodec === undefined ? await getCoverCodec(coverPath) : options.coverCodec;
 
-        const args = [];
+        const args = ['-nostats', '-hide_banner', '-loglevel', 'error', '-nostdin'];
         const lyricsFrames = fileExtension === 'mp3' && lrc ? createLyricsFrames(lrc) : undefined;
 
         // Input
-        args.push('-i', tempFilepath);
+        if (options.streamTo) args.push('-xerror', '-i', 'pipe:0');
+        else args.push('-i', tempFilepath);
 
         // Cover
-        if (withCover) {
+        if (coverCodec) {
             args.push('-i', coverPath);
         }
 
         // Maps
         args.push('-map', '0:a');
-        if (withCover) {
+        if (coverCodec) {
             args.push('-map', '1:v');
         }
 
@@ -114,38 +216,56 @@ class FfmpegWrapper {
         }
 
         // Cover embedding
-        if (withCover) {
-            args.push('-c:v', 'mjpeg', '-metadata:s:v', 'title=Album cover', '-metadata:s:v', 'comment=Cover (front)', '-disposition:v', 'attached_pic');
+        if (coverCodec) {
+            args.push('-c:v', coverCodec, '-metadata:s:v', 'title=Album cover', '-metadata:s:v', 'comment=Cover (front)', '-disposition:v', 'attached_pic');
         }
 
-        this.pushMetadata(args, 'artist', artists2string(data.track?.artists));
-        this.pushMetadata(args, 'title', data.track?.title);
-        this.pushMetadata(args, 'album', data.track?.albums?.[0]?.title);
-        this.pushMetadata(args, 'date', getReleaseYear(data.track));
-        this.pushMetadata(args, 'genre', data.track?.albums?.[0]?.genre);
-        this.pushMetadata(args, fileExtension === 'mp3' ? 'TSRC' : 'ISRC', data.track?.isrc);
+        const tags = {
+            artist: artists2string(data.track?.artists),
+            title: data.track?.title,
+            album: data.track?.albums?.[0]?.title,
+            date: getReleaseYear(data.track),
+            genre: data.track?.albums?.[0]?.genre,
+            isrc: data.track?.isrc,
+        };
+        for (const [key, value] of Object.entries(tags)) {
+            this.pushMetadata(args, key === 'isrc' ? (fileExtension === 'mp3' ? 'TSRC' : 'ISRC') : key, value);
+        }
 
-        // Overwrite + output
-        args.push('-y', finalFilepath);
-
-        this.logger.info(`Writing track file: ${this.ffmpegPath} ${args.join(' ')}`);
+        // Keep FFmpeg's format detection and the final rename on the destination filesystem.
+        const stagedTrack = path.join(path.dirname(finalFilepath), `.pulsesync-${randomUUID()}${path.extname(finalFilepath)}`);
+        args.push('-n', stagedTrack);
 
         try {
-            await runProcess(this.ffmpegPath, args, this.logger, options);
+            let direct = false;
+            if (options.directFlacMp4 && !options.streamTo && data.codec === 'flac-mp4' && fileExtension === 'flac' && (!coverCodec || coverCodec === 'copy')) {
+                const { writeDirectFlacMp4 } = require('./directFlacMp4.js');
+                const cover = coverCodec ? await fs.readFile(coverPath, { signal }) : undefined;
+                direct = await writeDirectFlacMp4({
+                    input: tempFilepath,
+                    output: stagedTrack,
+                    extension: fileExtension,
+                    tags,
+                    cover,
+                    ffmpegPath: this.ffmpegPath,
+                    signal,
+                });
+            }
+            if (options.directTags && !options.streamTo && data.codec !== 'flac-mp4' && (!coverCodec || coverCodec === 'copy')) {
+                const cover = coverCodec ? await fs.readFile(coverPath, { signal }) : undefined;
+                const write = fileExtension === 'mp3' ? writeDirectMp3 : writeDirectTags;
+                direct = await write({ input: tempFilepath, output: stagedTrack, extension: fileExtension, tags, cover, lyricsFrames, signal });
+            }
+            if (!direct) {
+                await runProcess(this.ffmpegPath, args, this.logger, options);
+                if (lyricsFrames?.length) await writeLyricsFrames(stagedTrack, lyricsFrames, options);
+            }
+            await publishTrack(stagedTrack, finalFilepath, lrc, signal, this.logger);
+            return direct ? 'direct-' + fileExtension : options.streamTo ? 'stream' : 'ffmpeg';
         } catch (error) {
-            this.logger.error(`ffmpeg error: ${error.message}`);
+            if (error.code !== 'EEXIST') await removeTemporaryFile(stagedTrack, this.logger);
+            if (!signal?.aborted) this.logger.error(`Failed to write track file: ${error.message}`);
             throw error;
-        }
-
-        if (lyricsFrames?.length) {
-            await writeLyricsFrames(finalFilepath, lyricsFrames, options);
-        }
-
-        if (lrc) {
-            // Keep the sidecar available for players that do not read embedded lyrics.
-            const ext = path.extname(finalFilepath);
-            const lrcPath = `${finalFilepath.slice(0, -ext.length)}.lrc`;
-            await fs.writeFile(lrcPath, lrc);
         }
     }
 

@@ -2,6 +2,8 @@ import type { AddonSettings, AddonSettingsSnapshot, PulseSyncApi } from '../cont
 import { areSettingsEqual, cloneValue, isPlainObject, normalizeAddonId } from '../core/values';
 
 const INITIAL_SNAPSHOT_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000] as const;
+let receivedSnapshot = false;
+let updatesDuringRead: Set<string> | undefined;
 
 function notifySettingsListeners(addonId: string) {
     const api = window.pulsesyncApi;
@@ -11,9 +13,20 @@ function notifySettingsListeners(addonId: string) {
         return;
     }
 
-    const nextSettings = cloneValue(api._addonSettings[addonId] ?? {});
+    const settings = api._addonSettings[addonId] ?? {};
+    const report = (error: unknown) => console.error('[PulseSync] Addon settings listener failed:', addonId, error);
 
-    listeners.forEach((callback) => callback(nextSettings));
+    for (const listener of [...listeners]) {
+        if (!listeners.has(listener)) {
+            continue;
+        }
+
+        try {
+            void Promise.resolve(listener(cloneValue(settings))).catch(report);
+        } catch (error) {
+            report(error);
+        }
+    }
 }
 
 export function applyAddonSettingsUpdate(addonId: unknown, settings: unknown) {
@@ -23,6 +36,8 @@ export function applyAddonSettingsUpdate(addonId: unknown, settings: unknown) {
     if (!api || !key) {
         return;
     }
+
+    updatesDuringRead?.add(key);
 
     const nextSettings: AddonSettings = isPlainObject(settings) ? cloneValue(settings) : {};
     const previousSettings = api._addonSettings[key] ?? {};
@@ -35,50 +50,63 @@ export function applyAddonSettingsUpdate(addonId: unknown, settings: unknown) {
     notifySettingsListeners(key);
 }
 
-export function applyAddonSettingsSnapshot(snapshot: unknown) {
+export function applyAddonSettingsSnapshot(snapshot: unknown, updated?: ReadonlySet<string>) {
     const api = window.pulsesyncApi;
 
-    if (!api) {
+    if (!api || !isPlainObject(snapshot)) {
         return;
     }
 
     const previousSnapshot = api._addonSettings;
-    const nextSnapshot: AddonSettingsSnapshot = {};
+    const nextSnapshot: AddonSettingsSnapshot = Object.create(null);
 
-    if (isPlainObject(snapshot)) {
-        Object.entries(snapshot).forEach(([addonId, settings]) => {
-            const key = normalizeAddonId(addonId);
+    for (const [addonId, settings] of Object.entries(snapshot)) {
+        const key = normalizeAddonId(addonId);
 
-            if (key) {
-                nextSnapshot[key] = isPlainObject(settings) ? cloneValue(settings) : {};
-            }
-        });
+        if (key && !updated?.has(key)) {
+            nextSnapshot[key] = isPlainObject(settings) ? cloneValue(settings) : {};
+        }
     }
 
+    for (const key of updated ?? []) {
+        nextSnapshot[key] = previousSnapshot[key] ?? {};
+    }
+
+    receivedSnapshot = true;
     api._addonSettings = nextSnapshot;
 
-    const changedKeys = new Set([...Object.keys(previousSnapshot), ...Object.keys(nextSnapshot)]);
-
-    changedKeys.forEach((addonId) => {
+    for (const addonId of [...api._addonSettingsListeners.keys()]) {
         if (!areSettingsEqual(previousSnapshot[addonId] ?? {}, nextSnapshot[addonId] ?? {})) {
             notifySettingsListeners(addonId);
         }
-    });
+    }
 }
 
 export async function requestInitialAddonSettingsSnapshot(ensureApi: () => PulseSyncApi, failedAttempts = 0) {
-    if (!window.musicDesktop?.pulsesync.settings.getAddonSnapshot) {
-        window.setTimeout(() => void requestInitialAddonSettingsSnapshot(ensureApi, failedAttempts), 500);
-
+    if (receivedSnapshot || updatesDuringRead) {
         return;
     }
 
+    updatesDuringRead = new Set();
+
     try {
-        const snapshot = await window.musicDesktop.pulsesync.settings.getAddonSnapshot<AddonSettingsSnapshot>();
+        const snapshot = await window.musicDesktop?.pulsesync.settings.getAddonSnapshot<AddonSettingsSnapshot>();
+
+        if (receivedSnapshot) {
+            return;
+        }
+
+        if (!isPlainObject(snapshot)) {
+            throw new TypeError('Invalid initial addon settings snapshot');
+        }
 
         ensureApi();
-        applyAddonSettingsSnapshot(snapshot);
+        applyAddonSettingsSnapshot(snapshot, updatesDuringRead);
     } catch (error) {
+        if (receivedSnapshot) {
+            return;
+        }
+
         console.warn('[PulseSync Runtime] Failed to request initial addon settings snapshot:', error);
 
         const retryDelay = INITIAL_SNAPSHOT_RETRY_DELAYS_MS[failedAttempts];
@@ -90,5 +118,7 @@ export async function requestInitialAddonSettingsSnapshot(ensureApi: () => Pulse
         }
 
         window.setTimeout(() => void requestInitialAddonSettingsSnapshot(ensureApi, failedAttempts + 1), retryDelay);
+    } finally {
+        updatesDuringRead = undefined;
     }
 }

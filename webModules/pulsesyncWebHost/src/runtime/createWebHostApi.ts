@@ -33,6 +33,14 @@ export function createWebHostApi(): PulseSyncWebHostApi {
             }
 
             if (
+                ['setNativeLyricsOverride', 'clearNativeLyricsOverride'].every(
+                    method => typeof api?.[method] === 'function',
+                )
+            ) {
+                capabilities.push('native-lyrics-overrides-v1')
+            }
+
+            if (
                 [
                     'getFullscreenPlayerSnapshot',
                     'onFullscreenPlayerChange',
@@ -46,6 +54,10 @@ export function createWebHostApi(): PulseSyncWebHostApi {
 
             if (['listLocalTracks', 'onLocalTracksChange'].every(method => typeof api?.[method] === 'function')) {
                 capabilities.push('local-tracks-v1')
+            }
+
+            if (['getSubscription', 'onSubscriptionChange'].every(method => typeof api?.[method] === 'function')) {
+                capabilities.push('subscription-v1')
             }
 
             if (typeof api?.startTrackDownloads === 'function') {

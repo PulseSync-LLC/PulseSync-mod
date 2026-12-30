@@ -8,6 +8,8 @@ import type {
     PulseSyncWebHostClient,
 } from '../contracts'
 import { createAddonModals } from './addonModals'
+import { canCallAddonClient, getAddonClientArgs } from './addonClientPolicy'
+import { subscribeAddonListener } from './addonLifecycle'
 import type { PulseSyncRouteSnapshot } from '@pulsesync/yamusic-types'
 import type { AddonDiagnostics } from './addonDiagnostics'
 
@@ -75,9 +77,27 @@ export function createAddonAssets(addonId: string, lifetime?: AbortSignal): Puls
     return Object.freeze(assets)
 }
 
+export async function setAddonSetting(
+    addonId: string,
+    key: string,
+    value: string | number | boolean,
+    lifetime: AbortSignal,
+) {
+    lifetime.throwIfAborted()
+
+    const desktop = window.musicDesktop?.pulsesync.settings
+
+    if (typeof desktop?.setAddonValue !== 'function') {
+        throw new Error('Writing addon settings requires a newer PulseSync mod')
+    }
+
+    return desktop.setAddonValue(addonId, key, value)
+}
+
 export function createAddonSettingsStore(
     addonId: string,
     getApi: () => PulseSyncApi | undefined,
+    lifecycle: Pick<PulseSyncAddonApi, 'signal' | 'onCleanup'>,
 ): PulseSyncAddonSettingsStore {
     const getStore = () => {
         const api = getApi()
@@ -92,19 +112,29 @@ export function createAddonSettingsStore(
 
     return Object.freeze({
         getCurrent: () => getStore().getCurrent(),
+        set: (key: string, value: string | number | boolean) => setAddonSetting(addonId, key, value, lifecycle.signal),
         onChange(listener: (value: Record<string, unknown>) => void): Cleanup {
-            const cleanup = getStore().onChange(listener)
+            lifecycle.signal.throwIfAborted()
 
-            return typeof cleanup === 'function' ? cleanup : () => {}
+            const cleanup = subscribeAddonListener(
+                lifecycle.signal,
+                `${addonId}.settings`,
+                callback => getStore().onChange(callback),
+                listener,
+            )
+
+            return lifecycle.onCleanup(cleanup)
         },
     })
 }
 
 export function createAddonClient(
     getApi: () => PulseSyncApi | undefined,
-    ownerId?: string,
-    lifetime?: AbortSignal,
+    ownerId: string,
+    lifecycle: Pick<PulseSyncAddonApi, 'signal' | 'onCleanup'>,
 ): PulseSyncWebHostClient {
+    const lifetime = lifecycle.signal
+
     return Object.freeze(
         new Proxy(Object.create(null) as PulseSyncWebHostClient, {
             get: (_target, property) => {
@@ -138,74 +168,35 @@ export function createAddonClient(
                 }
 
                 return (...args: unknown[]) => {
-                    if (
-                        [
-                            'getNativeLyricsSnapshot',
-                            'onNativeLyricsChange',
-                            'getFullscreenPlayerSnapshot',
-                            'onFullscreenPlayerChange',
-                            'openFullscreenPlayer',
-                            'closeFullscreenPlayer',
-                            'setFullscreenPlayerMode',
-                            'listLocalTracks',
-                            'onLocalTracksChange',
-                        ].includes(property)
-                    ) {
-                        lifetime?.throwIfAborted()
+                    if (!canCallAddonClient(lifetime, property)) {
+                        lifetime.throwIfAborted()
                     }
 
-                    if (property === 'setNativeLyricsTimings' || property === 'clearNativeLyricsTimings') {
-                        lifetime?.throwIfAborted()
-                        args = property === 'setNativeLyricsTimings' ? [args[0], ownerId] : [ownerId]
+                    if (property === 'getSettings') {
+                        const { getCurrent, onChange } = createAddonSettingsStore(ownerId, getApi, lifecycle)
+
+                        return Promise.resolve({ getCurrent, onChange })
                     }
 
-                    if (
-                        [
-                            'startTrackDownloads',
-                            'getTrackDownload',
-                            'cancelTrackDownload',
-                            'onTrackDownloadProgress',
-                            'clearTrackDownloads',
-                        ].includes(property)
-                    ) {
-                        lifetime?.throwIfAborted()
-                        args =
-                            property === 'startTrackDownloads'
-                                ? [args[0], args[1] ?? {}, ownerId]
-                                : property === 'clearTrackDownloads'
-                                  ? [ownerId]
-                                  : [args[0], ownerId]
+                    const bound = getAddonClientArgs(property, args, ownerId)
+
+                    if (/^on[A-Z]/.test(property)) {
+                        const index = property === 'onModSettingChange' ? 1 : 0
+                        const cleanup = subscribeAddonListener(
+                            lifetime,
+                            `${ownerId}.${property}`,
+                            callback => {
+                                bound[index] = callback
+
+                                return Reflect.apply(value, api, bound)
+                            },
+                            bound[index] as (...args: unknown[]) => unknown,
+                        )
+
+                        return lifecycle.onCleanup(cleanup)
                     }
 
-                    if (
-                        property === 'setMetadataOverrides' ||
-                        property === 'removeMetadataOverride' ||
-                        property === 'clearMetadataOverrides'
-                    ) {
-                        lifetime?.throwIfAborted()
-                        args =
-                            property === 'setMetadataOverrides'
-                                ? [args[0], ownerId]
-                                : property === 'removeMetadataOverride'
-                                  ? [args[0], args[1], ownerId]
-                                  : [ownerId]
-                    }
-
-                    if (
-                        property === 'setLibraryOverrides' ||
-                        property === 'removeLibraryOverride' ||
-                        property === 'clearLibraryOverrides'
-                    ) {
-                        lifetime?.throwIfAborted()
-                        args =
-                            property === 'setLibraryOverrides'
-                                ? [args[0], ownerId]
-                                : property === 'removeLibraryOverride'
-                                  ? [args[0], args[1], ownerId]
-                                  : [ownerId]
-                    }
-
-                    const result = Reflect.apply(value, api, args)
+                    const result = Reflect.apply(value, api, bound)
 
                     if (property === 'getModSettingSnapshot' || typeof result === 'function') {
                         return result
@@ -262,6 +253,15 @@ export function createAddonNamespaces(
             onChange: listener => client.onNativeLyricsChange(listener),
             setTimings: timings => client.setNativeLyricsTimings(timings),
             clearTimings: () => client.clearNativeLyricsTimings(),
+            ...(typeof client.setNativeLyricsOverride === 'function' &&
+            typeof client.clearNativeLyricsOverride === 'function'
+                ? {
+                      setLyrics: async (
+                          lyrics: Parameters<NonNullable<PulseSyncAddonApi['nativeLyrics']['setLyrics']>>[0],
+                      ) => Boolean(await client.setNativeLyricsOverride?.(lyrics)),
+                      clearLyrics: async () => Boolean(await client.clearNativeLyricsOverride?.()),
+                  }
+                : {}),
         } satisfies PulseSyncAddonApi['nativeLyrics']),
         fullscreenPlayer: Object.freeze({
             getSnapshot: () => client.getFullscreenPlayerSnapshot(),

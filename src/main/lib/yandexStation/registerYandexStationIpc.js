@@ -23,8 +23,8 @@ function registerYandexStationIpc(ipcMain, options = {}) {
         return runtime.getState();
     });
 
-    ipcMain.handle(Events.YANDEX_STATION_SELECT_SPEAKER, async (event, iotDeviceId) => {
-        return await runtime.selectSpeaker(iotDeviceId);
+    ipcMain.handle(Events.YANDEX_STATION_SELECT_SPEAKER, async (event, iotDeviceId, trackId) => {
+        return await runtime.selectSpeaker(iotDeviceId, trackId);
     });
 
     ipcMain.handle(Events.YANDEX_STATION_CLEAR_SPEAKER, async () => {
@@ -35,8 +35,8 @@ function registerYandexStationIpc(ipcMain, options = {}) {
         return runtime.getActiveSpeaker();
     });
 
-    ipcMain.handle(Events.YANDEX_STATION_CONTROL, async (event, action, payload = {}) => {
-        return await runtime.sendMediaCommand(action, payload);
+    ipcMain.handle(Events.YANDEX_STATION_CONTROL, async (event, action, payload = {}, speakerId) => {
+        return await runtime.sendMediaCommand(action, payload, speakerId);
     });
 
     return runtime;

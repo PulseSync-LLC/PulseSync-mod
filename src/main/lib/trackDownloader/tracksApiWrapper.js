@@ -1,7 +1,15 @@
 const config_js_1 = require('../../config.js');
 const { Logger } = require('../../packages/logger/Logger.js');
+const { downloadHttpError } = require('../utils.js');
 
 const REQUEST_TIMEOUT_MS = 20000;
+const FILE_INFO_ROUTE = 'resources/v2/file-info';
+
+// Keep the downloader and UGC loudness reader on the same single-URL contract.
+function normalizeFileInfo(info) {
+    if (!info || info.url || !Array.isArray(info.urls) || !info.urls[0]) return info;
+    return { ...info, url: info.urls[0] };
+}
 
 function normalizeTrackMetadata(track) {
     if (!track) return track;
@@ -160,10 +168,8 @@ class TracksApiWrapper {
                 result.data = await res.text();
             }
             if (!res.ok) {
-                const err = new Error(`Request failed with status ${res.status}`);
+                const err = downloadHttpError(res, `Request failed with status ${res.status}`);
                 err.response = result;
-                err.status = res.status;
-                err.noRetry = res.status >= 400 && res.status < 500 && ![408, 425, 429].includes(res.status);
                 throw err;
             }
             this.logger.info('Track API request finished', { ...logContext, status: res.status, elapsedMs: Date.now() - startedAt });
@@ -210,20 +216,19 @@ class TracksApiWrapper {
         const signStr = ''.concat(timestamp).concat(trackId).concat(quality).concat(codecs.join('')).concat(transports.join(''));
         const sign = await this.getSign(signStr);
 
-        return (
-            await this.request('GET', 'get-file-info', {
-                searchParams: {
-                    trackId: trackId,
-                    ts: timestamp,
-                    quality: quality,
-                    codecs: codecs.join(','),
-                    transports: transports.join(','),
-                    sign: sign,
-                },
-                signal,
-                requestContext,
-            })
-        ).data;
+        const { data } = await this.request('GET', FILE_INFO_ROUTE, {
+            searchParams: {
+                trackId: trackId,
+                ts: timestamp,
+                quality: quality,
+                codecs: codecs.join(','),
+                transports: transports.join(','),
+                sign: sign,
+            },
+            signal,
+            requestContext,
+        });
+        return { downloadInfo: normalizeFileInfo(data) };
     }
 
     async getFileInfoBatch(trackIds, { quality = 'lossless', codecs = this.codecs, transports = ['encraw', 'raw'], signal, requestContext } = {}) {
@@ -231,20 +236,20 @@ class TracksApiWrapper {
         const signStr = ''.concat(timestamp).concat(trackIds.join(',')).concat(quality).concat(codecs.join('')).concat(transports.join(''));
         const sign = await this.getSign(signStr);
 
-        return (
-            await this.request('GET', 'get-file-info/batch', {
-                searchParams: {
-                    trackIds: trackIds.join(','),
-                    ts: timestamp,
-                    quality: quality,
-                    codecs: codecs.join(','),
-                    transports: transports.join(','),
-                    sign: sign,
-                },
-                signal,
-                requestContext,
-            })
-        ).data;
+        const { data } = await this.request('GET', `${FILE_INFO_ROUTE}/batch`, {
+            searchParams: {
+                trackIds: trackIds.join(','),
+                ts: timestamp,
+                quality: quality,
+                codecs: codecs.join(','),
+                transports: transports.join(','),
+                sign: sign,
+            },
+            signal,
+            requestContext,
+        });
+        if (!Array.isArray(data?.fileInfos)) throw new Error('Invalid resources/v2/file-info/batch response');
+        return { downloadInfos: data.fileInfos.map(normalizeFileInfo) };
     }
 
     async getSyncLyrics(trackId, { format = 'LRC', signal } = {}) {
@@ -265,7 +270,7 @@ class TracksApiWrapper {
         const response = await fetch(meta.downloadUrl, { signal });
         if (!response.ok) {
             await response.body?.cancel();
-            throw new Error(`Lyrics request failed with status ${response.status}`);
+            throw downloadHttpError(response, `Lyrics request failed with status ${response.status}`);
         }
         meta.lrc = await response.text();
         return meta;
@@ -277,7 +282,7 @@ class TracksApiWrapper {
             coverRes = await fetch('https://' + track?.coverUri.replace('%%', `${size}x${size}`), { signal: options.signal });
             if (!coverRes.ok) {
                 await coverRes.body?.cancel();
-                throw new Error(`Cover request failed with status ${coverRes.status}`);
+                throw downloadHttpError(coverRes, `Cover request failed with status ${coverRes.status}`);
             }
             coverBuffer = Buffer.from(await coverRes.arrayBuffer());
         }

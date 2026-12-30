@@ -1,63 +1,20 @@
 const { stageRebuildAsar } = require('./incrementalAsar.js');
+const { minifyTree } = require('./minifyTree.js');
 const { validateAsarUnpacked } = require('./asarUnpacked.js');
 
 function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils, appControlUtils, zstdUtils }) {
-    const { asar, fs, fsp, path, semver, crypto, minify, execSync, execFileSync, execFileAsync, execAsync } = runtime.deps;
+    const { asar, fs, fsp, path, semver, crypto, execSync, execFileSync, execFileAsync, execAsync } = runtime.deps;
     const { REPO_ROOT, SRC_PATH, EXTRACTED_DIR_PATH, DEFAULT_DIST_PATH, MINIFIED_SRC_PATH, DIRECT_DIST_PATH, OXFMT_CONFIG_PATH } = runtime.constants;
 
-    const MINIFIABLE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs']);
     let dependencyInstallation = Promise.resolve();
 
-    function installModuleDependencies(directory, environment = process.env) {
+    function installModuleDependencies(directory, environment = process.env, installations) {
+        if (installations?.has(directory)) return installations.get(directory);
         // Yarn installations share a cache; serialize them while module builds run in parallel.
         const installation = dependencyInstallation.then(() => execAsync('yarn install --immutable', { cwd: directory, env: environment, windowsHide: true }));
-        dependencyInstallation = installation.catch(() => {});
+        installations?.set(directory, installation);
+        dependencyInstallation = installation.catch(() => installations?.delete(directory));
         return installation;
-    }
-
-    function isMinifiableFile(filePath) {
-        return MINIFIABLE_EXTENSIONS.has(path.extname(filePath).toLowerCase());
-    }
-
-    async function minifyDir(srcDir, destDir) {
-        await fsp.mkdir(destDir, { recursive: true });
-        const items = await fsp.readdir(srcDir);
-
-        for (const item of items) {
-            const srcPath = path.join(srcDir, item);
-            const destPath = path.join(destDir, item);
-            const stat = await fsp.stat(srcPath);
-
-            if (stat.isDirectory()) {
-                await minifyDir(srcPath, destPath);
-                continue;
-            }
-
-            if (!stat.isFile() || !isMinifiableFile(srcPath)) {
-                await fsp.cp(srcPath, destPath, { recursive: true, force: true });
-                continue;
-            }
-
-            try {
-                console.time(`    Минифицирован: ${destPath}`);
-                const code = await fsp.readFile(srcPath, 'utf8');
-                const isModule = path.extname(srcPath).toLowerCase() === '.mjs' || /\bimport\.meta\b/.test(code);
-                const result = await minify(code, isModule ? { module: true } : { parse: { bare_returns: true } });
-
-                if (result.error) {
-                    console.error(`    Ошибка минификации ${destPath}:`, result.error);
-                    await fsp.cp(srcPath, destPath, { recursive: true, force: true });
-                    continue;
-                }
-
-                await fsp.writeFile(destPath, result.code, 'utf8');
-                console.timeEnd(`    Минифицирован: ${destPath}`);
-            } catch (error) {
-                console.warn(`    Ошибка при минификации ${destPath}:`, error);
-                await fsp.cp(srcPath, destPath, { recursive: true, force: true });
-                console.log(`    Пропущен и скопирован: ${destPath}`);
-            }
-        }
     }
 
     function hashDirFiltered(dir, ignore = ['node_modules', 'dist', 'build', '.build-meta.json', '.git', '.yarn', '.DS_Store']) {
@@ -74,8 +31,9 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
                 if (entry.isDirectory()) {
                     walk(fullPath);
                 } else {
-                    hash.update(entry.name);
-                    hash.update(fs.readFileSync(fullPath));
+                    const contents = fs.readFileSync(fullPath);
+                    hash.update(JSON.stringify([path.relative(dir, fullPath), contents.length]));
+                    hash.update(contents);
                 }
             }
         }
@@ -139,13 +97,13 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
     async function getNativeModuleBuildInfos() {
         if (process.platform !== 'win32') return [];
         const nativeDir = path.join(REPO_ROOT, 'native');
-        const modules = (await fsp.readdir(nativeDir, { withFileTypes: true })).filter((dirent) => dirent.isDirectory()).map((dirent) => dirent.name);
+        const modules = (await fsp.readdir(nativeDir, { withFileTypes: true }))
+            .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(nativeDir, entry.name, 'native-build.json')))
+            .map((entry) => entry.name);
         return modules.map(getNativeModuleBuildInfo);
     }
 
-    async function buildNativeModule(moduleName) {
-        const info = getNativeModuleBuildInfo(moduleName);
-
+    async function buildNativeModule(moduleName, info = getNativeModuleBuildInfo(moduleName)) {
         if (info.upToDate) {
             console.log(`Нативный модуль ${info.targetName} актуален, сборка пропущена`);
             return;
@@ -158,15 +116,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
             maxBuffer: 16 * 1024 * 1024,
         });
 
-        await fsp.mkdir(info.destDir, { recursive: true });
-        await fsp.copyFile(info.builtArtifact, info.destArtifact);
-
-        const jsDir = path.join(info.nativeDir, 'js');
-        if (fs.existsSync(jsDir)) {
-            for (const file of await fsp.readdir(jsDir)) {
-                await fsp.copyFile(path.join(jsDir, file), path.join(info.destDir, file));
-            }
-        }
+        await stageNativeModule(info.nativeDir, info.destArtifact, info.builtArtifact);
 
         fs.writeFileSync(
             info.metaPath,
@@ -184,15 +134,65 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
         console.log(`Модуль ${info.targetName} собран`);
     }
 
-    async function buildNativeModules() {
-        console.log('Собираю нативные модули');
-        const modules = await getNativeModuleBuildInfos();
+    async function stageNativeModule(nativeDir, destArtifact, binary) {
+        const destDir = path.dirname(destArtifact);
+        await fsp.mkdir(destDir, { recursive: true });
+        if (Buffer.isBuffer(binary)) await fsp.writeFile(destArtifact, binary);
+        else await fsp.copyFile(binary, destArtifact);
+        const jsDir = path.join(nativeDir, 'js');
+        if (fs.existsSync(jsDir)) {
+            for (const file of await fsp.readdir(jsDir)) {
+                await fsp.copyFile(path.join(jsDir, file), path.join(destDir, file));
+            }
+        }
+    }
 
-        const moduleBuilds = await Promise.allSettled(modules.map((moduleInfo) => buildNativeModule(moduleInfo.moduleName)));
+    async function buildNativeModules(modules) {
+        console.log('Собираю нативные модули');
+        modules ??= await getNativeModuleBuildInfos();
+
+        const moduleBuilds = await Promise.allSettled(modules.map((moduleInfo) => buildNativeModule(moduleInfo.moduleName, moduleInfo)));
         const buildErrors = moduleBuilds.filter((result) => result.status === 'rejected').map((result) => result.reason);
         if (buildErrors.length) {
             throw new AggregateError(buildErrors, `Не удалось собрать нативные модули: ${buildErrors.map((error) => error.message).join('; ')}`);
         }
+    }
+
+    function readWebBuildMeta(metaPath) {
+        try {
+            return JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        } catch (error) {
+            if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
+            throw error;
+        }
+    }
+
+    function webOutputHash(outputDir, outputPaths) {
+        for (const file of outputPaths) {
+            const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+            if (!stat?.isFile() || !stat.size) return null;
+        }
+        return hashDirFiltered(outputDir, []);
+    }
+
+    function isWebBuildCurrent(metaPath, buildKey, outputDir, outputPaths) {
+        const meta = readWebBuildMeta(metaPath);
+        return meta?.buildKey === buildKey && !!meta.outputHash && meta.outputHash === webOutputHash(outputDir, outputPaths);
+    }
+
+    function saveWebBuildMeta({ metaPath, buildKey, outputDir, outputPaths }) {
+        const outputHash = webOutputHash(outputDir, outputPaths);
+        if (!outputHash) throw new Error(`Отсутствуют обязательные файлы сборки в ${outputDir}`);
+        fs.writeFileSync(metaPath, JSON.stringify({ buildKey, outputHash, builtAt: new Date().toISOString() }, null, 2));
+    }
+
+    function webYarnConfigHash() {
+        const hash = crypto.createHash('sha256');
+        for (const dir of [REPO_ROOT, path.join(REPO_ROOT, 'webModules')]) {
+            const file = path.join(dir, '.yarnrc.yml');
+            hash.update(fs.existsSync(file) ? fs.readFileSync(file) : '').update('\0');
+        }
+        return hash.digest('hex');
     }
 
     function getMiniPlayerBuildInfo(force = false) {
@@ -214,6 +214,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
             .update(
                 JSON.stringify({
                     sourcesHash: hashDirFiltered(miniPlayerDir),
+                    yarnConfig: webYarnConfigHash(),
                     node: process.version,
                     platform: process.platform,
                     arch: process.arch,
@@ -221,13 +222,8 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
             )
             .digest('hex');
 
-        let upToDate = false;
-        if (!force && fs.existsSync(metaPath)) {
-            const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-            if (meta.buildKey === buildKey) {
-                upToDate = true;
-            }
-        }
+        const outputDir = path.join(SRC_PATH, 'main', 'lib', 'miniplayer', 'renderer');
+        const outputPaths = ['index.html', 'renderer.js'].map((name) => path.join(outputDir, name));
 
         return {
             buildKey,
@@ -235,7 +231,9 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
             force,
             metaPath,
             miniPlayerDir,
-            upToDate,
+            outputDir,
+            outputPaths,
+            upToDate: !force && isWebBuildCurrent(metaPath, buildKey, outputDir, outputPaths),
         };
     }
 
@@ -264,17 +262,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
 
         console.timeEnd('Миниплеер собран');
 
-        fs.writeFileSync(
-            info.metaPath,
-            JSON.stringify(
-                {
-                    buildKey: info.buildKey,
-                    builtAt: new Date().toISOString(),
-                },
-                null,
-                2,
-            ),
-        );
+        saveWebBuildMeta(info);
 
         console.log('Миниплеер успешно собран');
     }
@@ -321,6 +309,8 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
             .update(
                 JSON.stringify({
                     sourcesHash: hashDirFiltered(moduleDir),
+                    yarnConfig: webYarnConfigHash(),
+                    sharedHash: hashDirFiltered(path.join(REPO_ROOT, 'webModules', 'shared')),
                     sourceProjectsHash: (moduleConfig.sourceProjectDirNames ?? []).map((projectDirName) => ({
                         projectDirName,
                         hash: hashDirFiltered(path.join(REPO_ROOT, 'webModules', projectDirName)),
@@ -332,12 +322,6 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
             )
             .digest('hex');
 
-        let upToDate = false;
-        if (!force && outputPaths.every((requiredOutputPath) => fs.existsSync(requiredOutputPath)) && fs.existsSync(metaPath)) {
-            const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-            upToDate = meta.buildKey === buildKey;
-        }
-
         return {
             buildKey,
             exists: true,
@@ -348,11 +332,11 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
             outputDir,
             outputPath,
             outputPaths,
-            upToDate,
+            upToDate: !force && isWebBuildCurrent(metaPath, buildKey, outputDir, outputPaths),
         };
     }
 
-    async function buildRendererWebModule(moduleConfig, force = false) {
+    async function buildRendererWebModule(moduleConfig, force, installations) {
         const info = getRendererWebModuleBuildInfo(moduleConfig, force);
 
         if (!info.exists) {
@@ -380,7 +364,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
         ];
 
         for (const installDirectory of installDirectories) {
-            await installModuleDependencies(installDirectory, environment);
+            await installModuleDependencies(installDirectory, environment, installations);
         }
 
         await execAsync('yarn run build', {
@@ -391,20 +375,10 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
 
         console.timeEnd(`${moduleConfig.displayName} собран`);
 
-        fs.writeFileSync(
-            info.metaPath,
-            JSON.stringify(
-                {
-                    buildKey: info.buildKey,
-                    builtAt: new Date().toISOString(),
-                },
-                null,
-                2,
-            ),
-        );
+        saveWebBuildMeta(info);
 
         console.log(`${moduleConfig.displayName} успешно собран`);
-        return getRendererWebModuleBuildInfo(moduleConfig, false);
+        return { ...info, force: false, upToDate: true };
     }
 
     function rendererOutputMatches(source, destination) {
@@ -447,10 +421,10 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
     }
 
     const getWebHostBuildInfo = (force = false) => getRendererWebModuleBuildInfo(rendererWebModules.webHost, force);
-    const buildWebHost = (force = false) => buildRendererWebModule(rendererWebModules.webHost, force);
+    const buildWebHost = (force = false, installations) => buildRendererWebModule(rendererWebModules.webHost, force, installations);
     const installWebHostBuild = (sourcePath, info) => installRendererWebModuleBuild(rendererWebModules.webHost, sourcePath, info);
     const getRuntimeBuildInfo = (force = false) => getRendererWebModuleBuildInfo(rendererWebModules.runtime, force);
-    const buildRuntime = (force = false) => buildRendererWebModule(rendererWebModules.runtime, force);
+    const buildRuntime = (force = false, installations) => buildRendererWebModule(rendererWebModules.runtime, force, installations);
     const installRuntimeBuild = (sourcePath, info) => installRendererWebModuleBuild(rendererWebModules.runtime, sourcePath, info);
 
     async function resolveBuildSource(srcPath = SRC_PATH) {
@@ -487,6 +461,8 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
         }
 
         if (workPath.includes('@pretty')) return;
+        // CI installs the package before signing. Re-linking it here could overwrite the signed prebuild.
+        if (process.env.GITHUB_ACTIONS === 'true' && process.env.PULSESYNC_SIGNED_SOURCE === path.resolve(workPath)) return;
         const manifest = JSON.parse(fs.readFileSync(path.join(workPath, 'package.json'), 'utf8'));
         const installCommand = manifest.packageManager?.startsWith('yarn@4.') ? 'yarn install --immutable' : 'corepack yarn@1.22.22 install --frozen-lockfile';
         execSync(installCommand, {
@@ -497,7 +473,8 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
 
     async function prepareMinifiedBuildSource(workPath) {
         await fsp.rm(MINIFIED_SRC_PATH, { recursive: true, force: true });
-        await minifyDir(workPath, MINIFIED_SRC_PATH);
+        const source = path.resolve(workPath);
+        await minifyTree(source, MINIFIED_SRC_PATH, new Set(getArchiveExclusions(source)), path.join(runtime.constants.TEMP_DIR, 'oxc-cache.json'));
         return MINIFIED_SRC_PATH;
     }
 
@@ -569,13 +546,18 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
         return [...excluded];
     }
 
-    async function archiveAsar(workPath, destDir, { beforeReplace, incremental = false } = {}) {
-        workPath = path.resolve(workPath);
-        const excludedPaths = [
+    function getArchiveExclusions(workPath) {
+        return [
             ...getDevelopmentDependencyPaths(workPath),
+            path.join(workPath, 'main', 'native_modules', 'set_iconic_thumbnail'),
             ...['.yarn', '.yarnrc.yml', 'yarn.lock', '.oxfmtrc.json', 'vendor'].map((name) => path.join(workPath, name)),
             ...(process.platform === 'win32' && process.arch === 'x64' ? [] : [path.join(workPath, 'main', 'native_modules', 'pulsesync_hotkeys')]),
         ];
+    }
+
+    async function archiveAsar(workPath, destDir, { beforeReplace, incremental = false } = {}) {
+        workPath = path.resolve(workPath);
+        const excludedPaths = getArchiveExclusions(workPath);
         const ignoredPaths = excludedPaths.flatMap((directory) => {
             const pattern = directory.split(path.sep).join('/');
             return [pattern, `${pattern}/**`];
@@ -590,7 +572,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
 
             const archivePath = stagingDirectory ? path.join(stagingDirectory, 'app.asar') : destDir;
             await fsp.rm(`${archivePath}.unpacked`, { recursive: true, force: true });
-            const unpackDir = '{**/node_modules/{sharp,@img},main/native_modules/pulsesync_hotkeys}';
+            const unpackDir = '{**/node_modules/{sharp,@img,@pulsesync/electron-taskbar-thumbnail/prebuilds},main/native_modules/pulsesync_hotkeys}';
             const pack = () => asar.createPackageWithOptions(workPath, archivePath, { unpackDir, globOptions: { ignore: ignoredPaths } });
             let rebuild;
             if (incremental) {
@@ -713,10 +695,11 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
         }
 
         installSourceDependencies(workPath);
+        const installations = new Map();
         const moduleBuilds = await Promise.allSettled([
             buildMiniPlayer(),
-            buildWebHost().then((info) => installWebHostBuild(workPath, info)),
-            buildRuntime().then((info) => installRuntimeBuild(workPath, info)),
+            buildWebHost(false, installations).then((info) => installWebHostBuild(workPath, info)),
+            buildRuntime(false, installations).then((info) => installRuntimeBuild(workPath, info)),
             ...(!noNativeModules && process.platform !== 'darwin' ? [buildNativeModules()] : []),
         ]);
         const buildErrors = moduleBuilds.filter((result) => result.status === 'rejected').map((result) => result.reason);
@@ -842,6 +825,7 @@ function createBuildUtils(runtime, { packageUtils, extractUtils, integrityUtils,
         buildRuntime,
         buildWebHost,
         buildNativeModule,
+        stageNativeModule,
         buildNativeModules,
         cleanupBuildArtifacts,
         getMiniPlayerBuildInfo,

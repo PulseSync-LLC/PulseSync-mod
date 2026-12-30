@@ -1,6 +1,8 @@
 import type { PulseSyncAddonApi } from '../contracts'
 import { ModuleExportsGuard } from './ModuleExportsGuard'
 import type { AddonDiagnostics } from '../runtime/addonDiagnostics'
+import { runAddonCleanup } from '../runtime/addonLifecycle'
+import { withAddonClientCleanup } from '../runtime/addonClientPolicy'
 
 type Descriptor = Readonly<{
     formatVersion: 1
@@ -21,9 +23,14 @@ type Definition = {
     }) => { exports: unknown; dispose?: () => void } | Promise<{ exports: unknown; dispose?: () => void }>
 }
 type Options = { fetch: (context: { descriptor: Descriptor; signal: AbortSignal }) => Promise<Uint8Array> }
+type CreateModuleApi = (alias: string, signal: AbortSignal) => PulseSyncAddonApi
 export type ModuleBridge = {
     load: (alias: string, bytes?: Uint8Array) => Promise<{ kind: 'javascript' | 'wasm'; bytes?: Uint8Array }>
     dispose: () => Promise<unknown>
+}
+export type ModuleTransport = {
+    load: (capability: string, alias: string, bytes?: Uint8Array) => ReturnType<ModuleBridge['load']>
+    dispose: (capability: string) => ReturnType<ModuleBridge['dispose']>
 }
 export type ModuleInit = {
     descriptors: Record<string, Descriptor>
@@ -37,17 +44,22 @@ export class IsolatedModuleRuntime {
     private readonly cleanups = new Set<() => void>()
     private readonly exportsGuard: ModuleExportsGuard
     private registration?: { alias: string; definition?: Definition }
-    private queue: Promise<unknown> = Promise.resolve()
+    private queue = Promise.resolve()
 
-    private readonly bridge: ModuleBridge
+    private readonly bridge: ModuleBridge | undefined
     private readonly init: ModuleInit
-    private readonly api: PulseSyncAddonApi
+    private readonly createApi: CreateModuleApi
     private readonly diagnostics: AddonDiagnostics
 
-    constructor(bridge: ModuleBridge, init: ModuleInit, api: PulseSyncAddonApi, diagnostics: AddonDiagnostics) {
+    constructor(
+        bridge: ModuleBridge | undefined,
+        init: ModuleInit,
+        createApi: CreateModuleApi,
+        diagnostics: AddonDiagnostics,
+    ) {
         this.bridge = bridge
         this.init = init
-        this.api = api
+        this.createApi = createApi
         this.diagnostics = diagnostics
         this.exportsGuard = new ModuleExportsGuard(
             () => this.assertActive(),
@@ -119,6 +131,12 @@ export class IsolatedModuleRuntime {
     private async initialize(alias: string, kind: Descriptor['kind'], options: Options) {
         this.assertActive()
 
+        const bridge = this.bridge
+
+        if (!bridge) {
+            throw new Error('PulseSync modules: unsupported-host')
+        }
+
         const descriptor = Object.freeze({ ...this.init.descriptors[alias] })
         let bytes: Uint8Array | undefined
 
@@ -144,7 +162,7 @@ export class IsolatedModuleRuntime {
 
             try {
                 return await this.diagnostics.invoke(`modules.${alias}.bridge`, 'module', () =>
-                    this.bridge.load(alias, bytes),
+                    bridge.load(alias, bytes),
                 )
             } finally {
                 if (this.registration === pending) {
@@ -153,7 +171,10 @@ export class IsolatedModuleRuntime {
             }
         })
 
-        this.queue = execution.catch(() => {})
+        this.queue = execution.then(
+            () => {},
+            () => {},
+        )
 
         const result = await execution
 
@@ -201,29 +222,57 @@ export class IsolatedModuleRuntime {
             throw new Error('PulseSync modules: initialization-failed')
         }
 
-        const definition = pending.definition
-        const instance = await this.diagnostics.invoke(`modules.${alias}.create`, 'module', () =>
-            definition.create({ api: this.api, signal: this.abort.signal }),
-        )
+        return this.createInstance(alias, pending.definition)
+    }
 
-        if (
-            !instance ||
-            !Object.hasOwn(instance, 'exports') ||
-            (instance.dispose !== undefined && typeof instance.dispose !== 'function')
-        ) {
-            throw new Error('PulseSync modules: initialization-failed')
+    private async createInstance(alias: string, definition: Definition) {
+        const attempt = new AbortController()
+        const { signal } = attempt
+        let cleanup: (() => void) | undefined
+        const release = () => {
+            this.cleanups.delete(release)
+            withAddonClientCleanup(signal, () => {
+                attempt.abort()
+
+                const dispose = cleanup
+
+                cleanup = undefined
+
+                if (dispose) {
+                    runAddonCleanup(() => this.diagnostics.invoke('modules.cleanup', 'module', dispose))
+                }
+            })
         }
 
-        if (this.abort.signal.aborted) {
-            instance.dispose?.()
+        this.cleanups.add(release)
+
+        try {
+            const api = this.createApi(alias, signal)
+            const instance = await this.diagnostics.invoke(`modules.${alias}.create`, 'module', () =>
+                definition.create({ api, signal }),
+            )
+            const dispose = instance?.dispose
+
+            if (!instance || (dispose !== undefined && typeof dispose !== 'function')) {
+                throw new Error('PulseSync modules: initialization-failed')
+            }
+
+            cleanup = dispose?.bind(instance)
             this.assertActive()
-        }
 
-        if (instance.dispose) {
-            this.cleanups.add(instance.dispose)
-        }
+            if (!Object.hasOwn(instance, 'exports')) {
+                throw new Error('PulseSync modules: initialization-failed')
+            }
 
-        return this.exportsGuard.wrap(instance.exports)
+            const exports = await this.exportsGuard.wrap(instance.exports)
+
+            this.assertActive()
+
+            return exports
+        } catch (error) {
+            release()
+            throw error
+        }
     }
 
     readonly load = <T = unknown>(alias: string, options: Options): Promise<T> =>
@@ -242,15 +291,17 @@ export class IsolatedModuleRuntime {
 
         this.abort.abort()
         this.registration = undefined
-        void this.diagnostics.invoke('modules.dispose', 'module', () => this.bridge.dispose()).catch(() => {})
 
-        for (const cleanup of this.cleanups) {
-            try {
-                this.diagnostics.invoke('modules.cleanup', 'module', cleanup)
-            } catch {}
+        for (const release of this.cleanups) {
+            release()
         }
 
-        this.cleanups.clear()
+        const bridge = this.bridge
+
+        if (bridge) {
+            runAddonCleanup(() => this.diagnostics.invoke('modules.dispose', 'module', () => bridge.dispose()))
+        }
+
         this.loads.clear()
     }
 }

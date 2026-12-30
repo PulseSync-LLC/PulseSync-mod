@@ -17,7 +17,11 @@ export function subscribeAddonFailures(subscriber: () => void) {
 }
 
 export function getNextAddonFailure(): AddonFailure | undefined {
-    return failures.values().next().value
+    for (const failure of failures.values()) {
+        if (!failure.retrying) {
+            return failure
+        }
+    }
 }
 
 export function reportAddonFailure(addonId: string, error: Error, retry?: () => Promise<void>) {

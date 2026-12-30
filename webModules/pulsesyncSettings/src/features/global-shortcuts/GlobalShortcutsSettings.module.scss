@@ -1,146 +1,224 @@
 @use '../../styles/theme';
 
 .section {
-    h3 {
-        margin: 0 0 12px;
-        color: var(--ym-controls-color-secondary-text-enabled, #a0a0a0);
-        font: inherit;
-        font-size: 13px;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
+    --shortcut-text: var(--ym-controls-color-primary-text-enabled_variant, #ebebeb);
+    --shortcut-muted: color-mix(in srgb, var(--shortcut-text) 70%, transparent);
+    --shortcut-surface: var(--ym-background-color-secondary-enabled-basic, rgba(255, 255, 255, 0.05));
+    --shortcut-field: color-mix(in srgb, var(--shortcut-text) 7%, transparent);
+    --shortcut-key: color-mix(in srgb, var(--shortcut-text) 11%, transparent);
+    --shortcut-border: var(--ym-controls-color-secondary-outline-enabled_stroke, #4f4f4f);
+    --shortcut-line: var(--ym-controls-color-secondary-outline-default-stroke, rgba(255, 255, 255, 0.1));
+    --shortcut-focus: var(--ym-controls-color-primary-default-enabled, #ffdb4d);
+    --shortcut-danger: #ffa995;
+
+    container-type: inline-size;
+    color: var(--shortcut-text);
+    line-height: 1.35;
+
+    button:disabled {
+        opacity: 0.48;
+        cursor: default;
     }
+
+    button:focus-visible {
+        outline: 2px solid var(--shortcut-focus);
+        outline-offset: 2px;
+    }
+}
+
+.preferences {
+    background: var(--shortcut-surface);
+    border-radius: 16px;
+
+    > [data-pulsesync-setting-id] {
+        > [data-disabled] {
+            min-height: 68px;
+            padding: 12px 16px;
+            background: transparent;
+            gap: 12px;
+        }
+
+        + [data-pulsesync-setting-id]::before {
+            content: '';
+            display: block;
+            margin-inline: 16px;
+            border-top: 1px solid var(--shortcut-line);
+        }
+    }
+}
+
+.toolbar,
+.removed,
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
 }
 
 .toolbar {
-    display: flex;
-    justify-content: flex-end;
-    margin-top: 10px;
+    margin: 20px 2px 12px;
+
+    h3 {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        margin: 0;
+        color: var(--shortcut-text);
+        font: inherit;
+        font-size: 19px;
+        line-height: 25px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+
+        span {
+            color: var(--shortcut-muted);
+            font-size: 15px;
+            font-weight: 500;
+            font-variant-numeric: tabular-nums;
+        }
+    }
 }
 
 .addButton,
-.commandButton,
-.removeButton {
-    color: var(--ym-controls-color-primary-text-enabled_variant, #fff);
-    background: transparent;
-    border: 1px solid var(--ym-controls-color-secondary-outline-enabled_stroke, rgba(255, 255, 255, 0.16));
-    border-radius: 8px;
+.error button,
+.removed button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 35px;
+    padding: 7px 12px;
+    color: var(--shortcut-text);
+    background: var(--shortcut-field);
+    border: 0;
+    border-radius: 9px;
     font: inherit;
     font-size: 13px;
+    font-weight: 500;
     cursor: pointer;
-    transition:
-        background 0.2s,
-        opacity 0.2s;
+    transition: background 150ms;
 
-    &:hover {
-        background: var(--ym-controls-color-secondary-default-hovered, rgba(255, 255, 255, 0.08));
-    }
-
-    &:focus-visible {
-        outline: 2px solid currentColor;
-        outline-offset: 2px;
-    }
-
-    &:disabled {
-        cursor: default;
-        opacity: 0.5;
+    &:hover:enabled {
+        background: var(--ym-controls-color-secondary-default-hovered, rgba(255, 255, 255, 0.12));
     }
 }
 
-.addButton,
-.commandButton {
-    width: 100%;
+.addButton > [aria-hidden] {
+    font-size: 20px;
+    line-height: 1;
+    font-weight: 400;
 }
 
-.addButton {
-    padding: 10px 14px;
+.visuallyHidden {
+    position: absolute;
+    clip-path: inset(50%);
 }
 
 .list {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    margin-top: 10px;
+    gap: 7px;
+}
+
+.empty,
+.removed {
+    padding: 14px 16px;
+    color: var(--shortcut-muted);
+    font-size: 13px;
 }
 
 .empty {
-    padding: 14px 16px;
-    color: var(--ym-controls-color-secondary-text-enabled, #a0a0a0);
-    background: var(--ym-surface-color-primary-enabled-list, rgba(255, 255, 255, 0.04));
-    border-radius: 12px;
-    font-size: 13px;
+    background: var(--shortcut-surface);
+    border-radius: 14px;
+    text-align: center;
+}
+
+.removed {
+    padding: 0 2px 10px;
 }
 
 .card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px;
-    background: var(--ym-surface-color-primary-enabled-list, rgba(255, 255, 255, 0.04));
-    border: 1px solid var(--ym-controls-color-secondary-outline-default-stroke, rgba(255, 255, 255, 0.1));
-    border-radius: 16px;
-}
+    padding: 0 13px;
+    background: var(--shortcut-surface);
+    border-radius: 14px;
 
-.cardHeader {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-
-    strong {
-        font-size: 15px;
+    &:has(.header button[aria-expanded='false']:enabled:hover) {
+        background: var(--ym-controls-color-secondary-default-hovered, var(--shortcut-field));
     }
 }
 
-.removeButton {
-    padding: 7px 10px;
-    color: var(--ym-controls-color-secondary-text-enabled, #a0a0a0);
-}
-
-.command {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding-top: 10px;
-    border-top: 1px solid var(--ym-controls-color-secondary-outline-default-stroke, rgba(255, 255, 255, 0.1));
-}
-
-.commandButton {
-    align-self: flex-end;
-    padding: 8px 11px;
+.header {
+    gap: 2px 12px;
+    min-height: 51px;
+    padding-block: 5px;
 }
 
 .error {
-    margin-top: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
     padding: 10px 12px;
-    color: #ff8f8f;
-    background: rgba(255, 84, 84, 0.12);
+    color: var(--shortcut-danger);
+    background: rgba(255, 84, 84, 0.1);
     border-radius: 12px;
     font-size: 13px;
-    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
 
-    .commandButton {
-        margin-top: 8px;
+@container (max-width: 460px) {
+    .preferences > [data-pulsesync-setting-id] > [data-disabled] {
+        padding-inline: 12px;
+        gap: 8px;
+
+        :has(> button[title]) {
+            flex-wrap: nowrap;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    .toolbar {
+        gap: 8px;
+        margin: 15px 0 10px;
+
+        h3 {
+            font-size: 17px;
+        }
+    }
+
+    .card {
+        padding-inline: 10px;
+    }
+
+    .header {
+        column-gap: 8px;
     }
 }
 
-.helper {
-    margin-top: 8px;
+@container (max-width: 290px) {
+    .preferences > [data-pulsesync-setting-id] > [data-disabled] {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .header > button:first-child {
+        max-width: 100%;
+    }
+
+    .header > button[aria-expanded] {
+        flex-basis: 100%;
+    }
 }
 
 @include theme.light {
-    .section h3,
-    .empty,
-    .removeButton {
-        color: var(--ym-controls-color-primary-text-enabled, #666);
-    }
-
-    .card,
-    .command {
-        border-color: var(--ym-outline-color-primary-disabled, rgba(0, 0, 0, 0.1));
-    }
-
-    .error {
-        color: var(--ym-message-color-error-text-enabled, #fb2904);
+    .section {
+        --shortcut-surface: var(--ym-background-color-primary-enabled-content, #fff);
+        --shortcut-line: var(--ym-outline-color-primary-disabled, rgba(0, 0, 0, 0.1));
+        --shortcut-focus: var(--shortcut-text);
+        --shortcut-danger: #b22a1f;
     }
 }

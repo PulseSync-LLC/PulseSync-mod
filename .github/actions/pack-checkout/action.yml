@@ -1,0 +1,31 @@
+name: Pack checked commit
+description: Transfer just the Git objects for the verified dev SHA to the Windows runner
+inputs:
+    sha:
+        description: Expected full commit SHA
+        required: true
+outputs:
+    artifact-id:
+        description: Git pack artifact for this workflow run
+        value: ${{ steps.upload.outputs.artifact-id }}
+runs:
+    using: composite
+    steps:
+        - name: Pack one commit without working tree changes or parent history
+          shell: bash
+          env:
+              BUILD_SHA: ${{ inputs.sha }}
+          run: |
+              test "$(git rev-parse HEAD)" = "$BUILD_SHA"
+              git rev-list --objects --no-object-names --no-walk HEAD |
+                git pack-objects --stdout --window=0 --compression=1 > "$RUNNER_TEMP/checkout.pack"
+
+        - name: Upload Git pack
+          id: upload
+          uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          with:
+              name: checkout-${{ inputs.sha }}-${{ github.run_attempt }}
+              path: ${{ runner.temp }}/checkout.pack
+              if-no-files-found: error
+              compression-level: 0
+              retention-days: 1

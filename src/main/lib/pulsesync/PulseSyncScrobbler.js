@@ -78,7 +78,7 @@ class PulseSyncScrobbler {
         if (!this.isTrackEligibleForScrobble(this.currentTrack, playedTime)) {
             return false;
         }
-        this.logger.info(`Scrobbling track: ${this.currentTrack.title} by ${this.currentTrack.artists[0].name}`);
+        this.logger.info(`Scrobbling track: ${this.currentTrack.title}`);
         void this.sendScrobble(this.currentTrack);
         return true;
     }
@@ -92,6 +92,7 @@ class PulseSyncScrobbler {
     }
 
     isTrackEligibleForScrobble(track, playedTimeMs) {
+        if (track.trackSource === 'UGC' && track.realId === '') return false;
         if (track.durationMs < PulseSyncScrobbler.MIN_TRACK_DURATION_MS) {
             this.logger.info('Track is too short to scrobble');
             return false;
@@ -107,7 +108,7 @@ class PulseSyncScrobbler {
     }
 
     async sendScrobble(track) {
-        this.logger.info(`Sending scrobble for track: ${track.title} by ${track.artists[0].name}`);
+        this.logger.info(`Sending scrobble for track: ${track.title}`);
         this.pulseSyncManager.updateTrackInfo(track);
     }
 }

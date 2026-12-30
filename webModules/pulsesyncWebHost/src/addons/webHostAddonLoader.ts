@@ -1,11 +1,12 @@
 import { ISOLATED_ADDON_RUNTIME } from '../runtimeModes'
+import { runAddonCleanup } from '../runtime/addonLifecycle'
 import { dismissAddonFailure, reportAddonFailure } from './addonFailures'
 import type { WebHostAddonAsset, WebHostAddonsSnapshot, WebHostAsset } from './contracts'
 import { IsolatedAddonRuntime, type IsolatedAddonFailure } from './isolated/IsolatedAddonRuntime'
 import { CssThemeRuntime } from './theme/CssThemeRuntime'
 
 type WebHostAssetRuntime = {
-    start: () => Promise<void>
+    start: () => Promise<void | false>
     destroy: () => void
 }
 
@@ -18,6 +19,16 @@ const appliedAddons = new Map<string, AppliedAddon>()
 let lastAppliedHash = ''
 let snapshotRevision = 0
 
+export async function dispatchAddonSettingsAction(
+    addonId: string,
+    actionId: string,
+    requestId: string,
+): Promise<boolean> {
+    const runtime = appliedAddons.get(addonId)?.runtime
+
+    return runtime instanceof IsolatedAddonRuntime && runtime.runSettingsAction(actionId, requestId)
+}
+
 function normalizeId(value: unknown) {
     return String(value ?? '').trim()
 }
@@ -25,8 +36,10 @@ function normalizeId(value: unknown) {
 function getFailure(error: unknown, fallbackCategory = 'addon-start-failed'): IsolatedAddonFailure {
     const message = error instanceof Error ? error.message : String(error)
 
-    if (message.includes('webhost-incompatible:')) {
-        return { category: 'webhost-incompatible', message }
+    const hostFailure = /\b(webhost-incompatible|webhost-activation-unavailable):/.exec(message)
+
+    if (hostFailure) {
+        return { category: hostFailure[1]!, message }
     }
 
     const moduleFailure = /PulseSync modules: ([a-z-]+)/.exec(message)
@@ -51,12 +64,17 @@ function shouldPersistQuarantine(failure: IsolatedAddonFailure) {
 function removeAddon(addonId: string) {
     const applied = appliedAddons.get(addonId)
 
-    if (applied?.asset.type === 'web-addon') {
-        window.__PULSESYNC_WEB_HOST__?.unregisterAddon(addonId)
+    if (!applied) {
+        return
     }
 
-    applied?.runtime.destroy()
     appliedAddons.delete(addonId)
+
+    if (applied.asset.type === 'web-addon') {
+        runAddonCleanup(() => window.__PULSESYNC_WEB_HOST__?.unregisterAddon(addonId))
+    }
+
+    runAddonCleanup(() => applied.runtime.destroy())
 }
 
 async function persistWebHostQuarantine(addon: WebHostAsset, failure: IsolatedAddonFailure) {
@@ -65,7 +83,7 @@ async function persistWebHostQuarantine(addon: WebHostAsset, failure: IsolatedAd
     }
 
     try {
-        await window.musicDesktop.pulsesync.addons.recover({
+        const result = await window.musicDesktop.pulsesync.addons.recover<{ quarantined?: boolean }>({
             runtime: 'webhost',
             action: 'quarantine',
             addonId: addon.id,
@@ -73,6 +91,10 @@ async function persistWebHostQuarantine(addon: WebHostAsset, failure: IsolatedAd
             reason: failure.category,
             details: [failure.message, failure.stack].filter(Boolean).join('\n'),
         })
+
+        if (result?.quarantined && !appliedAddons.has(addon.id)) {
+            void showRecoveryToast(addon, failure)
+        }
     } catch (error) {
         console.error(`[PulseSync WebHost] Failed to persist quarantine for ${addon.id}:`, error)
     }
@@ -163,15 +185,13 @@ function handleAddonFailure(addon: WebHostAsset, runtime: WebHostAssetRuntime, f
                   }
 
                   lastAppliedHash = ''
-                  applyWebHostAddonsSnapshot(snapshot)
+                  applySnapshot(snapshot)
               }
             : undefined
 
     reportAddonFailure(addon.id, error, retry)
 
-    if (shouldQuarantine) {
-        void showRecoveryToast(addon, failure)
-    } else {
+    if (!shouldQuarantine) {
         void reportRecoveryComplete(addon, failure.category)
     }
 
@@ -223,20 +243,40 @@ function startAddon(addon: WebHostAsset) {
     if (addon.type === 'theme') {
         runtime = new CssThemeRuntime(addon)
     } else {
-        runtime = new IsolatedAddonRuntime(addon, failure => handleAddonFailure(addon, runtime, failure))
+        runtime = new IsolatedAddonRuntime(
+            addon,
+            failure => handleAddonFailure(addon, runtime, failure),
+            () => {
+                if (appliedAddons.get(addon.id)?.runtime === runtime) {
+                    lastAppliedHash = ''
+                    removeAddon(addon.id)
+                }
+            },
+        )
     }
 
     appliedAddons.set(addon.id, { asset: addon, runtime })
     void runtime.start().then(
-        () => {
+        started => {
             if (appliedAddons.get(addon.id)?.runtime !== runtime) {
+                return
+            }
+
+            if (started === false) {
+                lastAppliedHash = ''
+                removeAddon(addon.id)
+
                 return
             }
 
             dismissAddonFailure(addon.id)
             void reportRecoveryComplete(addon)
         },
-        error => handleAddonFailure(addon, runtime, getFailure(error)),
+        error => {
+            if (appliedAddons.get(addon.id)?.runtime === runtime) {
+                handleAddonFailure(addon, runtime, getFailure(error))
+            }
+        },
     )
 }
 
@@ -272,7 +312,9 @@ function normalizeAddon(value: unknown): WebHostAsset | null {
     }
 
     if (addon.type === 'theme') {
-        if (!baseAsset.css.trim() || baseAsset.css.trim() === '{}') {
+        const css = baseAsset.css.trim()
+
+        if (!css || css === '{}') {
             return null
         }
 
@@ -306,33 +348,40 @@ function normalizeAddon(value: unknown): WebHostAsset | null {
     }
 }
 
-function normalizeSnapshot(value: unknown): WebHostAddonsSnapshot | null {
+function normalizeSnapshot(value: unknown, skipHash?: string): WebHostAddonsSnapshot | null {
     if (!value || typeof value !== 'object') {
-        return null
+        throw new TypeError('Invalid WebHost snapshot')
     }
 
     const snapshot = value as Partial<WebHostAddonsSnapshot>
 
-    if (snapshot.runtime !== undefined && snapshot.runtime !== ISOLATED_ADDON_RUNTIME) {
+    if (
+        (snapshot.runtime !== undefined && snapshot.runtime !== ISOLATED_ADDON_RUNTIME) ||
+        !Array.isArray(snapshot.addons)
+    ) {
+        throw new TypeError('Invalid WebHost snapshot')
+    }
+
+    const hash = normalizeId(snapshot.hash)
+
+    if (hash && hash === skipHash) {
         return null
     }
 
     return {
         runtime: ISOLATED_ADDON_RUNTIME,
-        hash: normalizeId(snapshot.hash),
-        addons: Array.isArray(snapshot.addons)
-            ? snapshot.addons.map(normalizeAddon).filter((addon): addon is WebHostAsset => addon !== null)
-            : [],
+        hash,
+        addons: snapshot.addons.map(normalizeAddon).filter((addon): addon is WebHostAsset => addon !== null),
     }
 }
 
 export function applyWebHostAddonsSnapshot(value: unknown) {
-    const snapshot = normalizeSnapshot(value)
+    const snapshot = normalizeSnapshot(value, lastAppliedHash)
 
-    if (!snapshot || (snapshot.hash && snapshot.hash === lastAppliedHash)) {
-        return false
-    }
+    return snapshot ? applySnapshot(snapshot) : false
+}
 
+function applySnapshot(snapshot: WebHostAddonsSnapshot) {
     snapshotRevision += 1
 
     const nextAddons = new Map(snapshot.addons.map(addon => [addon.id, addon]))
@@ -351,6 +400,7 @@ export function applyWebHostAddonsSnapshot(value: unknown) {
         if (
             !previous ||
             previous.asset.type !== addon.type ||
+            previous.asset.directoryName !== addon.directoryName ||
             previous.asset.css !== addon.css ||
             previous.asset.cssScope !== addon.cssScope ||
             JSON.stringify(previous.asset.type === 'web-addon' ? previous.asset.requirements : undefined) !==

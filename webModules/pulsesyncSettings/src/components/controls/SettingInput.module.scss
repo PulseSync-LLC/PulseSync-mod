@@ -76,7 +76,21 @@
     }
 }
 
+.inline .input {
+    width: 64px;
+    min-height: 38px;
+    padding: 7px 9px;
+    background: var(--ym-background-color-secondary-enabled-basic, rgba(255, 255, 255, 0.06));
+    border-radius: 9px;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+}
+
 @include theme.light {
+    .inline .input {
+        background: var(--ym-surface-color-primary-enabled-list, rgba(0, 0, 0, 0.05));
+    }
+
     .row {
         background: var(--ym-surface-color-primary-enabled-list, rgba(0, 0, 0, 0.08));
     }

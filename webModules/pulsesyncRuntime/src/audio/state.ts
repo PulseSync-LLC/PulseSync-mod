@@ -30,6 +30,7 @@ export const audioState = {
     crossfadePolicy: {
         enabled: false,
         restoreEnabled: null as boolean | null,
+        ownsForceStop: false,
         playerInstance: null as Record<string, any> | null,
         crossfadePlayer: null as Record<string, any> | null,
         crossfadeEnabledUnsubscribe: null as (() => void) | null,

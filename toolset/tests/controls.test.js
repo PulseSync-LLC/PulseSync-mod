@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { readdirSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { registerShortcuts } = require('../../src/main/lib/globalShortcuts/registration.js');
@@ -42,17 +42,23 @@ test('multi-command shortcuts dispatch seconds, explicit shuffle and normalized 
         ['SHUFFLE_NONE', undefined],
         ['SET_VOLUME', 0.45],
     ]);
-    const layout = source('app/_next/static/chunks/app/(product)/layout-38dbd1c9558e8561.js');
+    const product = 'app/_next/static/chunks/app/(product)';
+    const layoutFile = readdirSync(path.resolve(__dirname, '../../src', product)).find((name) => /^layout-[a-f0-9]+\.js$/.test(name));
+    assert.ok(layoutFile, 'Missing product layout chunk');
+    const layout = source(`${product}/${layoutFile}`);
     const handler = layout.slice(layout.indexOf('const onAction =', layout.indexOf('BEGIN desktop player action handler')));
     const start = handler.indexOf('(action, value) =>');
     const end = handler.indexOf('// for PulseSync: BEGIN refresh the desktop action handler');
+    const actionSource = handler.slice(start, end);
+    const actionEnum = actionSource.match(/\bcase\s+([\w$]+)\.PLAY\s*:/)?.[1];
+    assert.ok(actionEnum, 'Missing desktop action enum');
     const received = [];
     const e = {
         setShuffle: (value) => received.push(value),
         setProgress: (value) => received.push(value),
         setExponentVolume: (value) => received.push(value),
     };
-    const [onAction] = vm.runInNewContext('[' + handler.slice(start, end) + ']', { e, x: {} });
+    const [onAction] = vm.runInNewContext('[' + actionSource + ']', { e, [actionEnum]: {} });
     for (const action of actions) onAction(...action);
     assert.deepEqual(received, [45, true, true, false, false, 0.45]);
 });

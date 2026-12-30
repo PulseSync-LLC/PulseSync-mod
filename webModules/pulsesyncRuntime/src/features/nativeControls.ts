@@ -1,5 +1,5 @@
 import type { Cleanup } from '../contracts';
-import { getNativeTooltip, hideNativeTooltip } from './nativeUi';
+import { collectNativeMutationTargets, getNativeTooltip, hideNativeTooltip } from './nativeUi';
 import { readControl, renderControl } from './nativeControls/registry';
 import type { NativeControl, NativeControlTools } from './nativeControls/types';
 
@@ -50,7 +50,7 @@ export function createNativeControlsRenderer(tools: NativeControlTools): NativeC
         listeners.forEach((listener) => listener());
     };
     const readCurrent = (element: Element) => {
-        if (!element.isConnected) {
+        if (!observer || !entries.has(element) || element.getRootNode() !== document) {
             return;
         }
 
@@ -71,7 +71,7 @@ export function createNativeControlsRenderer(tools: NativeControlTools): NativeC
     };
     const update = (element: Element) => {
         const previous = entries.get(element);
-        const raw = element.isConnected ? element.getAttribute(ATTRIBUTE) : null;
+        const raw = element.getRootNode() === document ? element.getAttribute(ATTRIBUTE) : null;
 
         if (raw === null) {
             entries.delete(element);
@@ -97,17 +97,6 @@ export function createNativeControlsRenderer(tools: NativeControlTools): NativeC
 
         return previous?.node !== node;
     };
-    const collect = (node: Node, targets: Set<Element>) => {
-        if (!(node instanceof Element) || !node.isConnected) {
-            return;
-        }
-
-        if (node.matches(SELECTOR)) {
-            targets.add(node);
-        }
-
-        node.querySelectorAll(SELECTOR).forEach((element) => targets.add(element));
-    };
 
     return {
         subscribe(listener) {
@@ -115,26 +104,12 @@ export function createNativeControlsRenderer(tools: NativeControlTools): NativeC
 
             if (!observer) {
                 observer = new MutationObserver((records) => {
-                    const targets = new Set<Element>();
-                    let removed = false;
-
-                    for (const record of records) {
-                        if (record.type === 'attributes') {
-                            targets.add(record.target as Element);
-                        } else {
-                            record.addedNodes.forEach((node) => collect(node, targets));
-
-                            if (!removed) {
-                                removed = Array.from(record.removedNodes).some((node) => node instanceof Element);
-                            }
-                        }
-                    }
-
+                    const { targets, removed } = collectNativeMutationTargets(records, ATTRIBUTE);
                     let changed = false;
 
                     if (removed) {
                         for (const [element, entry] of entries) {
-                            if (element.isConnected) {
+                            if (element.getRootNode() === document) {
                                 continue;
                             }
 
@@ -163,10 +138,7 @@ export function createNativeControlsRenderer(tools: NativeControlTools): NativeC
                     attributeFilter: [ATTRIBUTE],
                 });
 
-                const initial = new Set<Element>();
-
-                collect(document.documentElement, initial);
-                initial.forEach(update);
+                document.querySelectorAll(SELECTOR).forEach(update);
                 document.addEventListener(CHANGE_EVENT, notify);
                 notify();
             }

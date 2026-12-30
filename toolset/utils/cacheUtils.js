@@ -14,6 +14,7 @@ function createCacheUtils(runtime) {
         const webModules = await getModuleDirectories('webModules', 'package.json');
         const nativeModules = await getModuleDirectories('native', 'native-build.json');
         return [
+            { title: 'Минификация Oxc', paths: ['temp/oxc-cache.json'] },
             ...webModules.map((directory) => ({
                 title: `Веб-модуль ${path.basename(directory)}`,
                 paths: ['.build-meta.json', 'dist', 'node_modules/.vite', 'node_modules/.vite-temp', 'node_modules/.tmp'].map((cachePath) =>

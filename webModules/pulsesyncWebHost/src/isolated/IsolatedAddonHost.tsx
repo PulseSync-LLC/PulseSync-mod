@@ -3,7 +3,6 @@ import { useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { PulseSyncAddonApi, PulseSyncAddonDefinition } from '../contracts'
 import { AddonErrorBoundary } from '../components/AddonErrorBoundary'
-import { AddonModals } from '../components/AddonModals'
 import { AddonSlot } from '../components/AddonSlot'
 import { HeaderItems } from '../components/HeaderItems'
 import { AlbumMenuItems, HeaderActions, PlayerBarButtons, PlaylistMenuItems } from '../components/NativeActions'
@@ -14,7 +13,7 @@ import { IsolatedTargetRegistry } from './IsolatedTargetRegistry'
 type IsolatedAddonHostProps = {
     addonId: string
     addonApi: PulseSyncAddonApi
-    definition?: PulseSyncAddonDefinition
+    definition: PulseSyncAddonDefinition
     generation: number
     reportError: (category: string, error: unknown) => void
     targets: IsolatedTargetRegistry
@@ -28,18 +27,14 @@ export function IsolatedAddonHost({
     reportError,
     targets,
 }: IsolatedAddonHostProps) {
-    useEffect(() => installTrackContextMenuTracking(), [])
+    const trackMenu = Boolean(definition.slots?.trackContextMenuItem)
 
-    useEffect(() => targets.watch(definition), [targets, definition])
+    useEffect(() => (trackMenu ? installTrackContextMenuTracking() : undefined), [trackMenu])
 
-    if (!definition) {
-        return null
-    }
+    useEffect(() => targets.watch(definition), [targets, targets.revision, definition])
 
     const handleRenderError = (error: Error) => reportError('addon-render-failed', error)
-    const content: ReactNode[] = [
-        <AddonModals key={`${generation}:modals`} modals={addonApi.modals} addonId={addonId} />,
-    ]
+    const content: ReactNode[] = []
     const RootComponent = definition.component
 
     if (RootComponent) {

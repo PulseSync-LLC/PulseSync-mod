@@ -1,0 +1,14 @@
+{
+    "hooks": {
+        "PostModelRequest": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node -e \"const root=require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim(); if(require('node:fs').existsSync(root+'/analysis')) require(root+'/toolset/utils/migrationPacketHook.js').runHook()\""
+                    }
+                ]
+            }
+        ]
+    }
+}

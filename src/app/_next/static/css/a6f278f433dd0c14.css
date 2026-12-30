@@ -1,0 +1,38 @@
+.YndxBug .YndxBug-Icon {
+    display: none;
+}
+.YndxBug .YndxBug-Paranja {
+    background-color: var(--ym-background-color-primary-enabled-overlay);
+}
+.YndxBug .YndxBug-Body {
+    --viewport-gap: calc(var(--ym-spacer-size-l)*2);
+    block-size: auto;
+    border-radius: var(--ym-radius-size-xl);
+    box-shadow:
+        0 0.0625rem 1.5rem 0 var(--ym-shadow-modal-xl),
+        0 -0.0625rem 1.5rem 0 var(--ym-shadow-modal-s);
+    inline-size: calc(100% - var(--viewport-gap));
+    inset-block-end: auto;
+    inset-block-start: 50%;
+    inset-inline-end: 0;
+    inset-inline-start: 0;
+    margin-inline-end: auto;
+    margin-inline-start: auto;
+    max-block-size: calc(100vh - var(--viewport-gap));
+    max-block-size: calc(100dvh - var(--viewport-gap));
+    max-inline-size: 35rem;
+    overflow: hidden;
+    transform: translateY(-50%);
+}
+.YndxBug .YndxBug-Body > div {
+    block-size: auto;
+    max-block-size: calc(100vh - var(--viewport-gap) - 0.375rem);
+    max-block-size: calc(100dvh - var(--viewport-gap) - 0.375rem);
+}
+.YndxBug .YndxBug-Body > div > :first-child {
+    flex-shrink: 0;
+}
+.YndxBug .YndxBug-Body > div > :last-child {
+    block-size: auto;
+    min-block-size: 0;
+}

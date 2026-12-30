@@ -56,7 +56,8 @@ const readPropertyName = (node) => {
     if (!node || typeof node !== 'object') return null;
     const property = node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression' ? node.property : node;
     if (!property || typeof property !== 'object') return null;
-    if (property.type === 'Identifier') return property.name;
+    // In obj[key], key is a variable, not the literal name of a DOM property.
+    if (property.type === 'Identifier') return node.computed ? null : property.name;
     return readStaticString(property);
 };
 
@@ -66,9 +67,41 @@ const isExecutableMarkup = (value) =>
     /\b(?:href|src|action|formaction|xlink:href)\s*=\s*['"]?\s*javascript\s*:/i.test(value) ||
     /<\s*iframe\b[^>]*\bsrcdoc\s*=/i.test(value);
 
-const isExecutableAttribute = (name, value) => {
+// DOM event handler properties from lib.dom.d.ts and Chromium extensions. Attribute writes use the stricter markup policy.
+const eventHandlerProperties = new Set(
+    `
+    onabort onaddsourcebuffer onaddtrack onafterprint onanimationcancel onanimationend onanimationiteration onanimationstart
+    onaudioprocess onauxclick onbeforecopy onbeforecut onbeforeinput onbeforematch onbeforepaste onbeforeprint onbeforetoggle
+    onbeforeunload onbeforexrselect onblocked onblur onboundary onbufferedamountlow oncancel oncanplay oncanplaythrough onchange onclick
+    onclose onclosing oncommand oncomplete onconnect onconnecting onconnectionstatechange oncontentvisibilityautostatechange oncontextlost
+    oncontextmenu oncontextrestored oncontrollerchange oncopy oncuechange oncurrententrychange oncut ondataavailable ondatachannel
+    ondblclick ondequeue ondevicechange ondevicemotion ondeviceorientation ondeviceorientationabsolute ondisconnect ondispose ondrag
+    ondragend ondragenter ondragleave ondragover ondragstart ondrop ondurationchange onemptied onencrypted onend onended onenter
+    onenterpictureinpicture onerror onexit onfinish onfocus onfocusin onfocusout onformdata onfreeze onfullscreenchange onfullscreenerror
+    ongamepadconnected ongamepaddisconnected ongatheringstatechange ongotpointercapture onhashchange onicecandidate onicecandidateerror
+    oniceconnectionstatechange onicegatheringstatechange oninput oninvalid onkeydown onkeypress onkeystatuseschange onkeyup
+    onlanguagechange onleavepictureinpicture onload onloadeddata onloadedmetadata onloadend onloading onloadingdone onloadingerror
+    onloadstart onlostpointercapture onmark onmessage onmessageerror onmidimessage onmousedown onmouseenter onmouseleave onmousemove
+    onmouseout onmouseover onmouseup onmousewheel onmute onnavigate onnavigateerror onnavigatesuccess onnegotiationneeded onoffline
+    ononline onopen onorientationchange onoverscroll onpagehide onpagereveal onpageshow onpageswap onpaste onpause onpayerdetailchange
+    onpaymentmethodchange onplay onplaying onpointercancel onpointerdown onpointerenter onpointerleave onpointerlockchange
+    onpointerlockerror onpointermove onpointerout onpointerover onpointerrawupdate onpointerup onpopstate onprioritychange
+    onprocessorerror onprogress onratechange onreadystatechange onrejectionhandled onrelease onremove onremovesourcebuffer onremovetrack
+    onreset onresize onresourcetimingbufferfull onresume onscroll onscrollend onscrollsnapchange onscrollsnapchanging onsearch
+    onsecuritypolicyviolation onseeked onseeking onselect onselectedcandidatepairchange onselectionchange onselectstart
+    onshippingaddresschange onshippingoptionchange onshow onsignalingstatechange onslotchange onsourceclose onsourceended onsourceopen
+    onstalled onstart onstatechange onstop onstorage onsubmit onsuccess onsuspend ontimeout ontimeupdate ontoggle ontonechange ontrack
+    ontransitioncancel ontransitionend ontransitionrun ontransitionstart onuncapturederror onunhandledrejection onunload onunmute onupdate
+    onupdateend onupdatefound onupdatestart onupgradeneeded onversionchange onvisibilitychange onvoiceschanged onvolumechange onwaiting
+    onwaitingforkey onwebkitanimationend onwebkitanimationiteration onwebkitanimationstart onwebkitfullscreenchange
+    onwebkitfullscreenerror onwebkittransitionend onwheel
+    `.trim().split(/\s+/),
+);
+
+const isExecutableAttribute = (name, value, property = false) => {
     const normalizedName = String(name).toLowerCase();
-    if (normalizedName.startsWith('on') || normalizedName === 'srcdoc') return true;
+    if (normalizedName.startsWith('on')) return !property || eventHandlerProperties.has(normalizedName);
+    if (normalizedName === 'srcdoc') return true;
     return ['href', 'src', 'action', 'formaction', 'xlink:href'].includes(normalizedName) && /^\s*javascript\s*:/i.test(value);
 };
 
@@ -112,7 +145,9 @@ const findBlockedCapability = (root) => {
                 if (['innerHTML', 'outerHTML'].includes(propertyName) && isExecutableMarkup(value)) {
                     return `executable markup through ${propertyName} is not allowed`;
                 }
-                if (isExecutableAttribute(propertyName, value)) return `executable DOM property ${propertyName} is not allowed`;
+                if (isExecutableAttribute(propertyName, value, true)) {
+                    return `executable DOM property ${propertyName} is not allowed`;
+                }
             }
         }
 
@@ -140,13 +175,14 @@ const validateCanonicalAddonCode = (addonId, code) => {
     return code;
 };
 
+const validatedCode = new WeakMap();
+
 const resolveCanonicalAddon = (snapshot, requestedAddonId) => {
     const addonId = validateAddonId(requestedAddonId);
     const addons = Array.isArray(snapshot?.addons) ? snapshot.addons : [];
     const matches = addons.filter((addon) => normalizeAddonId(addon?.id) === addonId);
-    if (matches.length !== 1) {
-        throw createBlockedAddonError(addonId, 'unknown-addon', matches.length ? 'addon id is duplicated in the canonical snapshot' : 'addon is not active');
-    }
+    if (!matches.length) throw createBlockedAddonError(addonId, 'inactive-addon', 'addon is not active');
+    if (matches.length !== 1) throw createBlockedAddonError(addonId, 'unknown-addon', 'addon id is duplicated in the canonical snapshot');
 
     const addon = matches[0];
     for (const capability of ['typed-settings-v1', 'net-per-addon-v1']) {
@@ -156,11 +192,15 @@ const resolveCanonicalAddon = (snapshot, requestedAddonId) => {
     if (normalizeAssetType(addon.type) !== 'web-addon') {
         throw createBlockedAddonError(addonId, 'non-executable-asset', 'CSS-only themes cannot be executed');
     }
-    const code = validateCanonicalAddonCode(addonId, addon.code);
+    const code = addon.code;
+    if (typeof code !== 'string' || validatedCode.get(addon) !== code) {
+        validatedCode.set(addon, validateCanonicalAddonCode(addonId, code));
+    }
     return Object.freeze({
         id: addonId,
         name: typeof addon.name === 'string' && addon.name.trim() ? addon.name : addonId,
         directoryName: typeof addon.directoryName === 'string' && addon.directoryName.trim() ? addon.directoryName : addonId,
+        fingerprint: addon.fingerprint,
         ...(typeof addon.version === 'string' ? { version: addon.version } : {}),
         code,
         allowedUrls: normalizeAllowedUrls(addon.allowedUrls) ?? [],
@@ -171,18 +211,18 @@ const resolveCanonicalAddon = (snapshot, requestedAddonId) => {
     });
 };
 
+const sortBySerializedValue = (addons) => {
+    if (addons.length < 2) return addons;
+    return addons
+        .map((addon) => (addon === undefined ? undefined : { addon, key: JSON.stringify(addon) }))
+        .sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0))
+        .map((entry) => entry?.addon);
+};
+
 const hashCanonicalAddons = (addons) =>
     crypto
         .createHash('sha256')
-        .update(
-            JSON.stringify(
-                [...addons].sort((left, right) => {
-                    const leftKey = JSON.stringify(left);
-                    const rightKey = JSON.stringify(right);
-                    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-                }),
-            ),
-        )
+        .update(JSON.stringify(sortBySerializedValue(addons)))
         .digest('hex');
 
 const normalizeAllowedUrls = (value) => {
@@ -202,7 +242,10 @@ const normalizeCanonicalSnapshot = (payload, onBlocked = () => {}) => {
         throw createBlockedAddonError('<snapshot>', 'invalid-runtime', `runtime ${String(payload.runtime)} is not isolated`);
     }
 
-    const sourceAddons = Array.isArray(payload?.addons) ? payload.addons : [];
+    if (!Array.isArray(payload?.addons)) {
+        throw createBlockedAddonError('<snapshot>', 'invalid-snapshot', 'snapshot must contain an addons array');
+    }
+    const sourceAddons = payload.addons;
     if (sourceAddons.length > 256) {
         throw createBlockedAddonError('<snapshot>', 'too-many-addons', 'snapshot contains more than 256 addons');
     }
@@ -213,6 +256,7 @@ const normalizeCanonicalSnapshot = (payload, onBlocked = () => {}) => {
         if (addonId) idCounts.set(addonId, (idCounts.get(addonId) || 0) + 1);
     }
 
+    const allowedUrls = normalizeAllowedUrls(payload.allowedUrls);
     const addons = [];
     for (const sourceAddon of sourceAddons) {
         try {
@@ -249,7 +293,7 @@ const normalizeCanonicalSnapshot = (payload, onBlocked = () => {}) => {
                     ...baseAsset,
                     css: validateCanonicalCss(addonId, sourceAddon?.css),
                     code: validateCanonicalAddonCode(addonId, sourceAddon?.code),
-                    allowedUrls: normalizeAllowedUrls(sourceAddon?.allowedUrls) ?? normalizeAllowedUrls(payload?.allowedUrls) ?? [],
+                    allowedUrls: normalizeAllowedUrls(sourceAddon?.allowedUrls) ?? allowedUrls ?? [],
                     requirements: normalizeWebHostRequirements(sourceAddon?.requirements),
                     cssScope: resolveAddonCssScope(sourceAddon),
                     ...moduleFields,
@@ -263,31 +307,28 @@ const normalizeCanonicalSnapshot = (payload, onBlocked = () => {}) => {
     }
 
     const suppliedHash = typeof payload?.hash === 'string' ? payload.hash : '';
-    const transportHash = crypto
-        .createHash('sha256')
-        .update(
-            JSON.stringify({
-                addons: [...sourceAddons].sort((left, right) => {
-                    const a = JSON.stringify(left);
-                    const b = JSON.stringify(right);
-                    return a < b ? -1 : a > b ? 1 : 0;
+    if (suppliedHash) {
+        const transportHash = crypto
+            .createHash('sha256')
+            .update(
+                JSON.stringify({
+                    addons: sortBySerializedValue(sourceAddons),
+                    allowedUrls: [...(Array.isArray(payload.allowedUrls) ? payload.allowedUrls : [])].sort(),
+                    ...(Array.isArray(payload.clientCapabilities) ? { clientCapabilities: [...payload.clientCapabilities].sort() } : {}),
                 }),
-                allowedUrls: [...(Array.isArray(payload?.allowedUrls) ? payload.allowedUrls : [])].sort(),
-                ...(Array.isArray(payload?.clientCapabilities) ? { clientCapabilities: [...payload.clientCapabilities].sort() } : {}),
-            }),
-        )
-        .digest('hex');
+            )
+            .digest('hex');
+        if (suppliedHash !== transportHash) {
+            try {
+                onBlocked(new Error(`[PulseSync Addons] Incoming snapshot hash mismatch: expected ${transportHash}, received ${suppliedHash}`));
+            } catch {}
+        }
+    }
     const clientCapabilities = Array.isArray(payload?.clientCapabilities) ? payload.clientCapabilities.filter((value) => typeof value === 'string') : [];
     const calculatedHash = crypto
         .createHash('sha256')
         .update(JSON.stringify([hashCanonicalAddons(addons), clientCapabilities]))
         .digest('hex');
-    if (suppliedHash && suppliedHash !== transportHash) {
-        try {
-            onBlocked(new Error(`[PulseSync Addons] Incoming snapshot hash mismatch: expected ${transportHash}, received ${suppliedHash}`));
-        } catch {}
-    }
-    const allowedUrls = normalizeAllowedUrls(payload?.allowedUrls);
     return Object.freeze({
         runtime: 'isolated',
         hash: calculatedHash,
@@ -309,27 +350,67 @@ class IsolatedAddonExecutionStore {
     constructor(now = () => Date.now()) {
         this.now = now;
         this.pending = new Map();
+        this.activations = new Map();
+    }
+
+    begin(senderId, addonId) {
+        const key = JSON.stringify([senderId, addonId]);
+        const previous = this.activations.get(key);
+        if (previous) this.finish(previous);
+        const activation = { key, senderId };
+        this.activations.set(key, activation);
+        return activation;
+    }
+
+    assertCurrent(activation) {
+        if (this.activations.get(activation.key) !== activation) throw new DOMException('PulseSync isolated addon activation ended', 'AbortError');
+    }
+
+    finish(activation) {
+        if (this.activations.get(activation.key) !== activation) return;
+        this.activations.delete(activation.key);
+        if (activation.executionToken) {
+            this.pending.delete(activation.executionToken);
+            clearTimeout(activation.timeout);
+        }
+        activation.release?.();
+    }
+
+    clearSender(senderId) {
+        for (const activation of this.activations.values()) {
+            if (activation.senderId === senderId) this.finish(activation);
+        }
     }
 
     prepare(value) {
         this.clearExpired();
+        this.assertCurrent(value.activation);
         const executionToken = crypto.randomUUID();
         this.pending.set(executionToken, { ...value, expiresAt: this.now() + ISOLATED_EXECUTION_TTL_MS });
+        const { activation } = value;
+        activation.executionToken = executionToken;
+        activation.timeout = setTimeout(() => this.finish(activation), ISOLATED_EXECUTION_TTL_MS);
+        activation.timeout.unref();
         return executionToken;
     }
 
     consume(executionToken, senderId) {
         this.clearExpired();
         const pending = typeof executionToken === 'string' ? this.pending.get(executionToken) : undefined;
-        if (!pending || pending.senderId !== senderId) throw new Error('PulseSync isolated addon execution token is invalid or expired');
+        if (!pending || pending.senderId !== senderId) {
+            throw new Error('webhost-activation-unavailable: PulseSync isolated addon execution token is invalid or expired');
+        }
         this.pending.delete(executionToken);
+        clearTimeout(pending.activation.timeout);
+        delete pending.activation.executionToken;
+        delete pending.activation.timeout;
         return pending;
     }
 
     clearExpired() {
         const now = this.now();
-        for (const [token, pending] of this.pending) {
-            if (pending.expiresAt <= now) this.pending.delete(token);
+        for (const pending of this.pending.values()) {
+            if (pending.expiresAt <= now) this.finish(pending.activation);
         }
     }
 }

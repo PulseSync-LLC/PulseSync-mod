@@ -7,12 +7,15 @@ type Registration = {
     artists: Map<string, Data>;
     albums: Map<string, Data>;
     tracks: Map<string, Data>;
+    trackSelectors: Map<string, Data>;
     localAlbums: Map<string, Data>;
 };
 
 const registrations = new Map<string, Registration>();
 const MAX_NATIVE_ITEMS = 5000;
 const PAGE_SIZE = 100;
+const PAGE_CONCURRENCY = 3;
+const CACHE_TTL = 30_000;
 let revision = 0;
 const listCache = new Map<string, { expires: number; total: number; items: any[] }>();
 const pendingLists = new Map<string, Promise<any[] | undefined>>();
@@ -155,14 +158,15 @@ function album(value: any): Data {
     }
 
     const normalized = volumes(tracks);
+    const items = normalized.flat();
 
     return {
         ...albumReference(meta),
         artists: artists(meta.artists),
         available,
         volumes: normalized,
-        trackCount: normalized.flat().length,
-        durationMs: normalized.flat().reduce((total, item) => total + item.durationMs, 0),
+        trackCount: items.length,
+        durationMs: items.reduce((total, item) => total + item.durationMs, 0),
     };
 }
 
@@ -227,11 +231,41 @@ function indexTracks(registration: Registration, items: Data[][], albumInfo?: Da
                 }
 
                 reference.trackPosition = { volume: volumeIndex + 1, index: index + 1 };
+                item.albums = [reference, ...item.albums.filter((entry: Data) => entry.id !== albumId)];
             }
 
             registration.tracks.set(item.id, item);
+            registration.trackSelectors.set(`${item.id}:${albumId ?? albumInfo?.id}`, item);
         }),
     );
+}
+
+function buildRegistration(artists: Map<string, Data>, albums: Map<string, Data>): Registration {
+    const result: Registration = {
+        artists,
+        albums,
+        tracks: new Map(),
+        trackSelectors: new Map(),
+        localAlbums: new Map(),
+    };
+
+    for (const entry of artists.values()) {
+        for (const item of entry.tracks) {
+            result.tracks.set(item.entity.id, item.entity);
+            result.trackSelectors.set(item.entity.id, item.entity);
+        }
+
+        for (const item of entry.albums) {
+            result.localAlbums.set(item.entity.id, item.entity);
+            indexTracks(result, item.entity.volumes, item.entity);
+        }
+    }
+
+    for (const [albumId, entry] of albums) {
+        indexTracks(result, entry.volumes, undefined, albumId);
+    }
+
+    return result;
 }
 
 export function setLibraryOverrides(value: unknown, ownerId?: string): number {
@@ -244,8 +278,8 @@ export function setLibraryOverrides(value: unknown, ownerId?: string): number {
         throw new TypeError('Library entity maps must be objects');
     }
 
-    const next: Registration = { artists: new Map(), albums: new Map(), tracks: new Map(), localAlbums: new Map() };
-    let count = 0;
+    const artists = new Map<string, Data>();
+    const albums = new Map<string, Data>();
 
     for (const [artistId, raw] of Object.entries(data.artists ?? {})) {
         id(artistId);
@@ -254,18 +288,7 @@ export function setLibraryOverrides(value: unknown, ownerId?: string): number {
         const entry = raw as Data;
         const value = { tracks: insertions(entry.tracks, 'track'), albums: insertions(entry.albums, 'album') };
 
-        next.artists.set(artistId, value);
-
-        for (const item of value.tracks) {
-            next.tracks.set(item.entity.id, item.entity);
-        }
-
-        for (const item of value.albums) {
-            next.localAlbums.set(item.entity.id, item.entity);
-            indexTracks(next, item.entity.volumes, item.entity);
-        }
-
-        count++;
+        artists.set(artistId, value);
     }
 
     for (const [albumId, raw] of Object.entries(data.albums ?? {})) {
@@ -274,10 +297,11 @@ export function setLibraryOverrides(value: unknown, ownerId?: string): number {
 
         const value = { volumes: volumes((raw as Data).volumes) };
 
-        next.albums.set(albumId, value);
-        indexTracks(next, value.volumes, undefined, albumId);
-        count++;
+        albums.set(albumId, value);
     }
+
+    const count = artists.size + albums.size;
+    const next = buildRegistration(artists, albums);
 
     if (count > 1000 || next.tracks.size > 1000) {
         throw new RangeError('Library limit is 1000 entities/tracks per owner');
@@ -295,7 +319,13 @@ export function setLibraryOverrides(value: unknown, ownerId?: string): number {
 
     notifyLibraryChanges({
         artists: new Set([...(previous?.artists.keys() ?? []), ...next.artists.keys()]),
-        albums: new Set([...(previous?.albums.keys() ?? []), ...next.albums.keys()]),
+        tracks: new Set([...(previous?.tracks.keys() ?? []), ...next.tracks.keys()]),
+        albums: new Set([
+            ...(previous?.albums.keys() ?? []),
+            ...next.albums.keys(),
+            ...(previous?.localAlbums.keys() ?? []),
+            ...next.localAlbums.keys(),
+        ]),
     });
 
     return count;
@@ -308,7 +338,11 @@ export function clearLibraryOverrides(ownerId?: string) {
 
     if (removed) {
         invalidateLists();
-        notifyLibraryChanges({ artists: previous!.artists.keys(), albums: previous!.albums.keys() });
+        notifyLibraryChanges({
+            artists: previous!.artists.keys(),
+            tracks: previous!.tracks.keys(),
+            albums: [...previous!.albums.keys(), ...previous!.localAlbums.keys()],
+        });
     }
 
     return removed;
@@ -336,46 +370,46 @@ export function removeLibraryOverride(type: 'artist' | 'album', entityId: string
     }
 
     // Rebuild indexes without changing the owner's priority relative to other registrations.
-    const next = {
-        ...old,
-        artists: new Map(old.artists),
-        albums: new Map(old.albums),
-        tracks: new Map<string, Data>(),
-        localAlbums: new Map<string, Data>(),
-    };
+    const artists = new Map(old.artists);
+    const albums = new Map(old.albums);
 
-    (type === 'artist' ? next.artists : next.albums).delete(entityId);
-
-    for (const entry of next.artists.values()) {
-        for (const item of entry.tracks) {
-            next.tracks.set(item.entity.id, item.entity);
-        }
-
-        for (const item of entry.albums) {
-            next.localAlbums.set(item.entity.id, item.entity);
-            indexTracks(next, item.entity.volumes, item.entity);
-        }
-    }
-
-    for (const [albumId, entry] of next.albums) {
-        indexTracks(next, entry.volumes, undefined, albumId);
-    }
-
+    (type === 'artist' ? artists : albums).delete(entityId);
     invalidateLists();
-    registrations.set(key, next);
-    notifyLibraryChanges({ artists: type === 'artist' ? [entityId] : [], albums: type === 'album' ? [entityId] : [] });
+
+    if (artists.size || albums.size) {
+        registrations.set(key, buildRegistration(artists, albums));
+    } else {
+        registrations.delete(key);
+    }
+
+    notifyLibraryChanges({
+        artists: type === 'artist' ? [entityId] : [],
+        tracks: [...old.tracks.keys()].filter((id) => old.tracks.get(id) !== registrations.get(key)?.tracks.get(id)),
+        albums: type === 'album' ? [entityId] : old.artists.get(entityId)!.albums.map((item: Data) => item.entity.id),
+    });
 
     return true;
 }
 
 function lookup(type: keyof Registration, entityId: unknown): Data | undefined {
+    const key = String(entityId);
+    const [base, album] = key.split(':');
     let result: Data | undefined;
 
     for (const entry of registrations.values()) {
-        result = entry[type].get(String(entityId).split(':')[0]) ?? result;
+        const match =
+            type === 'tracks' && album
+                ? (entry.trackSelectors.get(key) ?? entry.trackSelectors.get(base))
+                : entry[type].get(base);
+
+        result = match ?? result;
     }
 
     return result;
+}
+
+export function hasLibraryAlbum(albumId: number) {
+    return registrations.size > 0 && Boolean(lookup('albums', albumId) ?? lookup('localAlbums', albumId));
 }
 
 function merge(
@@ -419,10 +453,11 @@ function albumResult(value: any, request: Data, rich: boolean): any {
         return value;
     }
 
-    const replacement = lookup('albums', request.albumId ?? value.id);
+    const albumId = request.albumId ?? value.id;
+    const replacement = lookup('albums', albumId);
     const selectedVolumes = replacement?.volumes ?? value.volumes;
 
-    if (!replacement && !lookup('localAlbums', request.albumId ?? value.id)) {
+    if (!replacement && !lookup('localAlbums', albumId)) {
         return value;
     }
 
@@ -430,9 +465,11 @@ function albumResult(value: any, request: Data, rich: boolean): any {
         return value;
     }
 
+    const tracks = selectedVolumes.flat();
+    const durationMs = tracks.reduce((n: number, t: Data) => n + (t.durationMs ?? 0), 0);
     let flatIndex = 0;
     const page = Number(request.page ?? 0),
-        size = Number(request.pageSize ?? selectedVolumes.flat().length);
+        size = Number(request.pageSize ?? tracks.length);
     const start = page * size,
         end = start + size;
     const mapped = selectedVolumes.map((volume: Data[], v: number) =>
@@ -446,7 +483,7 @@ function albumResult(value: any, request: Data, rich: boolean): any {
 
                 return rich
                     ? {
-                          ...copyResourceData(lookup('tracks', item.id) ?? item),
+                          ...copyResourceData(lookup('tracks', `${item.id}:${albumId}`) ?? item),
                           trackPosition: { volume: v + 1, index: i + 1 },
                       }
                     : { id: String(item.id) };
@@ -459,7 +496,8 @@ function albumResult(value: any, request: Data, rich: boolean): any {
         volumes: mapped,
         trackCount: flatIndex,
         ...(value.pager ? { pager: { ...value.pager, total: flatIndex, page, perPage: size } } : {}),
-        durationMs: selectedVolumes.flat().reduce((n: number, t: Data) => n + (t.durationMs ?? 0), 0),
+        durationMs,
+        durationSec: durationMs / 1000,
     };
 }
 
@@ -468,6 +506,7 @@ async function collectUncached(
     request: Data,
     first: any,
     invoke: ResourceInvoke,
+    signal?: AbortSignal,
 ): Promise<any[] | undefined> {
     const key =
         method === 'getArtistTracks' || method === 'landingTracks'
@@ -497,29 +536,34 @@ async function collectUncached(
         return first[key];
     }
 
+    const generation = revision;
     const all: any[] = [];
+    const pages = Math.ceil(total / PAGE_SIZE);
 
-    for (let p = 0; p < Math.ceil(total / PAGE_SIZE); p++) {
-        const response =
-            page === p && size === PAGE_SIZE ? first : await invoke({ ...request, page: p, pageSize: PAGE_SIZE });
-
-        if (!Array.isArray(response?.[key])) {
+    for (let start = 0; start < pages; start += PAGE_CONCURRENCY) {
+        if (generation !== revision || signal?.aborted) {
             return undefined;
         }
 
-        all.push(...response[key]);
+        const batch = Array.from({ length: Math.min(PAGE_CONCURRENCY, pages - start) }, async (_, offset) => {
+            const p = start + offset;
+
+            return page === p && size === PAGE_SIZE ? first : invoke({ ...request, page: p, pageSize: PAGE_SIZE });
+        });
+
+        for (const response of await Promise.all(batch)) {
+            if (!Array.isArray(response?.[key])) {
+                return undefined;
+            }
+
+            all.push(...response[key]);
+        }
     }
 
-    return all;
+    return signal?.aborted ? undefined : all;
 }
 
-async function collect(
-    method: string,
-    request: Data,
-    first: any,
-    invoke: ResourceInvoke,
-    signal?: AbortSignal,
-): Promise<any[] | undefined> {
+function listKey(method: string, request: Data, total: number) {
     const { page: _page, pageSize: _pageSize, ...identity } = request;
 
     if (identity.source) {
@@ -534,8 +578,18 @@ async function collect(
         identity.source = source;
     }
 
+    return method + JSON.stringify(identity) + ':' + total;
+}
+
+async function collect(
+    method: string,
+    request: Data,
+    first: any,
+    invoke: ResourceInvoke,
+    signal?: AbortSignal,
+): Promise<any[] | undefined> {
     const total = Number(first?.pager?.total),
-        key = method + JSON.stringify(identity) + ':' + total;
+        key = listKey(method, request, total);
     const cached = listCache.get(key);
 
     if (cached && cached.expires > Date.now() && cached.total === total) {
@@ -546,14 +600,14 @@ async function collect(
     let pending = !signal ? pendingLists.get(key) : undefined;
 
     if (!pending) {
-        pending = collectUncached(method, request, first, invoke).then((items) => {
+        pending = collectUncached(method, request, first, invoke, signal).then((items) => {
             if (items && revision === generation) {
                 if (listCache.size >= 16) {
                     listCache.delete(listCache.keys().next().value!);
                 }
 
                 listCache.set(key, {
-                    expires: Date.now() + 30000,
+                    expires: Date.now() + CACHE_TTL,
                     total,
                     items: copyResourceData(items, 8 * 1024 * 1024, true),
                 });
@@ -580,6 +634,59 @@ async function collect(
     return items ? copyResourceData(items, 8 * 1024 * 1024, true) : undefined;
 }
 
+function countMerged(items: any[], entries: Data[]) {
+    const ids = new Set(items.map((item) => String(item?.id ?? item)));
+
+    for (const entry of entries) {
+        ids.add(entry.entity.id);
+    }
+
+    return ids.size;
+}
+
+async function adjustArtistCounts(
+    artistId: string,
+    patch: Data,
+    counts: Data,
+    auxiliary: ResourceAuxiliary,
+    signal?: AbortSignal,
+) {
+    const generation = revision;
+
+    if (patch.tracks.length && !signal?.aborted) {
+        const ids = await auxiliary('getArtistTrackIds', { artistId });
+
+        if (Array.isArray(ids)) {
+            counts.tracks = countMerged(ids, patch.tracks);
+        }
+    }
+
+    if (!patch.albums.length || generation !== revision || signal?.aborted) {
+        return;
+    }
+
+    const request = { artistId, page: 0, pageSize: PAGE_SIZE };
+    const cached = listCache.get(listKey('getDirectAlbums', request, Number(counts.directAlbums)));
+
+    if (cached && cached.total === Number(counts.directAlbums) && cached.expires > Date.now()) {
+        counts.directAlbums = countMerged(cached.items, patch.albums);
+
+        return;
+    }
+
+    const first = await auxiliary('getDirectAlbums', request);
+
+    if (generation !== revision || signal?.aborted) {
+        return;
+    }
+
+    const all = await collect('getDirectAlbums', request, first, (r) => auxiliary('getDirectAlbums', r), signal);
+
+    if (all && generation === revision && !signal?.aborted) {
+        counts.directAlbums = countMerged(all, patch.albums);
+    }
+}
+
 function getArtistId(request: Data): string {
     if (!object(request)) {
         return '';
@@ -599,6 +706,55 @@ function getArtistId(request: Data): string {
 }
 
 /** Native lookups are only bypassed for explicitly registered complete DTOs. Auxiliary calls bypass hooks. */
+async function resolveLibraryBatch(kind: 'tracks' | 'localAlbums', request: Data, invoke: ResourceInvoke) {
+    const field = kind === 'tracks' ? 'trackIds' : 'albumIds';
+    const ids: string[] = request[field].map(String);
+    const local = ids.map((key) => lookup(kind, key));
+    const missing = ids.filter((_, index) => !local[index]);
+
+    if (missing.length === ids.length) {
+        return invoke(request);
+    }
+
+    const generation = revision;
+    const native: Data[] = missing.length ? await invoke({ ...request, [field]: missing }) : [];
+
+    if (generation !== revision) {
+        return invoke(request);
+    }
+
+    const byId = new Map<string, Data>();
+
+    for (const entity of native) {
+        const key = String(entity.id);
+        const albumId = kind === 'tracks' ? entity.albums?.[0]?.id : undefined;
+
+        if (!byId.has(key)) {
+            byId.set(key, entity);
+        }
+
+        if (albumId != null) {
+            byId.set(`${key}:${albumId}`, entity);
+        }
+    }
+
+    const seen = new Set<string>();
+    const result = [];
+
+    for (const [index, key] of ids.entries()) {
+        const item = local[index] ?? byId.get(key) ?? byId.get(key.split(':')[0]);
+
+        if (!item || (kind === 'tracks' && request.removeDuplicates && seen.has(String(item.id)))) {
+            continue;
+        }
+
+        seen.add(String(item.id));
+        result.push(copyResourceData(item, undefined, true));
+    }
+
+    return result;
+}
+
 export async function runLibraryResource(
     resource: string,
     method: string,
@@ -607,39 +763,12 @@ export async function runLibraryResource(
     auxiliary?: ResourceAuxiliary,
     signal?: AbortSignal,
 ): Promise<any> {
-    if (!registrations.size) {
+    if (!registrations.size && resource !== 'artists' && resource !== 'landing') {
         return invoke(request);
     }
 
     if (resource === 'tracks' && method === 'getTracksMeta' && Array.isArray(request.trackIds)) {
-        const ids = request.trackIds.map(String),
-            missing = ids.filter((key: string) => !lookup('tracks', key));
-
-        if (missing.length === ids.length) {
-            return invoke(request);
-        }
-
-        const generation = revision;
-        const native = missing.length ? await invoke({ ...request, trackIds: missing }) : [];
-
-        if (revision !== generation) {
-            return invoke(request);
-        }
-
-        const result = ids
-            .map(
-                (key: string) =>
-                    lookup('tracks', key) ?? native.find((item: Data) => String(item.id) === key.split(':')[0]),
-            )
-            .filter(Boolean)
-            .map((item: Data) => copyResourceData(item, undefined, true));
-
-        return request.removeDuplicates
-            ? result.filter(
-                  (item: Data, i: number) =>
-                      result.findIndex((other: Data) => String(other.id) === String(item.id)) === i,
-              )
-            : result;
+        return resolveLibraryBatch('tracks', request, invoke);
     }
 
     if (resource === 'tracks' && method.startsWith('getFullInfoTrack')) {
@@ -653,24 +782,7 @@ export async function runLibraryResource(
     }
 
     if (resource === 'albums' && method === 'getAlbums' && Array.isArray(request.albumIds)) {
-        const ids = request.albumIds.map(String),
-            missing = ids.filter((key: string) => !lookup('localAlbums', key));
-
-        if (missing.length === ids.length) {
-            return invoke(request);
-        }
-
-        const generation = revision;
-        const native = missing.length ? await invoke({ ...request, albumIds: missing }) : [];
-
-        if (revision !== generation) {
-            return invoke(request);
-        }
-
-        return ids
-            .map((key: string) => lookup('localAlbums', key) ?? native.find((item: Data) => String(item.id) === key))
-            .filter(Boolean)
-            .map((item: Data) => copyResourceData(item, undefined, true));
+        return resolveLibraryBatch('localAlbums', request, invoke);
     }
 
     if (resource === 'albums' && method.startsWith('getAlbumWith')) {
@@ -689,6 +801,11 @@ export async function runLibraryResource(
     }
 
     const response = await invoke(request);
+
+    if (!registrations.size) {
+        return response;
+    }
+
     const artistId = getArtistId(request),
         patch = lookup('artists', artistId);
 
@@ -781,28 +898,7 @@ export async function runLibraryResource(
 
         if (result.artist?.counts && auxiliary) {
             try {
-                if (patch.tracks.length) {
-                    const ids = await auxiliary('getArtistTrackIds', { artistId });
-
-                    if (Array.isArray(ids)) {
-                        result.artist.counts.tracks = merge(ids, patch.tracks, undefined, (value) => value.id).length;
-                    }
-                }
-
-                if (patch.albums.length) {
-                    const first = await auxiliary('getDirectAlbums', { artistId, page: 0, pageSize: PAGE_SIZE });
-                    const all = await collect(
-                        'getDirectAlbums',
-                        { artistId, page: 0, pageSize: PAGE_SIZE },
-                        first,
-                        (r) => auxiliary('getDirectAlbums', r),
-                        signal,
-                    );
-
-                    if (all) {
-                        result.artist.counts.directAlbums = merge(all, patch.albums).length;
-                    }
-                }
+                await adjustArtistCounts(artistId, patch, result.artist.counts, auxiliary, signal);
             } catch {
                 return response;
             }

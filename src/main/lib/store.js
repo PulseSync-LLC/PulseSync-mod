@@ -51,11 +51,18 @@ const store = new electron_store_1.default({ cache: !isRenderer, watch: !isRende
 const logger = new Logger_js_1.Logger('Store');
 const CACHE_MISS = Symbol('cache-miss');
 const cloneStoreValue = (value) => (value !== null && typeof value === 'object' ? structuredClone(value) : value);
+const mainOnlyStoreKeys = new Set([store_js_1.StoreKeys.USER_VALIDATION_TOKEN, store_js_1.StoreKeys.PREMIUM_CHECK_TOKEN]);
+const isRendererStoreKey = (key) => {
+    if (typeof key !== 'string' || !key) return false;
+    const [root] = key.split(/\.|\[/, 1);
+    return !mainOnlyStoreKeys.has(root.replaceAll('\\', ''));
+};
+exports.isRendererStoreKey = isRendererStoreKey;
 
 // Preload receives immediate IPC updates, including values that are not persisted in the store.
 class RendererStoreCache {
     constructor(data = {}) {
-        this._data = structuredClone(data);
+        this._data = structuredClone(Object.fromEntries(Object.entries(data).filter(([key]) => isRendererStoreKey(key))));
     }
 
     get(path, defaultValue) {
@@ -141,6 +148,7 @@ const init = () => {
         taskBarExtensions: {
             enable: true,
             coverAsThumbnail: true,
+            thumbnailMode: 'tab',
         },
         window: {
             toTray: false,
@@ -207,7 +215,6 @@ const init = () => {
             lastfm: {
                 enable: true,
                 fromYnison: false,
-                autoLike: false,
                 separatorType: 1,
             },
         },
@@ -220,6 +227,8 @@ const init = () => {
             useSyncLyrics: true,
             addM3UToPlaylists: false,
             concurrencyPreset: 'adaptive',
+            downloadConcurrency: 24,
+            speedLimitMbps: 0,
             ytDlpCookiesBrowserSource: null,
         },
         lrclib: {
@@ -273,7 +282,6 @@ const init = () => {
                 lastfm: {
                     enable: true,
                     fromYnison: false,
-                    autoLike: false,
                 },
             },
             true,
@@ -401,12 +409,14 @@ const getGlobalShortcuts = () => {
 exports.getGlobalShortcuts = getGlobalShortcuts;
 
 const getStore = (key) => {
+    if (isRenderer && !isRendererStoreKey(key)) return undefined;
     const cachedValue = rendererStoreCache ? rendererStoreCache.get(key, CACHE_MISS) : CACHE_MISS;
     return cloneStoreValue(cachedValue === CACHE_MISS ? store.get(key) : cachedValue);
 };
 exports.get = getStore;
 
 const setStore = (key, value) => {
+    if (!isRendererStoreKey(key)) return isRenderer ? undefined : store.set(key, value);
     const result = store.set(key, value);
     rendererStoreCache?.set(key, store.get(key));
     const { sendNativeStoreUpdate } = require('../events.js');
@@ -415,6 +425,7 @@ const setStore = (key, value) => {
 };
 exports.set = setStore;
 const updateCache = (key, value) => {
+    if (!isRendererStoreKey(key)) return;
     rendererStoreCache?.set(key, value);
     storeRevision += 1;
 };

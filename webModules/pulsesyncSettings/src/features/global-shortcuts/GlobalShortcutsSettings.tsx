@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { ModSettingsApi } from '../../api/modSettings';
 import { ShortcutsHelperSettings } from './ShortcutsHelperSettings';
-import { SettingInput } from '../../components/controls/SettingInput';
-import { SettingSelect } from '../../components/controls/SettingSelect';
 import { SettingToggle } from '../../components/controls/SettingToggle';
 import { SettingsItem } from '../../components/settings/SettingsItem';
 import { KeybindRecorder } from './KeybindRecorder';
+import { ShortcutEditor } from './ShortcutEditor';
+import { ShortcutIcon } from './ShortcutIcon';
+import { ShortcutSummary } from './ShortcutSummary';
 import {
-    ACTION_DEFAULT_VALUES,
-    ACTION_VALUE_META,
     actionNeedsValue,
     buildActionOptions,
-    createCommand,
     createShortcut,
-    normalizeActionValue,
+    formatAccelerator,
     parseConfig,
     prepareConfig,
     type ShortcutSession,
@@ -27,6 +25,7 @@ const SHORTCUT_TERMS = [
     'Сочетания клавиш',
     'Хоткеи',
     'Добавить хоткей',
+    'Добавить сочетание',
     'Действие',
     'Команда',
 ];
@@ -44,11 +43,28 @@ type GlobalShortcutsSettingsProps = ShortcutSessionProps & {
 
 export function GlobalShortcutsSettings({ api, session, setSession }: GlobalShortcutsSettingsProps) {
     const [loadError, setLoadError] = useState<string>();
-    const { enabled = true, items = [], error = loadError } = session ?? {};
+    const { enabled = true, items = [], draft, removed, saving = false, error = loadError } = session ?? {};
     const isLoading = !session;
-    const conflicts = useMemo(() => prepareConfig(enabled, items).conflicts, [enabled, items]);
+    const original = items.find((item) => item.id === draft?.id);
+    const visibleItems = !draft
+        ? items
+        : original
+          ? items.map((item) => (item.id === draft.id ? draft : item))
+          : [draft, ...items];
+    const complete = Boolean(
+        draft?.accelerator &&
+        draft.commands.every(
+            (command) => command.action && (!actionNeedsValue(command.action) || command.value !== ''),
+        ),
+    );
+    const { conflicts } = prepareConfig(enabled, complete ? visibleItems : items);
+    const disabled = isLoading || !api || saving;
     const recordingIdsRef = useRef(new Set<string>());
-    const actionOptions = useMemo(() => buildActionOptions(items), [items]);
+    const [recordInitially, setRecordInitially] = useState<string>();
+    const actionOptions = useMemo(
+        () => buildActionOptions(items).map((option) => ({ ...option, icon: <ShortcutIcon name={option.value} /> })),
+        [items],
+    );
 
     useEffect(() => {
         if (!api || !isLoading) {
@@ -61,9 +77,7 @@ export function GlobalShortcutsSettings({ api, session, setSession }: GlobalShor
             .getModSetting(GLOBAL_SHORTCUTS_KEY)
             .then((value) => {
                 if (active) {
-                    const saved = parseConfig(value);
-
-                    setSession({ ...saved, saved });
+                    setSession(parseConfig(value));
                 }
             })
             .catch((reason: unknown) => {
@@ -77,133 +91,130 @@ export function GlobalShortcutsSettings({ api, session, setSession }: GlobalShor
         };
     }, [api, isLoading, setSession]);
 
-    const update = (nextEnabled: boolean, nextItems: ShortcutDraft[]) => {
-        if (!api || !session) {
-            return;
-        }
-
-        const next = { enabled: nextEnabled, items: nextItems };
-        const { config } = prepareConfig(nextEnabled, nextItems);
-
-        setSession({ ...next, saved: session.saved });
-
-        if (!config) {
-            return;
-        }
-
-        void api.setModSetting(GLOBAL_SHORTCUTS_KEY, config).then(
-            () => setSession((current) => current && { ...current, saved: next }),
-            (reason: unknown) => {
-                const message =
-                    reason instanceof Error
-                        ? reason.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
-                        : 'Не удалось сохранить хоткеи';
-
-                setSession((current) =>
-                    current?.items === nextItems && current.enabled === nextEnabled
-                        ? { ...current.saved, saved: current.saved, error: message }
-                        : current,
-                );
-            },
-        );
-    };
-
-    const updateItems = (change: (current: ShortcutDraft[]) => ShortcutDraft[]) => {
-        update(enabled, change(items));
-    };
-
     const setRecording = useCallback(
         (id: string, recording: boolean) => {
-            if (!api) {
-                return;
-            }
-
-            const recordingIds = recordingIdsRef.current;
-            const wasRecording = recordingIds.size > 0;
+            const ids = recordingIdsRef.current;
+            const wasRecording = ids.size > 0;
 
             if (recording) {
-                recordingIds.add(id);
+                ids.add(id);
             } else {
-                recordingIds.delete(id);
+                ids.delete(id);
             }
 
-            const isRecording = recordingIds.size > 0;
+            const isRecording = ids.size > 0;
 
             if (isRecording !== wasRecording) {
-                api.setGlobalShortcutsRecording(isRecording);
+                api?.setGlobalShortcutsRecording(isRecording);
             }
         },
         [api],
     );
 
-    const updateAccelerator = (shortcutId: string, accelerator: string) => {
-        updateItems((current) => current.map((item) => (item.id === shortcutId ? { ...item, accelerator } : item)));
+    const save = async (next: ShortcutSession) => {
+        if (!api || !session || saving) {
+            return;
+        }
+
+        const { config } = prepareConfig(next.enabled, next.items);
+
+        if (!config) {
+            setSession({ ...next, error: 'Разрешите оставшиеся конфликты, чтобы сохранить сочетания.' });
+
+            return;
+        }
+
+        const pending = { ...session, saving: true, error: undefined };
+
+        setSession(pending);
+
+        try {
+            await api.setModSetting(GLOBAL_SHORTCUTS_KEY, config);
+            setSession((current) => (current === pending ? next : current));
+        } catch (reason) {
+            const message =
+                reason instanceof Error
+                    ? reason.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+                    : 'Не удалось сохранить хоткеи';
+
+            setSession((current) => (current === pending ? { ...session, error: message } : current));
+        }
     };
 
-    const updateAction = (shortcutId: string, commandId: string, action: string) => {
-        updateItems((current) =>
-            current.map((item) =>
-                item.id !== shortcutId
-                    ? item
-                    : {
-                          ...item,
-                          commands: item.commands.map((command) =>
-                              command.id !== commandId
-                                  ? command
-                                  : {
-                                        ...command,
-                                        action,
-                                        value: actionNeedsValue(action)
-                                            ? command.value || ACTION_DEFAULT_VALUES[action] || ''
-                                            : '',
-                                    },
-                          ),
-                      },
-            ),
-        );
+    const edit = (next?: ShortcutDraft) => setSession({ enabled, items, draft: next });
+    const switchEditor = (next?: ShortcutDraft) => {
+        if (!draft || draft === original) {
+            edit(next);
+        } else if (complete && !conflicts.size) {
+            void save({ enabled, items: visibleItems, draft: next });
+        } else {
+            setSession({ enabled, items, draft, error: 'Завершите настройку сочетания или отмените правки.' });
+        }
     };
 
-    const updateActionValue = (shortcutId: string, commandId: string, value: string) => {
-        updateItems((current) =>
-            current.map((item) =>
-                item.id !== shortcutId
-                    ? item
-                    : {
-                          ...item,
-                          commands: item.commands.map((command) =>
-                              command.id === commandId
-                                  ? {
-                                        ...command,
-                                        value: normalizeActionValue(command.action, value),
-                                    }
-                                  : command,
-                          ),
-                      },
-            ),
-        );
+    const changeAccelerator = (item: ShortcutDraft, accelerator: string) => {
+        const updated = { ...item, accelerator };
+
+        if (draft?.id === item.id) {
+            edit(updated);
+        } else if (!accelerator) {
+            switchEditor(updated);
+        } else {
+            void save({ enabled, items: items.map((other) => (other.id === item.id ? updated : other)), draft });
+        }
     };
 
     return (
-        <section className={styles.section}>
-            <h3>Горячие клавиши</h3>
-            <SettingsItem id={GLOBAL_SHORTCUTS_KEY} searchText={SHORTCUT_TERMS}>
-                <SettingToggle
-                    title="Включить глобальные горячие клавиши"
-                    description="Во время записи регистрация временно отключается, чтобы не было конфликтов с уже назначенными сочетаниями."
-                    checked={enabled}
-                    disabled={isLoading || !api || conflicts.size > 0}
-                    onChange={(value) => update(value, items)}
-                />
-            </SettingsItem>
-            <ShortcutsHelperSettings api={api} />
+        <section
+            className={styles.section}
+            aria-label="Горячие клавиши"
+            onKeyDown={(event) => {
+                if (
+                    event.key === 'Escape' &&
+                    draft &&
+                    enabled &&
+                    !saving &&
+                    !event.defaultPrevented &&
+                    !event.nativeEvent.isComposing
+                ) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    edit();
+                }
+            }}
+        >
+            <div className={styles.preferences}>
+                <SettingsItem id={GLOBAL_SHORTCUTS_KEY} searchText={SHORTCUT_TERMS}>
+                    <SettingToggle
+                        title="Глобальные горячие клавиши"
+                        description={
+                            enabled
+                                ? 'Работают, даже когда плеер свёрнут.'
+                                : 'Сочетания сохранены и временно отключены.'
+                        }
+                        checked={enabled}
+                        disabled={disabled || conflicts.size > 0}
+                        onChange={(value) => void save({ enabled: value, items, draft })}
+                    />
+                </SettingsItem>
+                <ShortcutsHelperSettings api={api} />
+            </div>
             <div className={styles.toolbar}>
+                <h3>
+                    Сочетания <span>{items.length}</span>
+                </h3>
                 <button
                     className={styles.addButton}
                     type="button"
-                    disabled={isLoading || !api}
-                    onClick={() => session && setSession({ ...session, items: [createShortcut(), ...items] })}
+                    disabled={disabled || !enabled || Boolean(draft && !original)}
+                    onClick={() => {
+                        const shortcut = createShortcut();
+
+                        setRecordInitially(shortcut.id);
+                        switchEditor(shortcut);
+                    }}
                 >
-                    + Добавить хоткей
+                    <span aria-hidden="true">+</span> Добавить<span className={styles.visuallyHidden}> хоткей</span>
                 </button>
             </div>
             {error || !api ? (
@@ -211,115 +222,100 @@ export function GlobalShortcutsSettings({ api, session, setSession }: GlobalShor
                     {error ?? 'API настроек недоступен'}
                 </div>
             ) : null}
-            <div className={styles.list}>
-                {!items.length ? <div className={styles.empty}>Пока нет настроенных хоткеев.</div> : null}
-                {items.map((item, shortcutIndex) => (
-                    <article className={styles.card} key={item.id}>
-                        <header className={styles.cardHeader}>
-                            <strong>Хоткей {shortcutIndex + 1}</strong>
-                            <button
-                                className={styles.removeButton}
-                                type="button"
-                                onClick={() =>
-                                    updateItems((current) => current.filter((shortcut) => shortcut.id !== item.id))
-                                }
-                            >
-                                Удалить хоткей
-                            </button>
-                        </header>
-                        {conflicts.has(item.id) && (
-                            <div className={styles.error} role="alert">
-                                Изменения не сохранены. Та же команда назначена в других карточках.
-                                <button
-                                    className={styles.commandButton}
-                                    type="button"
-                                    onClick={() =>
-                                        updateItems((current) =>
-                                            current.filter((other) => !conflicts.get(item.id)?.includes(other.id)),
-                                        )
-                                    }
-                                >
-                                    Оставить только это сочетание
-                                </button>
-                            </div>
-                        )}
-                        <KeybindRecorder
-                            value={item.accelerator}
-                            disabled={!enabled}
-                            onChange={(value) => updateAccelerator(item.id, value)}
-                            onRecordingChange={(recording) => setRecording(item.id, recording)}
-                        />
-                        {item.commands.map((command, commandIndex) => {
-                            const valueMeta = ACTION_VALUE_META[command.action];
+            {removed && (
+                <div className={styles.removed} role="status">
+                    Сочетание {formatAccelerator(removed.item.accelerator)} удалено
+                    <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                            const restored = [...items];
 
-                            return (
-                                <div className={styles.command} key={command.id}>
-                                    <SettingSelect
-                                        title={`Действие ${commandIndex + 1}`}
-                                        description="Что должно произойти после нажатия."
-                                        value={command.action}
-                                        options={actionOptions}
-                                        disabled={!enabled}
-                                        onChange={(action) => updateAction(item.id, command.id, action)}
-                                    />
-                                    {valueMeta ? (
-                                        <SettingInput
-                                            title="Значение"
-                                            description={valueMeta.description}
-                                            value={command.value}
-                                            min={valueMeta.min}
-                                            max={valueMeta.max}
-                                            placeholder={valueMeta.placeholder}
-                                            onChange={(value) => updateActionValue(item.id, command.id, value)}
-                                        />
-                                    ) : null}
-                                    {item.commands.length > 1 ? (
-                                        <button
-                                            className={styles.commandButton}
-                                            type="button"
-                                            onClick={() =>
-                                                updateItems((current) =>
-                                                    current.map((shortcut) =>
-                                                        shortcut.id === item.id
-                                                            ? {
-                                                                  ...shortcut,
-                                                                  commands: shortcut.commands.filter(
-                                                                      (currentCommand) =>
-                                                                          currentCommand.id !== command.id,
-                                                                  ),
-                                                              }
-                                                            : shortcut,
-                                                    ),
-                                                )
+                            restored.splice(removed.index, 0, removed.item);
+                            void save({ enabled, items: restored });
+                        }}
+                    >
+                        Вернуть
+                    </button>
+                </div>
+            )}
+            <div className={styles.list}>
+                {!visibleItems.length && (
+                    <div className={styles.empty}>
+                        {isLoading && !error && api ? 'Загрузка…' : 'Пока нет сочетаний'}
+                    </div>
+                )}
+                {visibleItems.map((item) => {
+                    const expanded = item.id === draft?.id && enabled;
+                    const duplicates = conflicts.get(item.id);
+                    const keepSaved = draft && duplicates?.includes(draft.id);
+
+                    return (
+                        <article className={styles.card} key={item.id}>
+                            <header className={styles.header}>
+                                <KeybindRecorder
+                                    recordInitially={expanded && !original && recordInitially === item.id}
+                                    value={item.accelerator}
+                                    disabled={disabled || !enabled}
+                                    onChange={(value) => changeAccelerator(item, value)}
+                                    onRecordingChange={(recording) => setRecording(item.id, recording)}
+                                />
+                                <ShortcutSummary
+                                    shortcut={item}
+                                    expanded={expanded}
+                                    disabled={disabled || !enabled}
+                                    onClick={() => switchEditor(expanded ? undefined : item)}
+                                />
+                            </header>
+                            {duplicates && (
+                                <div className={styles.error} role="alert">
+                                    Эти действия уже назначены другому сочетанию. Изменения не сохранены.
+                                    <button
+                                        type="button"
+                                        disabled={disabled}
+                                        onClick={() => {
+                                            if (keepSaved) {
+                                                edit();
+
+                                                return;
                                             }
-                                        >
-                                            Удалить действие
-                                        </button>
-                                    ) : null}
+
+                                            void save({
+                                                enabled,
+                                                items: (complete ? visibleItems : items).filter(
+                                                    (other) => !duplicates.includes(other.id),
+                                                ),
+                                            });
+                                        }}
+                                    >
+                                        {keepSaved ? 'Оставить как было' : 'Оставить только это сочетание'}
+                                    </button>
                                 </div>
-                            );
-                        })}
-                        <button
-                            className={styles.commandButton}
-                            type="button"
-                            disabled={!enabled}
-                            onClick={() =>
-                                updateItems((current) =>
-                                    current.map((shortcut) =>
-                                        shortcut.id === item.id
-                                            ? {
-                                                  ...shortcut,
-                                                  commands: [...shortcut.commands, createCommand()],
-                                              }
-                                            : shortcut,
-                                    ),
-                                )
-                            }
-                        >
-                            + Добавить действие
-                        </button>
-                    </article>
-                ))}
+                            )}
+                            {expanded && (
+                                <ShortcutEditor
+                                    shortcut={item}
+                                    options={actionOptions}
+                                    saving={saving}
+                                    canSave={complete && !conflicts.size}
+                                    onChange={edit}
+                                    onSave={() => switchEditor()}
+                                    onCancel={() => edit()}
+                                    onDelete={
+                                        original
+                                            ? () =>
+                                                  void save({
+                                                      enabled,
+                                                      items: items.filter((other) => other.id !== item.id),
+                                                      removed: { item: original, index: items.indexOf(original) },
+                                                  })
+                                            : undefined
+                                    }
+                                />
+                            )}
+                        </article>
+                    );
+                })}
             </div>
         </section>
     );

@@ -1,0 +1,221 @@
+name: CI
+
+on:
+    pull_request:
+        branches: [dev, main]
+    workflow_call:
+        inputs:
+            ref:
+                description: Full commit SHA to check
+                required: true
+                type: string
+            branch:
+                description: Branch for the signed preview build
+                type: string
+                default: dev
+            force_build:
+                description: Always package the current branch head for Spoof or manual builds
+                type: boolean
+                default: false
+        outputs:
+            checkout_artifact:
+                description: Artifact ID of the checked commit for the Windows branch build
+                value: ${{ jobs.checks.outputs.checkout_artifact }}
+            native_manifest:
+                description: Native input keys and unsigned SHA-256 from the verified branch release
+                value: ${{ jobs.checks.outputs.native_manifest }}
+            build:
+                description: Whether the checked commit needs a Windows build
+                value: ${{ jobs.checks.outputs.build }}
+
+permissions:
+    contents: read
+
+concurrency:
+    group: mod-ci-${{ github.event.pull_request.number || inputs.ref || github.sha }}
+    cancel-in-progress: true
+
+jobs:
+    checks:
+        name: JavaScript, web modules and workflow checks
+        runs-on: ubuntu-latest
+        timeout-minutes: 25
+        outputs:
+            checkout_artifact: ${{ steps.pack.outputs.artifact-id }}
+            native_manifest: ${{ steps.published.outputs.native_manifest }}
+            build: ${{ steps.changes.outputs.build }}
+            native: ${{ steps.scope.outputs.native }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ inputs.ref || github.sha }}
+                  # Keep ancestry and trees for the published base and PR diffs, but skip historical blobs.
+                  fetch-depth: 0
+                  filter: blob:none
+                  show-progress: false
+                  persist-credentials: false
+
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 24
+                  package-manager-cache: false
+
+            - name: Check tool versions across manifests
+              run: node toolset/ci/checkToolVersions.js
+
+            - name: Find verified branch comparison base
+              id: published
+              if: inputs.ref != ''
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  BUILD_BRANCH: ${{ inputs.branch }}
+              run: node toolset/ci/branchRelease.js --base
+
+            - name: Determine scope and check JavaScript syntax
+              id: scope
+              env:
+                  CI_REF: ${{ inputs.ref || github.sha }}
+                  CI_BASE: ${{ github.event.pull_request.base.sha || steps.published.outputs.base }}
+              run: node toolset/ci/ciChanges.js
+
+            - name: Playback regression tests
+              run: npm run test:playback
+
+            - name: Install application dependencies for controls
+              run: |
+                  corepack enable
+                  yarn --cwd src install --immutable --mode=skip-build
+                  yarn --cwd src dedupe --check
+
+            - name: Controls regression tests
+              run: npm run test:controls
+
+            - name: Validate GitHub Actions workflows
+              if: steps.scope.outputs.workflows == 'true'
+              shell: bash
+              run: |
+                  archive=actionlint_1.7.12_linux_amd64.tar.gz
+                  curl --fail --silent --show-error --location --retry 3 \
+                    "https://github.com/rhysd/actionlint/releases/download/v1.7.12/$archive" \
+                    -o "$RUNNER_TEMP/$archive"
+                  printf '%s  %s\n' '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8' \
+                    "$RUNNER_TEMP/$archive" | sha256sum --check --strict
+                  tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" actionlint
+                  # GitHub supports concurrency.queue. actionlint 1.7.12 predates this option.
+                  "$RUNNER_TEMP/actionlint" -ignore 'unexpected key "queue" for "concurrency" section'
+
+            - name: Install toolset test dependencies
+              if: steps.scope.outputs.release == 'true'
+              env:
+                  ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+              run: |
+                  yarn install --immutable
+                  yarn dedupe --check
+
+            - name: Release regression tests
+              if: steps.scope.outputs.release == 'true'
+              run: yarn test:release
+
+            - name: Install web module dependencies
+              if: steps.scope.outputs.web != ''
+              env:
+                  WEB_MODULES: ${{ steps.scope.outputs.web }}
+              shell: bash
+              run: |
+                  modules=" $WEB_MODULES "
+                  if [[ "$modules" == *' pulsesyncWebHost '* ]]; then
+                    modules="$modules pulsesyncSettings pulsesyncRuntime"
+                  fi
+                  read -r -a modules <<< "$modules"
+                  printf '%s\n' "${modules[@]}" | sort -u | while IFS= read -r module; do
+                    yarn --cwd "webModules/$module" install --immutable
+                    yarn --cwd "webModules/$module" dedupe --check
+                  done
+
+            - name: Lint and typecheck changed web modules
+              if: steps.scope.outputs.web != ''
+              env:
+                  WEB_MODULES: ${{ steps.scope.outputs.web }}
+              shell: bash
+              run: |
+                  read -r -a modules <<< "$WEB_MODULES"
+                  for module in "${modules[@]}"; do
+                    yarn --cwd "webModules/$module" lint
+                    if [[ -f "webModules/$module/tsconfig.json" ]]; then
+                      yarn --cwd "webModules/$module" exec tsc -b
+                    fi
+                  done
+
+            - name: Controls DOM regression tests
+              if: steps.scope.outputs.dom == 'true'
+              continue-on-error: true
+              env:
+                  ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+              shell: bash
+              run: |
+                  if [[ ! -d node_modules ]]; then
+                    yarn install --immutable
+                  fi
+                  for module in miniplayer pulsesyncSettings; do
+                    if [[ ! -d "webModules/$module/node_modules" ]]; then
+                      yarn --cwd "webModules/$module" install --immutable
+                    fi
+                  done
+                  node --test toolset/tests/controls.dom.js
+
+            - name: Resolve development build scope
+              id: changes
+              if: inputs.ref != ''
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  BUILD_BRANCH: ${{ inputs.branch }}
+                  BUILD_SHA: ${{ inputs.ref }}
+                  FORCE_BUILD: ${{ inputs.force_build }}
+                  CI_BASE: ${{ steps.published.outputs.base }}
+              run: |
+                  # The checkout may be stale by the time the checks finish.
+                  branch=${BUILD_BRANCH:-dev}
+                  head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)
+                  if [ "$head" != "$BUILD_SHA" ]; then
+                    echo 'build=false' >> "$GITHUB_OUTPUT"
+                    echo "Skipping superseded $branch commit." >> "$GITHUB_STEP_SUMMARY"
+                  elif [ "$FORCE_BUILD" = true ]; then
+                    echo 'build=true' >> "$GITHUB_OUTPUT"
+                  else
+                    node toolset/utils/branchBuildChanges.js
+                  fi
+
+            - name: Pack checked commit for Windows
+              id: pack
+              if: steps.changes.outputs.build == 'true'
+              uses: ./.github/actions/pack-checkout
+              with:
+                  sha: ${{ inputs.ref }}
+
+    native:
+        name: Rust (${{ matrix.module }})
+        needs: checks
+        if: needs.checks.outputs.native != '[]'
+        runs-on: windows-2025
+        timeout-minutes: 20
+        strategy:
+            fail-fast: false
+            matrix:
+                module: ${{ fromJSON(needs.checks.outputs.native) }}
+        defaults:
+            run:
+                working-directory: native/${{ matrix.module }}/rust
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ inputs.ref || github.sha }}
+                  persist-credentials: false
+                  sparse-checkout: |
+                      .cargo
+                      native/${{ matrix.module }}
+
+            - name: Check Rust formatting
+              run: cargo fmt --check
+
+            - name: Check Windows target
+              run: cargo check --locked --target x86_64-pc-windows-msvc

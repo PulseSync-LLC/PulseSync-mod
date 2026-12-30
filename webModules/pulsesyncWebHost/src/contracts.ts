@@ -23,15 +23,24 @@ import type {
     LocalTracksApi,
 } from '@pulsesync/yamusic-types'
 
-import type { PulseSyncResourceReadTarget } from '../../pulsesyncRuntime/src/features/resourceReads'
+import type { NativeLyricsOverride } from '../../shared/nativeLyrics'
+import type { PulseSyncSubscriptionApi } from '../../shared/subscription'
+import type { ModSettingValue } from './runtime/addonModSettings'
+import type { NativeLyricsResult, PulseSyncResourceReadTarget } from '../../pulsesyncRuntime/src/features/resourceReads'
 export type PulseSyncResourcesApi = ResourceHooksApi & {
     read: (target: PulseSyncResourceReadTarget, request: PulseSyncResourceRequest) => Promise<unknown>
     getLyrics: (trackId: string, format?: 'LRC' | 'TEXT') => Promise<string | null>
+    getLyricsWithMetadata: (trackId: string, format?: 'LRC' | 'TEXT') => Promise<NativeLyricsResult | null>
 }
 
 export type Cleanup = () => void
 export type PulseSyncApi = Record<string, unknown>
-export type PulseSyncWebHostClient = PulseSyncWebHostApiV1 & DownloadsClient
+export type PulseSyncWebHostClient = PulseSyncWebHostApiV1 &
+    PulseSyncSubscriptionApi &
+    DownloadsClient & {
+        setNativeLyricsOverride?: (lyrics: NativeLyricsOverride) => Promise<boolean>
+        clearNativeLyricsOverride?: () => Promise<boolean>
+    }
 
 export type PulseSyncAddonIdentity = {
     id: string
@@ -41,6 +50,9 @@ export type PulseSyncAddonIdentity = {
 }
 
 export type PulseSyncAddonSettingsStore = {
+    getSecret?: (key: string) => Promise<string | null>
+    onAction?: (id: string, handler: () => void | Promise<void>) => Cleanup
+    set?: (key: string, value: string | number | boolean) => Promise<boolean>
     getCurrent: () => Record<string, unknown>
     onChange: (listener: (value: Record<string, unknown>) => void) => Cleanup
 }
@@ -109,7 +121,8 @@ export type PulseSyncWebHostBridge = {
         addonId: string,
         channelToken: string,
         clientMethods: readonly string[],
-    ) => Promise<{ runtime: 'isolated'; worldId: number }>
+        asset: { fingerprint: string; directoryName: string },
+    ) => Promise<{ runtime: 'isolated'; worldId: number } | null>
 }
 
 export type PulseSyncAddonComponentProps = {
@@ -235,6 +248,7 @@ export type PulseSyncAddonMountTarget =
 
 export type PulseSyncAddonMount = {
     target: PulseSyncAddonMountTarget
+    watchAttributes?: readonly string[]
     component: PulseSyncAddonComponent
 }
 
@@ -271,7 +285,10 @@ export type PulseSyncAddonApi = {
     readonly client: PulseSyncWebHostClient
     readonly pulsesyncApi: PulseSyncWebHostClient
     readonly player: PulseSyncPlayerApiV1
-    readonly nativeLyrics: NativeLyricsApi
+    readonly nativeLyrics: NativeLyricsApi & {
+        setLyrics?: (lyrics: NativeLyricsOverride) => Promise<boolean>
+        clearLyrics?: () => Promise<boolean>
+    }
     readonly fullscreenPlayer: FullscreenPlayerApi
     readonly localTracks: LocalTracksApi
     readonly downloads: DownloadsApi
@@ -284,6 +301,7 @@ export type PulseSyncAddonApi = {
     readonly settings: PulseSyncAddonSettingsStore
     readonly modSettings: {
         get: (key: string) => Promise<string | number | boolean | null | undefined>
+        onChange: (key: string, listener: (value: ModSettingValue | undefined) => void) => Cleanup
     }
     readonly assets: PulseSyncAddonAssets
     readonly net: AddonNet

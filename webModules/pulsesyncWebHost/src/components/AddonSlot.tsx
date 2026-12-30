@@ -1,8 +1,6 @@
-import { useEffect, useState } from 'react'
-import type { PulseSyncPageEntity } from '@pulsesync/yamusic-types'
 import type { PulseSyncAddonApi, PulseSyncAddonSlotComponent } from '../contracts'
 import { getTrackContextMenuTrack } from '../trackContextMenu'
-import { useCurrentTrack } from '../useCurrentTrack'
+import { useCurrentTrack, usePageEntity } from '../useAddonSnapshot'
 
 const PLAYER_BAR_BUTTON_SLOT = 'playerBarButton'
 const TRACK_CONTEXT_MENU_ITEM_SLOT = 'trackContextMenuItem'
@@ -16,17 +14,11 @@ type AddonSlotProps = {
 }
 
 export function AddonSlot({ addonId, api, component: Component, slotName }: AddonSlotProps) {
-    const [pageEntity, setPageEntity] = useState<PulseSyncPageEntity | null>(null)
+    const pageEntity = usePageEntity(api, PAGE_ENTITY_SLOTS.has(slotName))
     const currentTrack = useCurrentTrack(
         api,
         slotName === PLAYER_BAR_BUTTON_SLOT || slotName === TRACK_CONTEXT_MENU_ITEM_SLOT,
     )
-
-    useEffect(() => {
-        if (PAGE_ENTITY_SLOTS.has(slotName)) {
-            return api.page.onChange(setPageEntity)
-        }
-    }, [api, slotName])
 
     const baseProps = { addonId, api, slot: slotName }
 
