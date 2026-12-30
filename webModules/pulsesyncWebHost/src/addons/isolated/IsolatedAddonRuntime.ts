@@ -36,7 +36,15 @@ type ApiRequest = {
 }
 
 type RuntimeStatus = {
-    type: 'registered' | 'ready' | 'log' | 'error' | 'diagnostic' | 'diagnostic-ready' | 'settings-action-result'
+    type:
+        | 'registered'
+        | 'ready'
+        | 'disposed'
+        | 'log'
+        | 'error'
+        | 'diagnostic'
+        | 'diagnostic-ready'
+        | 'settings-action-result'
     requestId?: string
     ok?: boolean
     event?: DiagnosticEvent
@@ -194,6 +202,8 @@ export class IsolatedAddonRuntime {
     private pendingSettingsAction?: { requestId: string; resolve: (ok: boolean) => void; timer: number }
     private readonly resourceLifetime = new AbortController()
     private destroyed = false
+    private executionCompleted = false
+    private isolatedDisposed = false
     private readonly apiCalls = { startedAt: 0, count: 0 }
     private readonly clientReads = { startedAt: 0, count: 0 }
     private readonly storageReads = { startedAt: 0, count: 0 }
@@ -204,12 +214,18 @@ export class IsolatedAddonRuntime {
     private ready = false
     private fatalReported = false
     private readonly runtimeFailures = new Map<string, number>()
-    private readonly onFatalError?: (failure: IsolatedAddonFailure) => void
+    private readonly onFatalError: (failure: IsolatedAddonFailure) => void
+    private readonly onDisposed: () => void
 
-    constructor(addon: WebHostAddonAsset, onFatalError?: (failure: IsolatedAddonFailure) => void) {
+    constructor(
+        addon: WebHostAddonAsset,
+        onFatalError: (failure: IsolatedAddonFailure) => void,
+        onDisposed: () => void,
+    ) {
         this.addon = addon
         this.diagnostics = createAddonDiagnosticConsole(addon)
         this.onFatalError = onFatalError
+        this.onDisposed = onDisposed
         this.storage = createStorageHandler(addon.id, () => !this.destroyed)
         this.registrationPromise = new Promise((resolve, reject) => {
             this.resolveRegistration = resolve
@@ -743,7 +759,7 @@ export class IsolatedAddonRuntime {
     }
 
     private reportRuntimeFailure(failure: IsolatedAddonFailure) {
-        if (this.destroyed || this.fatalReported || !this.onFatalError) {
+        if (this.destroyed || this.fatalReported) {
             return
         }
 
@@ -776,7 +792,7 @@ export class IsolatedAddonRuntime {
         this.fatalReported = true
         queueMicrotask(() => {
             if (!this.destroyed) {
-                this.onFatalError?.(failure)
+                this.onFatalError(failure)
             }
         })
     }
@@ -785,6 +801,16 @@ export class IsolatedAddonRuntime {
         const status = parseEventDetail<RuntimeStatus>(event)
 
         if (!status) {
+            return
+        }
+
+        if (status.type === 'disposed') {
+            this.isolatedDisposed = true
+
+            if (this.executionCompleted && !this.destroyed) {
+                this.onDisposed()
+            }
+
             return
         }
 
@@ -948,9 +974,11 @@ export class IsolatedAddonRuntime {
         try {
             const result = await executeIsolatedAddon(this.addon.id, this.channelToken, clientMethods)
 
-            if (result === null) {
+            if (result === null || this.isolatedDisposed) {
                 return false
             }
+
+            this.executionCompleted = true
         } finally {
             // The isolated world may start listening only after destroy() sent its first dispose event.
             if (this.destroyed) {
@@ -1034,7 +1062,11 @@ export class IsolatedAddonRuntime {
 
         document.removeEventListener(this.eventName('request'), this.handleApiRequestBound)
         document.removeEventListener(this.eventName('subscription'), this.handleSubscriptionBound)
-        this.runCleanup('isolated runtime', () => this.dispatch('dispose', {}))
+
+        if (!this.isolatedDisposed) {
+            this.runCleanup('isolated runtime', () => this.dispatch('dispose', {}))
+        }
+
         document.removeEventListener(this.eventName('status'), this.handleStatusBound)
 
         const diagnosticSettingsCleanup = this.diagnosticSettingsCleanup

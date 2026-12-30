@@ -5,7 +5,7 @@ import * as jsxRuntime from 'react/jsx-runtime'
 import { WEB_HOST_API_VERSION } from '../constants'
 import type { Cleanup, PulseSyncAddonDefinition, PulseSyncAddonFactory, PulseSyncWebHostApi } from '../contracts'
 import { clearAddonModalSessions } from '../runtime/addonModals'
-import { createAddonLifecycle } from '../runtime/addonLifecycle'
+import { createAddonLifecycle, runAddonCleanup } from '../runtime/addonLifecycle'
 import { createAddonAssets, createAddonNamespaces } from '../runtime/addonResources'
 import { createAddonNet } from '../runtime/addonNet'
 import { IsolatedAddonHost } from './IsolatedAddonHost'
@@ -57,7 +57,6 @@ export class IsolatedWebHostRuntime {
             return
         }
 
-        this.started = true
         installIsolatedDomExecutionPolicy()
         this.bridge.start()
 
@@ -97,6 +96,8 @@ export class IsolatedWebHostRuntime {
         this.defineGlobal('__PULSESYNC_ADDON_QUEUE__', this.addonQueue)
         this.defineGlobal('__PULSESYNC_ISOLATED_DISPOSE__', this.dispose)
         document.addEventListener(this.bridge.eventName('dispose'), this.dispose)
+        this.defineGlobal('__PULSESYNC_ISOLATED_RUNTIME_READY__', true)
+        this.started = true
     }
 
     private defineGlobal(name: keyof IsolatedWindow, value: unknown) {
@@ -305,7 +306,9 @@ export class IsolatedWebHostRuntime {
                 })
 
                 if (typeof result === 'function') {
-                    this.bridge.diagnostics.invoke('addon.activation.lateCleanup', 'lifecycle', result)
+                    runAddonCleanup(() =>
+                        this.bridge.diagnostics.invoke('addon.activation.lateCleanup', 'lifecycle', result),
+                    )
                 }
 
                 return
@@ -392,34 +395,36 @@ export class IsolatedWebHostRuntime {
 
     private unregisterCurrentAddon(): boolean {
         this.clearActivationTimer()
-        this.activation?.abort(new DOMException('Addon disabled', 'AbortError'))
+
+        const activation = this.activation
+        const api = this.activationApi
+        const cleanup = this.addonCleanup
+        const hadDefinition = Boolean(this.currentDefinition || cleanup || activation)
+
         this.activation = undefined
-
-        if (this.activationApi) {
-            clearAddonModalSessions(this.activationApi.modals)
-        }
-
         this.activationApi = undefined
-
-        const hadDefinition = Boolean(this.currentDefinition || this.addonCleanup)
+        this.addonCleanup = undefined
+        this.currentDefinition = undefined
+        this.definitionGeneration += 1
 
         if (!this.registrationReported) {
             this.clearRegistrationTimer()
         }
 
-        clearAddonModalSessions(this.bridge.addonApi.modals)
+        activation?.abort(new DOMException('Addon disabled', 'AbortError'))
 
-        try {
-            if (this.addonCleanup) {
-                this.bridge.diagnostics.invoke('addon.cleanup', 'lifecycle', this.addonCleanup)
-            }
-        } catch (error) {
-            this.bridge.log('error', ['Addon cleanup failed', error instanceof Error ? error.message : String(error)])
+        if (api) {
+            runAddonCleanup(() => clearAddonModalSessions(api.modals))
         }
 
-        this.addonCleanup = undefined
-        this.currentDefinition = undefined
-        this.definitionGeneration += 1
+        runAddonCleanup(() => clearAddonModalSessions(this.bridge.addonApi.modals))
+
+        if (cleanup) {
+            runAddonCleanup(
+                () => this.bridge.diagnostics.invoke('addon.cleanup', 'lifecycle', cleanup),
+                error => this.bridge.log('error', ['Addon cleanup failed', error]),
+            )
+        }
 
         if (this.reactRoot && !this.disposed) {
             this.renderDefinition()
@@ -437,20 +442,28 @@ export class IsolatedWebHostRuntime {
         this.clearRegistrationTimer()
 
         document.removeEventListener(this.bridge.eventName('dispose'), this.dispose)
-        this.modules?.dispose()
-        this.unregisterCurrentAddon()
-        this.reactRoot?.unmount()
+        runAddonCleanup(() => this.modules?.dispose())
+        runAddonCleanup(() => this.unregisterCurrentAddon())
+        runAddonCleanup(() => this.reactRoot?.unmount())
         this.reactRoot = undefined
-        this.rootContainer?.remove()
+        runAddonCleanup(() => this.rootContainer?.remove())
         this.rootContainer = undefined
-        this.targets.clear()
-        this.bridge.dispose()
+        runAddonCleanup(() => this.targets.clear())
+        runAddonCleanup(() => this.bridge.dispose())
 
-        delete this.isolatedWindow.__PULSESYNC_WEB_HOST__
-        delete this.isolatedWindow.__PULSESYNC_MODULE_RUNTIME__
-        delete this.isolatedWindow.__PULSESYNC_ADDON_QUEUE__
-        delete this.isolatedWindow.pulsesyncApi
-        delete this.isolatedWindow.__PULSESYNC_ISOLATED_RUNTIME_READY__
-        delete this.isolatedWindow.__PULSESYNC_ISOLATED_DISPOSE__
+        for (const key of [
+            '__PULSESYNC_WEB_HOST__',
+            '__PULSESYNC_MODULE_RUNTIME__',
+            '__PULSESYNC_ADDON_QUEUE__',
+            'pulsesyncApi',
+            '__PULSESYNC_ISOLATED_RUNTIME_READY__',
+            '__PULSESYNC_ISOLATED_DISPOSE__',
+        ]) {
+            Reflect.deleteProperty(this.isolatedWindow, key)
+        }
+
+        if (this.started) {
+            this.bridge.reportDisposed()
+        }
     }
 }

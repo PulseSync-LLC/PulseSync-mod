@@ -17,7 +17,7 @@ import type { NativeLyricsSnapshot, FullscreenPlayerSnapshot, LocalTracksChange 
 import { MAX_MOD_SETTING_SUBSCRIPTIONS, isPublicModSetting, type ModSettingValue } from '../runtime/addonModSettings'
 import { createAddonAssets, createAddonIdentity, createAddonNamespaces } from '../runtime/addonResources'
 import { createAddonNet } from '../runtime/addonNet'
-import { createAddonLifecycle } from '../runtime/addonLifecycle'
+import { createAddonLifecycle, runAddonCleanup } from '../runtime/addonLifecycle'
 import { createAddonStorage } from '../runtime/addonStorage'
 import {
     AddonDiagnostics,
@@ -488,6 +488,10 @@ export class IsolatedBridge {
 
     reportReady() {
         this.dispatch('status', { type: 'ready' })
+    }
+
+    reportDisposed() {
+        this.dispatch('status', { type: 'disposed' })
     }
 
     reportError(category: string, error: unknown) {
@@ -1048,8 +1052,10 @@ export class IsolatedBridge {
 
         const secrets = (window as IsolatedWindow).__PULSESYNC_ADDON_SECRETS__
 
-        if (this.init.secretCapability) {
-            secrets?.dispose(this.init.secretCapability)
+        const capability = this.init.secretCapability
+
+        if (capability) {
+            runAddonCleanup(() => secrets?.dispose(capability))
         }
 
         if (this.started) {

@@ -1,4 +1,5 @@
 import { ISOLATED_ADDON_RUNTIME } from '../runtimeModes'
+import { runAddonCleanup } from '../runtime/addonLifecycle'
 import { dismissAddonFailure, reportAddonFailure } from './addonFailures'
 import type { WebHostAddonAsset, WebHostAddonsSnapshot, WebHostAsset } from './contracts'
 import { IsolatedAddonRuntime, type IsolatedAddonFailure } from './isolated/IsolatedAddonRuntime'
@@ -61,12 +62,17 @@ function shouldPersistQuarantine(failure: IsolatedAddonFailure) {
 function removeAddon(addonId: string) {
     const applied = appliedAddons.get(addonId)
 
-    if (applied?.asset.type === 'web-addon') {
-        window.__PULSESYNC_WEB_HOST__?.unregisterAddon(addonId)
+    if (!applied) {
+        return
     }
 
-    applied?.runtime.destroy()
     appliedAddons.delete(addonId)
+
+    if (applied.asset.type === 'web-addon') {
+        runAddonCleanup(() => window.__PULSESYNC_WEB_HOST__?.unregisterAddon(addonId))
+    }
+
+    runAddonCleanup(() => applied.runtime.destroy())
 }
 
 async function persistWebHostQuarantine(addon: WebHostAsset, failure: IsolatedAddonFailure) {
@@ -235,7 +241,16 @@ function startAddon(addon: WebHostAsset) {
     if (addon.type === 'theme') {
         runtime = new CssThemeRuntime(addon)
     } else {
-        runtime = new IsolatedAddonRuntime(addon, failure => handleAddonFailure(addon, runtime, failure))
+        runtime = new IsolatedAddonRuntime(
+            addon,
+            failure => handleAddonFailure(addon, runtime, failure),
+            () => {
+                if (appliedAddons.get(addon.id)?.runtime === runtime) {
+                    lastAppliedHash = ''
+                    removeAddon(addon.id)
+                }
+            },
+        )
     }
 
     appliedAddons.set(addon.id, { asset: addon, runtime })
