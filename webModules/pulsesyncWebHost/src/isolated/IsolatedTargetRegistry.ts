@@ -4,7 +4,8 @@ import { resolveAddonMountTargets } from '../mountTargets'
 import type { IsolatedLog } from './contracts'
 
 export class IsolatedTargetRegistry {
-    private readonly slots = new Map<string, Element>()
+    private readonly slots = new Map<string, WeakRef<Element>>()
+    revision = 0
     private readonly onChange: () => void
     private readonly log: IsolatedLog
 
@@ -20,27 +21,32 @@ export class IsolatedTargetRegistry {
             throw new Error('PulseSync isolated slot requires a name and DOM element')
         }
 
-        this.slots.set(normalizedName, element)
+        const registration = new WeakRef(element)
+
+        this.slots.set(normalizedName, registration)
+        this.revision += 1
         this.onChange()
 
         return () => {
-            if (this.slots.get(normalizedName) !== element) {
+            if (this.slots.get(normalizedName) !== registration) {
                 return
             }
 
             this.slots.delete(normalizedName)
+            this.revision += 1
             this.onChange()
         }
     }
 
     resolveSlot(slotName: string): Element | null {
-        const registered = this.slots.get(slotName)
+        const registration = this.slots.get(slotName)
+        const registered = registration?.deref()
 
         if (registered?.isConnected) {
             return registered
         }
 
-        if (registered) {
+        if (registration && !registered) {
             this.slots.delete(slotName)
         }
 
@@ -127,8 +133,19 @@ export class IsolatedTargetRegistry {
 
         let previous = resolve()
         let frame = 0
+        let moved = false
+        const ancestors = new Set<Element>()
         const observer = new MutationObserver(records => {
+            if (ancestors.size && !moved) {
+                moved = records.some(
+                    record =>
+                        record.removedNodes.length > 0 &&
+                        Array.from(record.removedNodes).some(node => node instanceof Element && ancestors.has(node)),
+                )
+            }
+
             if (
+                !moved &&
                 records.every(
                     record => record.target instanceof Element && record.target.closest('[data-pulsesync-addon-scope]'),
                 )
@@ -149,11 +166,15 @@ export class IsolatedTargetRegistry {
                     previous = current
                     observe()
                     this.onChange()
+                } else if (moved) {
+                    observe()
                 }
             })
         })
         const observe = () => {
             observer.disconnect()
+            ancestors.clear()
+            moved = false
 
             if (mounts.length || previous.some(target => !target)) {
                 observer.observe(document.body, {
@@ -165,8 +186,6 @@ export class IsolatedTargetRegistry {
 
                 return
             }
-
-            const ancestors = new Set<Element>()
 
             for (const target of previous) {
                 let ancestor = target

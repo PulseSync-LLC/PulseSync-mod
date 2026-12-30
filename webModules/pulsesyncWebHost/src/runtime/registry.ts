@@ -17,7 +17,7 @@ export type RegisteredAddon = {
 }
 
 const addons = new Map<string, RegisteredAddon>()
-const slots = new Map<string, Element>()
+const slots = new Map<string, WeakRef<Element>>()
 const subscribers = new Set<() => void>()
 const SLOT_MARKER_ATTRIBUTE = 'data-pulsesync-slots'
 
@@ -176,18 +176,20 @@ export function registerSlot(slotName: string, element: Element) {
         throw new Error(`PulseSync slot ${normalizedName} requires a DOM element`)
     }
 
-    const previousElement = slots.get(normalizedName)
+    const previousElement = slots.get(normalizedName)?.deref()
 
     if (previousElement && previousElement !== element) {
         updateSlotMarker(previousElement, normalizedName, false)
     }
 
-    slots.set(normalizedName, element)
+    const registration = new WeakRef(element)
+
+    slots.set(normalizedName, registration)
     updateSlotMarker(element, normalizedName, true)
     emitRegistryChange()
 
     return () => {
-        if (slots.get(normalizedName) !== element) {
+        if (slots.get(normalizedName) !== registration) {
             return
         }
 
@@ -214,13 +216,14 @@ function updateSlotMarker(element: Element, slotName: string, present: boolean) 
 }
 
 export function resolveSlot(slotName: string) {
-    const registeredSlot = slots.get(slotName)
+    const registration = slots.get(slotName)
+    const registeredSlot = registration?.deref()
 
     if (registeredSlot?.isConnected) {
         return registeredSlot
     }
 
-    if (registeredSlot) {
+    if (registration && !registeredSlot) {
         slots.delete(slotName)
     }
 

@@ -33,7 +33,11 @@ export function resolveAddonMountTargets(
         if (typeof target === 'function') {
             const element = target()
 
-            return element?.isConnected ? [element] : []
+            return element instanceof Element && element.isConnected ? [element] : []
+        }
+
+        if (!target || typeof target !== 'object') {
+            return []
         }
 
         if ('selector' in target) {

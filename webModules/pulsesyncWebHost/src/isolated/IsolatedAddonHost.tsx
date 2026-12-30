@@ -31,7 +31,7 @@ export function IsolatedAddonHost({
 
     useEffect(() => (trackMenu ? installTrackContextMenuTracking() : undefined), [trackMenu])
 
-    useEffect(() => targets.watch(definition), [targets, definition])
+    useEffect(() => targets.watch(definition), [targets, targets.revision, definition])
 
     const handleRenderError = (error: Error) => reportError('addon-render-failed', error)
     const content: ReactNode[] = []
