@@ -14,8 +14,8 @@ import type { NativeLyricsOverride } from '../../../shared/nativeLyrics';
 import { getPlayerSnapshot } from './addonCapabilities';
 import { getPlayerInstance } from '../core/values';
 
+type Row = Record<string, any>;
 type RowPatch = {
-    row: Record<string, any>;
     original: { words: unknown; toSec: unknown };
     applied: { words: unknown; toSec: unknown };
 };
@@ -23,7 +23,7 @@ type Lease = {
     root: NativePlayerRoot;
     model: Record<string, any>;
     trackId: string;
-    patches: RowPatch[];
+    patches: Map<Row, RowPatch>;
     dispose: () => void;
 };
 
@@ -55,15 +55,16 @@ export function getNativeLyricsSnapshot(): NativeLyricsSnapshot {
 
     const trackId = model?.currentTrackId == null ? null : String(model.currentTrackId);
 
-    for (const [owner, lease] of leases) {
+    const rows = leases.size ? new Set<Row>(model?.lines ?? []) : undefined;
+
+    for (const lease of leases.values()) {
         if (
             lease.root !== root ||
             lease.model !== model ||
             lease.trackId !== trackId ||
-            lease.patches.some(({ row }) => !model?.lines?.includes(row))
+            [...lease.patches.keys()].some((row) => !rows?.has(row))
         ) {
             lease.dispose();
-            leases.delete(owner);
         }
     }
 
@@ -285,18 +286,14 @@ function restore(lease: Lease) {
 
     const changes: Array<{ op: 'replace'; path: string; value: unknown }> = [];
 
-    for (const patch of lease.patches) {
-        if (!lease.root.adapter.isAlive(patch.row)) {
+    for (const [index, row] of lease.model.lines?.entries() ?? []) {
+        const patch = lease.patches.get(row);
+
+        if (!patch || !lease.root.adapter.isAlive(row)) {
             continue;
         }
 
-        const index = lease.model.lines?.indexOf(patch.row) ?? -1;
-
-        if (index < 0) {
-            continue;
-        }
-
-        const value = lease.root.adapter.getSnapshot(patch.row);
+        const value = lease.root.adapter.getSnapshot(row);
 
         if (same(value.words, patch.applied.words)) {
             changes.push({ op: 'replace', path: `/${index}/words`, value: patch.original.words });
@@ -363,8 +360,20 @@ export function setNativeLyricsTimings(input: NativeLyricsTimings, ownerId = 'gl
         return false;
     }
 
-    const seen = new Set<number>(),
-        updates: RowPatch[] = [];
+    const seen = new Set<number>();
+    const prior = leases.get(owner);
+    const patches = new Map(prior?.patches);
+    const changes: Array<{ op: 'replace'; path: string; value: unknown }> = [];
+    const occupied = new Set<Row>();
+
+    for (const lease of leases.values()) {
+        if (lease !== prior) {
+            for (const row of lease.patches.keys()) {
+                occupied.add(row);
+            }
+        }
+    }
+
     let segments = 0;
 
     for (const update of input.lines) {
@@ -388,7 +397,7 @@ export function setNativeLyricsTimings(input: NativeLyricsTimings, ownerId = 'gl
             return false;
         }
 
-        if ([...leases].some(([id, lease]) => id !== owner && lease.patches.some((patch) => patch.row === row))) {
+        if (occupied.has(row)) {
             return false;
         }
 
@@ -426,47 +435,42 @@ export function setNativeLyricsTimings(input: NativeLyricsTimings, ownerId = 'gl
 
         if (
             update.endMs !== undefined &&
-            (!Number.isFinite(end) || end! < row.fromSec || (typeof nextStart === 'number' && end! >= nextStart))
+            (!Number.isFinite(update.endMs) ||
+                end! < row.fromSec ||
+                (typeof nextStart === 'number' && end! >= nextStart))
         ) {
             throw new TypeError('Invalid native lyric row end');
         }
 
         const value = root.adapter.getSnapshot(row);
-        const prior = leases.get(owner)?.patches.find((patch) => patch.row === row);
+        const previousPatch = prior?.patches.get(row);
 
-        updates.push({
-            row,
+        patches.set(row, {
             original: {
-                words: prior && same(value.words, prior.applied.words) ? prior.original.words : value.words,
-                toSec: prior && Object.is(value.toSec, prior.applied.toSec) ? prior.original.toSec : value.toSec,
+                words:
+                    previousPatch && same(value.words, previousPatch.applied.words)
+                        ? previousPatch.original.words
+                        : value.words,
+                toSec:
+                    previousPatch && Object.is(value.toSec, previousPatch.applied.toSec)
+                        ? previousPatch.original.toSec
+                        : value.toSec,
             },
             applied: { words, toSec: end },
         });
+        changes.push(
+            { op: 'replace', path: `/${update.index}/words`, value: words },
+            { op: 'replace', path: `/${update.index}/toSec`, value: end },
+        );
     }
 
     // Validate every row before writing; replacing fields keeps native row identities stable.
-    root.adapter.applyPatches(
-        model.lines,
-        updates.flatMap((patch) => {
-            const index = model.lines.indexOf(patch.row);
-
-            return [
-                { op: 'replace' as const, path: `/${index}/words`, value: patch.applied.words },
-                { op: 'replace' as const, path: `/${index}/toSec`, value: patch.applied.toSec },
-            ];
-        }),
-    );
-
-    const prior = leases.get(owner);
+    root.adapter.applyPatches(model.lines, changes);
 
     if (prior) {
         root.cleanups.delete(prior.dispose);
     }
 
-    const patches = [
-        ...(prior?.patches ?? []).filter((patch) => !updates.some((update) => update.row === patch.row)),
-        ...updates,
-    ];
     const lease: Lease = {
         root,
         model,
