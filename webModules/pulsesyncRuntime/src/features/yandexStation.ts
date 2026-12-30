@@ -32,7 +32,14 @@ type SeekRequest = {
     positionSampledAt: number;
 };
 
-let automaticTrackSync: { player: PulseSyncPlayer; dispose: () => void } | undefined;
+type StationBinding = {
+    player: PulseSyncPlayer;
+    dispose: () => void;
+    contextRevision: number;
+    transition?: Promise<unknown>;
+};
+
+let automaticTrackSync: StationBinding | undefined;
 
 function isCastEnabled() {
     try {
@@ -164,6 +171,10 @@ async function runAfterStationStart(
     stationStartPromise: Promise<unknown>,
     callback: () => unknown,
 ) {
+    const binding = automaticTrackSync;
+    const contextRevision = binding?.contextRevision;
+    const bridge = ensureYandexStationCastBridge();
+    const route = bridge.getRouteId();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const delayCap = new Promise<void>((resolve) => {
         timer = setTimeout(resolve, LOCAL_TRACK_START_DELAY_CAP_MS);
@@ -175,7 +186,15 @@ async function runAfterStationStart(
         clearTimeout(timer);
     }
 
-    return player === getPlayerInstance() ? callback() : undefined;
+    if (
+        binding === automaticTrackSync &&
+        contextRevision === binding?.contextRevision &&
+        player === getPlayerInstance() &&
+        bridge.isActive() &&
+        route === bridge.getRouteId()
+    ) {
+        return callback();
+    }
 }
 
 function notifyCastChange(detail: Record<string, unknown>) {
@@ -662,22 +681,56 @@ function wrapPlayerMethod(
 
     originals.set(methodName, player[methodName]);
 
+    const transition = ['moveForward', 'moveBackward', 'setEntityByIndex', 'togglePause'].includes(methodName);
+    const volume = methodName === 'setVolume' || methodName === 'setExponentVolume';
+    const blocked = (playbackId: unknown) =>
+        (!volume && performance.now() < (window.__pulseSyncListeningLockUntil ?? 0)) ||
+        (window.pulseSyncYandexStationCast?.activeSpeakerId &&
+            player.playbackController?.checkPlaybackBlockingStatus?.(playbackId)?.status === 'blocked');
+
     player[methodName] = (...args: any[]) => {
         const playbackId = args[playbackIdIndex];
 
         if (
             player !== getPlayerInstance() ||
             (playbackId !== undefined && playbackId !== 'MAIN') ||
-            (methodName !== 'setVolume' &&
-                methodName !== 'setExponentVolume' &&
-                performance.now() < (window.__pulseSyncListeningLockUntil ?? 0)) ||
-            (window.pulseSyncYandexStationCast?.activeSpeakerId &&
-                player.playbackController?.checkPlaybackBlockingStatus?.(playbackId)?.status === 'blocked')
+            blocked(playbackId)
         ) {
             return callOriginalPlayerMethod(player, methodName, args);
         }
 
-        return handler(player, args);
+        const binding = automaticTrackSync;
+        const bridge = window.pulseSyncYandexStationCast;
+
+        if (!binding || !transition || !bridge?.isActive()) {
+            return handler(player, args);
+        }
+
+        const revision = binding.contextRevision;
+        const route = bridge.getRouteId();
+        const run = () => {
+            if (
+                binding === automaticTrackSync &&
+                revision === binding.contextRevision &&
+                route === bridge.getRouteId() &&
+                bridge.isActive() &&
+                !blocked(playbackId)
+            ) {
+                return handler(player, args);
+            }
+        };
+        // Resolve the neighbor after the preceding native move has updated Sonata's queue.
+        const result = binding.transition ? binding.transition.then(run, run) : Promise.resolve(handler(player, args));
+        const done = () => {
+            if (binding.transition === result) {
+                binding.transition = undefined;
+            }
+        };
+
+        binding.transition = result;
+        void result.then(done, done);
+
+        return result;
     };
 }
 
@@ -716,6 +769,7 @@ function installAutomaticTrackSync(player: PulseSyncPlayer) {
 
     automaticTrackSync = {
         player,
+        contextRevision: 0,
         dispose() {
             eventUnsubscribe?.();
             entityUnsubscribe?.();
@@ -838,16 +892,17 @@ export function installYandexStationPlayerProxy(player: PulseSyncPlayer | null) 
         );
     });
 
-    let contextRevision = 0;
-
     wrapPlayerMethod(player, 'playContext', 1, (current, args) => {
         const bridge = ensureYandexStationCastBridge();
-        const revision = ++contextRevision;
+        const binding = automaticTrackSync;
 
-        if (!bridge.isActive()) {
+        if (!binding || !bridge.isActive()) {
             return callOriginalPlayerMethod(current, 'playContext', args);
         }
 
+        binding.transition = undefined;
+
+        const revision = ++binding.contextRevision;
         const route = bridge.getRouteId();
         const before = current.state?.queueState?.currentEntity?.value;
         const playing = wouldPauseOnToggle(current);
@@ -857,7 +912,8 @@ export function installYandexStationPlayerProxy(player: PulseSyncPlayer | null) 
         void Promise.resolve(result).then(
             () => {
                 if (
-                    revision !== contextRevision ||
+                    binding !== automaticTrackSync ||
+                    revision !== binding.contextRevision ||
                     current !== getPlayerInstance() ||
                     !bridge.isActive() ||
                     route !== bridge.getRouteId()
