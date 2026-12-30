@@ -20,7 +20,7 @@ export function AddonFailureDialog() {
             addonId={failure.addonId}
             error={failure.error}
             stopped
-            onRetry={failure.retry && !failure.retrying ? () => void retryAddonFailure(failure.addonId) : undefined}
+            onRetry={failure.retry ? () => void retryAddonFailure(failure.addonId) : undefined}
             onDismiss={() => dismissAddonFailure(failure.addonId)}
         />
     )
