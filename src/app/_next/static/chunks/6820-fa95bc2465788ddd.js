@@ -1044,17 +1044,29 @@
                         this.hooks.afterError.promise(new tm('Error when downloading image', { cause: String(e), data: { src: t } }));
                     }
                 }
+                // for PulseSync: BEGIN wait for required offline storage listeners
+                async persistTrackEvent(event, ...args) {
+                    const listeners = this.events.listeners(event);
+                    if (!listeners.length) throw Error('Offline track storage is unavailable');
+                    await Promise.all(listeners.map(async (listener) => listener.apply(this.events, args)));
+                }
+                // for PulseSync: END wait for required offline storage listeners
                 async start() {
                     try {
                         var t, e;
                         let [r] = await this.tracksResource.getTracksMeta({ trackIds: [this.id] });
+                        // for PulseSync: BEGIN ignore metadata received after download cancellation
+                        if (this.isStopped) return;
+                        // for PulseSync: END ignore metadata received after download cancellation
                         if (!r || !r.available) return void this.handleDownloadError('Track is not defined or is not available');
                         let i = String(r.id);
-                        (this.events.emit(a.TRACK_META_RECEIVED, r),
-                            r.coverUri &&
-                                this.getImage(r.coverUri, (t) => {
-                                    this.events.emit(a.TRACK_IMAGE_RECEIVED, this.id, t);
-                                }),
+                        // for PulseSync: BEGIN persist offline metadata alongside file information
+                        let [, { downloadInfo: n }] = await Promise.all([this.persistTrackEvent(a.TRACK_META_RECEIVED, r), this.getFileInfo(i, this.quality)]);
+                        if (this.isStopped) return;
+                        (r.coverUri &&
+                            this.getImage(r.coverUri, (t) => {
+                                this.events.emit(a.TRACK_IMAGE_RECEIVED, this.id, t);
+                            }),
                             null == (t = r.artists) ||
                                 t.forEach((t) => {
                                     var e;
@@ -1070,9 +1082,12 @@
                                             this.events.emit(a.ALBUM_META_RECEIVED, t, e);
                                         });
                                 }));
-                        let { downloadInfo: n } = await this.getFileInfo(i, this.quality);
+                        // for PulseSync: END persist offline metadata alongside file information
                         if ('error' in n || n.transport !== tp.o.ENCRAW) return void this.handleDownloadError('Erorr in download info or transport is not encraw');
-                        this.events.emit(a.TRACK_DECRYPT_KEY_RECEIVED, i, n.key);
+                        // for PulseSync: BEGIN confirm offline playback data before downloading media
+                        await this.persistTrackEvent(a.TRACK_DECRYPT_KEY_RECEIVED, i, n.key);
+                        if (this.isStopped) return;
+                        // for PulseSync: END confirm offline playback data before downloading media
                         let s = null,
                             o = 0,
                             c = [],
@@ -1095,7 +1110,9 @@
                                   this.events.emit(a.TRACK_DOWNLOAD_FINISHED, this.id, this.downloadSource))
                                 : this.events.emit(a.TRACK_DOWNLOAD_STOPPED, this.id));
                     } catch (t) {
-                        this.handleDownloadError(String(t));
+                        // for PulseSync: BEGIN ignore storage failures from cancelled downloads
+                        if (!this.isStopped) this.handleDownloadError(String(t));
+                        // for PulseSync: END ignore storage failures from cancelled downloads
                     }
                 }
                 stop() {
@@ -1297,6 +1314,7 @@
                 // for PulseSync: BEGIN keep offline metadata refreshes separate from downloads
                 async saveTrack(t, refreshing = !1) {
                     var e;
+                    if (!this.repositoryContainer.tracksRepository) throw Error('Offline track storage is unavailable');
                     if (!refreshing) this.store.tracks.setEntityState(String(t.id), { loadingState: o.DOWNLOADING });
                     // for PulseSync: END keep offline metadata refreshes separate from downloads
                     let r = (0, tg.A)(t);
@@ -1658,8 +1676,9 @@
                     return null == (e = this.repositoryContainer.usersTracksRepository) ? void 0 : e.get(this.userConfig.uid, t);
                 }
                 async put(t) {
-                    var e;
-                    await (null == (e = this.repositoryContainer.usersTracksRepository) ? void 0 : e.put(t));
+                    // for PulseSync: BEGIN require a writable offline catalog for new tracks
+                    await this.repositoryContainer.usersTracksRepository.put(t);
+                    // for PulseSync: END require a writable offline catalog for new tracks
                 }
                 async delete(t) {
                     var e;
