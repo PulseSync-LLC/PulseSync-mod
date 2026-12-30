@@ -27,7 +27,9 @@ export function IsolatedAddonHost({
     reportError,
     targets,
 }: IsolatedAddonHostProps) {
-    useEffect(() => installTrackContextMenuTracking(), [])
+    const trackMenu = Boolean(definition.slots?.trackContextMenuItem)
+
+    useEffect(() => (trackMenu ? installTrackContextMenuTracking() : undefined), [trackMenu])
 
     useEffect(() => targets.watch(definition), [targets, definition])
 

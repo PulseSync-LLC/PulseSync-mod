@@ -74,9 +74,10 @@ export function PulseSyncWebHost() {
     const portalTargets = resolvePortalTargets(addons)
     const hasPortals = portalTargets.size > 0
     const committedTargets = useRef(portalTargets)
+    const trackMenu = [...addons.values()].some(addon => !addon.pending && addon.definition.slots?.trackContextMenuItem)
 
     useEffect(() => installNativeSlotTooltips(), [])
-    useEffect(() => installTrackContextMenuTracking(), [])
+    useEffect(() => (trackMenu ? installTrackContextMenuTracking() : undefined), [trackMenu])
 
     useLayoutEffect(() => {
         committedTargets.current = portalTargets
