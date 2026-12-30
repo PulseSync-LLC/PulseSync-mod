@@ -511,7 +511,11 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
             try {
                 const output = current.output;
 
-                if (!restoring && output && (output.ownsPlayer || localPlaybackStatus(snapshot) !== 'playing')) {
+                if (
+                    !restoring &&
+                    output &&
+                    (output.needsRebind || output.ownsPlayer || localPlaybackStatus(snapshot) !== 'playing')
+                ) {
                     actual = output.sync(frame, receivedAt);
                 }
 

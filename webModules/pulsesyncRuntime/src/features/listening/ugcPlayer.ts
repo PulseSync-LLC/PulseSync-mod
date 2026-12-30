@@ -5,6 +5,8 @@ import { waitForPlayback } from './playbackWait';
 import { record } from './protocol';
 import { targetPositionTolerance } from './ynison';
 import type { ListeningFrame, UploadMetadata } from './protocol';
+import type { PulseSyncPlayer } from '../../contracts';
+import type { YnisonController } from './nativeYnison';
 
 const coverPattern =
     /^(?:avatars\.(?:mds\.yandex\.net|yandex\.net|yandex\.ru)|music-avatars\.music\.yandex\.net)\/get-music[\w-]*\/(?:[\w-][\w.-]*\/){1,6}%%$/u;
@@ -66,6 +68,14 @@ export function uploadMetadata(value: unknown): UploadMetadata | undefined {
 
 type Target = NonNullable<ListeningFrame['target']>;
 type Playback = Record<string, any>;
+
+function mainPlayback(player: PulseSyncPlayer | null): Playback | undefined {
+    try {
+        return player?.playbackController?.getPlayback?.();
+    } catch {
+        return undefined;
+    }
+}
 
 function captureQueue(playback: Playback) {
     const { currentContext, queueState, playerState } = playback.state;
@@ -179,7 +189,13 @@ export class NativeUploadPlayer {
     private readonly active: () => boolean;
     private readonly failed: () => void;
     private readonly update: () => void;
-    private binding?: { playback: Playback; context: Playback; saved: ReturnType<typeof captureQueue> };
+    private binding?: {
+        player: PulseSyncPlayer;
+        controller?: YnisonController;
+        playback: Playback;
+        context: Playback;
+        saved: ReturnType<typeof captureQueue>;
+    };
     private setup?: Promise<void>;
     private closed = false;
     private pending?: { operation: Promise<unknown>; start: boolean };
@@ -193,10 +209,21 @@ export class NativeUploadPlayer {
         setTrackReplacement(this.id, url, this.id);
     }
 
+    get needsRebind() {
+        const binding = this.binding;
+
+        return Boolean(
+            binding &&
+            (binding.player !== getPlayerInstance() ||
+                binding.controller !== getYnison() ||
+                binding.playback !== mainPlayback(binding.player)),
+        );
+    }
+
     get ownsPlayer() {
         const { playback, context } = this.binding ?? {};
 
-        return Boolean(playback && playback.state.currentContext.value === context);
+        return Boolean(playback && !this.needsRebind && playback.state.currentContext.value === context);
     }
 
     private current = () => !this.closed && this.active();
@@ -209,7 +236,7 @@ export class NativeUploadPlayer {
         }
 
         const player = getPlayerInstance();
-        const playback = player?.playbackController?.getPlayback?.();
+        const playback = mainPlayback(player);
 
         if (controller !== getYnison() || !player?.factory || !playback || !this.current() || ownedByOtherDevice()) {
             return;
@@ -225,6 +252,7 @@ export class NativeUploadPlayer {
         if (
             !this.current() ||
             player !== getPlayerInstance() ||
+            playback !== mainPlayback(player) ||
             controller !== getYnison() ||
             playback.state.currentContext.value !== saved.context ||
             ownedByOtherDevice()
@@ -232,7 +260,7 @@ export class NativeUploadPlayer {
             return;
         }
 
-        this.binding = { playback, context, saved };
+        this.binding = { player, controller, playback, context, saved };
 
         const meta = trackMeta(this.id, metadata, target.durationMs ?? 0);
 
@@ -287,7 +315,18 @@ export class NativeUploadPlayer {
         const target = frame.target?.confirmationId ? frame.target : null;
         const playing = target?.status === 'playing';
 
-        if (this.closed || (this.pending && (!this.pending.start || playing))) {
+        if (this.closed) {
+            return null;
+        }
+
+        if (this.needsRebind) {
+            this.setup = this.releaseBinding(this.setup);
+            this.run(this.setup);
+
+            return null;
+        }
+
+        if (this.pending && (!this.pending.start || playing)) {
             return null;
         }
 
@@ -406,18 +445,31 @@ export class NativeUploadPlayer {
     async close() {
         this.closed = true;
         removeTrackReplacement(this.id, this.id);
-        await this.setup?.catch(() => {});
 
-        if (!this.binding || !this.ownsPlayer) {
+        await this.releaseBinding(this.setup);
+    }
+
+    private async releaseBinding(setup: Promise<void> | undefined) {
+        const binding = this.binding;
+
+        this.binding = undefined;
+        await setup?.catch(() => {});
+
+        if (!binding) {
             return;
         }
 
-        const { playback, saved } = this.binding;
+        const { playback, context, saved } = binding;
+        const stillInstalled = () => playback.state.currentContext.value === context;
+
+        if (!stillInstalled()) {
+            return;
+        }
 
         try {
             await playback.interrupt();
         } catch {
-            if (!this.ownsPlayer) {
+            if (!stillInstalled()) {
                 return;
             }
 
@@ -428,7 +480,7 @@ export class NativeUploadPlayer {
             }
         }
 
-        if (!this.ownsPlayer) {
+        if (!stillInstalled()) {
             return;
         }
 
