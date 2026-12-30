@@ -1,6 +1,6 @@
 import type { Cleanup, PulseSyncAddonMountTarget, PulseSyncAddonDefinition } from '../contracts'
 import { resolveStandardSlot } from '../slots'
-import { getMountAttributeFilter, resolveAddonMountTargets } from '../mountTargets'
+import { createMountScheduler, getMountAttributeFilter, resolveAddonMountTargets } from '../mountTargets'
 import type { IsolatedLog } from './contracts'
 
 export class IsolatedTargetRegistry {
@@ -102,9 +102,19 @@ export class IsolatedTargetRegistry {
         const attributeFilter = getMountAttributeFilter(mounts)
 
         let previous = resolve()
-        let frame = 0
         let moved = false
         const ancestors = new Set<Element>()
+        const scheduler = createMountScheduler(() => {
+            const current = resolve()
+
+            if (current.length !== previous.length || current.some((target, index) => target !== previous[index])) {
+                previous = current
+                observe()
+                this.onChange()
+            } else if (moved) {
+                observe()
+            }
+        })
         const observer = new MutationObserver(records => {
             if (ancestors.size && !moved) {
                 moved = records.some(
@@ -123,23 +133,7 @@ export class IsolatedTargetRegistry {
                 return
             }
 
-            if (frame) {
-                return
-            }
-
-            frame = requestAnimationFrame(() => {
-                frame = 0
-
-                const current = resolve()
-
-                if (current.length !== previous.length || current.some((target, index) => target !== previous[index])) {
-                    previous = current
-                    observe()
-                    this.onChange()
-                } else if (moved) {
-                    observe()
-                }
-            })
+            scheduler.schedule()
         })
         const observe = () => {
             observer.disconnect()
@@ -179,7 +173,7 @@ export class IsolatedTargetRegistry {
 
         return () => {
             observer.disconnect()
-            cancelAnimationFrame(frame)
+            scheduler.cancel()
         }
     }
 }

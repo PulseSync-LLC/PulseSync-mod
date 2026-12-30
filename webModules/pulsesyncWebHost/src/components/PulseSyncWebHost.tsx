@@ -1,4 +1,4 @@
-import { getMountAttributeFilter, mountTargetKey } from '../mountTargets'
+import { createMountScheduler, getMountAttributeFilter, mountTargetKey } from '../mountTargets'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { installNativeSlotTooltips } from '../runtime/pulsesyncApi'
@@ -88,7 +88,6 @@ export function PulseSyncWebHost() {
             return
         }
 
-        let animationFrame = 0
         const checkTargets = () => {
             const targets = resolvePortalTargets(getRegisteredAddons())
 
@@ -96,6 +95,7 @@ export function PulseSyncWebHost() {
                 setDomRevision(revision => revision + 1)
             }
         }
+        const scheduler = createMountScheduler(checkTargets)
         const observer = new MutationObserver(records => {
             if (
                 records.every(
@@ -105,14 +105,7 @@ export function PulseSyncWebHost() {
                 return
             }
 
-            if (animationFrame) {
-                return
-            }
-
-            animationFrame = requestAnimationFrame(() => {
-                animationFrame = 0
-                checkTargets()
-            })
+            scheduler.schedule()
         })
 
         const mounts = [...getRegisteredAddons().values()].flatMap(({ definition, pending }) =>
@@ -128,7 +121,7 @@ export function PulseSyncWebHost() {
         checkTargets()
 
         return () => {
-            cancelAnimationFrame(animationFrame)
+            scheduler.cancel()
             observer.disconnect()
         }
     }, [hasPortals, registryRevision])

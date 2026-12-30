@@ -3,6 +3,33 @@ import type { PulseSyncAddonMount, PulseSyncAddonMountTarget } from './contracts
 const targetKeys = new WeakMap<Element, number>()
 let nextTargetKey = 0
 
+export function createMountScheduler(check: () => void) {
+    let frame: number | undefined
+    let timeout: number
+    const cancel = () => {
+        if (frame !== undefined) {
+            cancelAnimationFrame(frame)
+            window.clearTimeout(timeout)
+            frame = undefined
+        }
+    }
+    const flush = () => {
+        cancel()
+        check()
+    }
+
+    return {
+        cancel,
+        schedule() {
+            if (frame === undefined) {
+                frame = requestAnimationFrame(flush)
+                // Electron can suspend frames while the player is in the tray.
+                timeout = window.setTimeout(flush, 500)
+            }
+        },
+    }
+}
+
 export function getMountAttributeFilter(mounts: readonly PulseSyncAddonMount[]) {
     const attributes = new Set([
         'data-pulsesync-slot',
