@@ -12,6 +12,7 @@ import {
 import type { WebHostAddonAsset } from '../contracts'
 import { getAddonClientArgs } from '../../runtime/addonClientPolicy'
 import { runAddonCleanup } from '../../runtime/addonLifecycle'
+import { copyTransportProperties } from '../../runtime/transportProperties'
 import { createAddonDiagnosticConsole } from './addonDiagnostics'
 import {
     describeDiagnosticError,
@@ -141,28 +142,7 @@ function toTransportValue(value: unknown, depth = 0, seen = new WeakSet<object>(
         }
     }
 
-    const result: Record<string, unknown> = {}
-    let entries: [string, unknown][] = []
-
-    try {
-        entries = Object.entries(value).slice(0, 500)
-    } catch {
-        return null
-    }
-
-    for (const [key, item] of entries) {
-        try {
-            const normalizedValue = toTransportValue(item, depth + 1, seen)
-
-            if (normalizedValue !== undefined) {
-                result[key] = normalizedValue
-            }
-        } catch {
-            // Ignore getters and proxies that cannot cross the isolated-world boundary.
-        }
-    }
-
-    return result
+    return copyTransportProperties(value, 500, item => toTransportValue(item, depth + 1, seen))
 }
 
 function parseEventDetail<T>(event: Event): T | null {

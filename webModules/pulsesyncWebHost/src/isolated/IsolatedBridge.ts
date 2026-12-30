@@ -20,6 +20,7 @@ import { createAddonNet } from '../runtime/addonNet'
 import { createAddonLifecycle, runAddonCleanup } from '../runtime/addonLifecycle'
 import { canCallAddonClient } from '../runtime/addonClientPolicy'
 import { createAddonStorage } from '../runtime/addonStorage'
+import { copyTransportProperties } from '../runtime/transportProperties'
 import {
     AddonDiagnostics,
     diagnosticError,
@@ -113,29 +114,7 @@ function toSerializableValue(value: unknown, depth = 0, seen = new WeakSet<objec
         return value.slice(0, 100).map(item => toSerializableValue(item, depth + 1, seen))
     }
 
-    let entries: [string, unknown][]
-
-    try {
-        entries = Object.entries(value).slice(0, 100)
-    } catch {
-        return String(value)
-    }
-
-    const result: Record<string, unknown> = {}
-
-    for (const [key, item] of entries) {
-        try {
-            const normalized = toSerializableValue(item, depth + 1, seen)
-
-            if (normalized !== undefined) {
-                result[key] = normalized
-            }
-        } catch {
-            // Ignore getters and proxies that cannot be serialized.
-        }
-    }
-
-    return result
+    return copyTransportProperties(value, 100, item => toSerializableValue(item, depth + 1, seen))
 }
 
 // Validate before JSON transport so functions, getters and undefined cannot silently disappear.
@@ -522,7 +501,7 @@ export class IsolatedBridge {
     }
 
     log(level: IsolatedLogLevel, args: unknown[]) {
-        this.dispatch('status', { type: 'log', level, args: args.map(arg => toSerializableValue(arg)) })
+        this.dispatch('status', { type: 'log', level, args: args.slice(0, 20).map(arg => toSerializableValue(arg)) })
     }
 
     private dispatch(kind: 'request' | 'subscription' | 'status' | 'resource-result', value: unknown) {
