@@ -40,6 +40,35 @@ export type ListeningUgcDiagnostic = {
         | 'timeout';
 };
 
+export type ListeningUgcPlaybackDiagnostic = {
+    kind: 'listening-ugc';
+    reason:
+        | 'player_changed'
+        | 'controller_changed'
+        | 'context_changed'
+        | 'entity_changed'
+        | 'media_error'
+        | 'playback_timeout'
+        | 'operation_error'
+        | 'frame_expired'
+        | 'device_taken_over'
+        | 'invalid_link'
+        | 'ynison_restore';
+    action: 'recover' | 'recovered' | 'retry_link' | 'failed' | 'reset';
+    operation: 'install' | 'release' | 'play' | 'pause' | 'resume' | 'speed' | 'seek' | 'sync';
+    attempt: number;
+    status:
+        | 'idle'
+        | 'playing'
+        | 'paused'
+        | 'loadingMediaSource'
+        | 'buffering'
+        | 'stopped'
+        | 'ended'
+        | 'error'
+        | 'unknown';
+};
+
 export interface SuggestedListeningTrack {
     trackId: string;
     albumId: string | null;
@@ -216,5 +245,6 @@ export type PulseSyncDesktopBridge = {
 export type MusicDesktopBridge = {
     runtime: { platform: string };
     authorization?: { getPassportLogin: () => Promise<string | undefined> };
+    player?: { reportDiagnostic?: (diagnostic: ListeningUgcPlaybackDiagnostic) => void };
     pulsesync: PulseSyncDesktopBridge;
 };

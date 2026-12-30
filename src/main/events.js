@@ -1193,6 +1193,11 @@ const handleApplicationEvents = (window) => {
         return getAllowedUrls();
     });
     ipcRegistry.on(IpcChannel.PLAYER_DIAGNOSTIC, (_event, data) => {
+        if (data.kind === 'listening-ugc') {
+            const { reason, action, operation, attempt, status } = data;
+            eventsLogger.info('Listening UGC playback', { reason, action, operation, attempt, status });
+            return;
+        }
         eventsLogger.info('Playback transition diagnostic', {
             kind: data.kind,
             requestId: data.requestId,

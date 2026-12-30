@@ -60,10 +60,10 @@ export function installListeningRuntime(): void {
     let lastSource: ReturnType<typeof readListeningSource> = null;
     let lastSourceAt = 0;
     const commands = new Set<string>();
-    const disable = () => {
+    const disable = (resetReason?: 'frame_expired') => {
         latest = null;
         leaving = null;
-        ugc.reset();
+        ugc.reset(resetReason);
         trackSuggestions.sync();
         intent = '';
         lastSource = null;
@@ -233,8 +233,10 @@ export function installListeningRuntime(): void {
         ]);
         const now = performance.now();
 
-        if (!frame.ugc || (latest && now - receivedAt >= latest.validForMs)) {
-            ugc.reset();
+        const expired = latest && now - receivedAt >= latest.validForMs;
+
+        if (!frame.ugc || expired) {
+            ugc.reset(expired ? 'frame_expired' : undefined);
         }
 
         const expected = latest?.target
@@ -246,7 +248,7 @@ export function installListeningRuntime(): void {
             latest?.target &&
             Math.abs(frame.target.positionMs - expected) > targetPositionTolerance(frame);
 
-        if (nextIntent !== intent || seek || (latest && now - receivedAt >= latest.validForMs)) {
+        if (nextIntent !== intent || seek || expired) {
             generation++;
             synchronization = frame.target || frame.command ? 'preparing' : null;
             confirmedTargetId = null;
@@ -299,7 +301,7 @@ export function installListeningRuntime(): void {
         }
 
         if (performance.now() - receivedAt >= frame.validForMs) {
-            disable();
+            disable('frame_expired');
 
             return;
         }

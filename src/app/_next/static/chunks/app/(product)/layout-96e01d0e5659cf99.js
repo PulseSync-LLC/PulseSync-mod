@@ -13283,6 +13283,11 @@
                         performance.now() < window.__pulseSyncListeningLockUntil;
                     if (listening && o) o.queueParams = { ...o.queueParams, shuffle: false };
                     // for PulseSync: END load listening queues without inherited shuffle or overlapping audio
+                    // for PulseSync: BEGIN identify a native Ynison queue replacing a shared upload
+                    const previousContext = o && !listeningCommand && this.playback.state.currentContext.value;
+                    if (previousContext?.data?.pulseSyncSharedUpload && Object.isExtensible(previousContext))
+                        Object.defineProperty(previousContext, 'pulseSyncYnisonSuccessor', { value: o.context, configurable: true });
+                    // for PulseSync: END identify a native Ynison queue replacing a shared upload
                     return o
                         ? (s &&
                               this.emitQueueDiagnosticEvent(o.context.data, {

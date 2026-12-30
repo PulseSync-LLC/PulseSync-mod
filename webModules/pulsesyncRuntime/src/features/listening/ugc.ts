@@ -1,11 +1,12 @@
 import { getYnison, ownedByOtherDevice } from './nativeYnison';
 import { controlUpload, currentUpload, localPlaybackStatus, sameUpload, watchUpload } from './ugcAudio';
-import { NativeUploadPlayer } from './ugcPlayer';
+import { NativeUploadPlayer, reportUploadPlayback } from './ugcPlayer';
 import { isUploadLink, resolveUploadLink } from './ugcSource';
 import type { ListeningUgcLink, MusicDesktopBridge } from '../../../../shared/musicDesktop';
 import type { YnisonLocalSnapshot } from './nativeYnison';
 import type { ListeningFrame } from './protocol';
 import type { Upload } from './ugcAudio';
+import type { UploadPlaybackFailure } from './ugcPlayer';
 import type { UploadResolution } from './ugcSource';
 
 type Desktop = MusicDesktopBridge['pulsesync']['player'];
@@ -30,6 +31,7 @@ type Attempt = {
 
 const owner = 'pulsesync-listening-ugc';
 const playbackError = 'Не удалось воспроизвести трек по ссылке. Повторить можно в меню комнаты.';
+const recoveryError = 'Не удалось восстановить воспроизведение трека. Повторить можно в меню комнаты.';
 const connectionError = 'Не удалось связаться с ведущим. Повторить можно в меню комнаты.';
 const offerWaitMs = 1000;
 
@@ -139,8 +141,12 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
         stopPlayback();
     }
 
-    function reset() {
+    function reset(reason?: 'frame_expired' | 'device_taken_over') {
         if (scope) {
+            if (reason) {
+                attempt?.output?.report(reason, 'reset');
+            }
+
             const { upload, ...selection } = scope;
 
             previous = { ...selection, playId: upload?.playId ?? null };
@@ -334,6 +340,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
 
         if (!isUploadLink(reply.url)) {
             if (reply.type !== 'offer') {
+                reportUploadPlayback('invalid_link', 'failed');
                 fail(session, playbackError);
             }
 
@@ -346,23 +353,28 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
 
         try {
             const active = () => attempt === current && current.phase === 'loading' && valid(session);
-            const failed = () => {
+            const failed: UploadPlaybackFailure = (reason, operation) => {
                 if (!active()) {
                     return;
                 }
 
-                if (reply.type === 'offer' && performance.now() < current.expiresAt) {
+                const sourceError = reason === 'operation_error' || reason === 'media_error';
+
+                if (sourceError && reply.type === 'offer' && performance.now() < current.expiresAt) {
+                    current.output?.report(reason, 'retry_link', operation);
                     releaseOutput(current);
                     queueRequest(current);
                     update();
                 } else {
-                    fail(session, playbackError);
+                    current.output?.report(reason, 'failed', operation);
+                    fail(session, sourceError ? playbackError : recoveryError);
                 }
             };
 
             current.output = new NativeUploadPlayer(reply.url, active, failed, update);
             update();
         } catch {
+            reportUploadPlayback('operation_error', 'failed', 'install');
             fail(session, playbackError);
         }
     }
@@ -427,7 +439,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
 
     function prepare(frame: ListeningFrame, snapshot?: YnisonLocalSnapshot) {
         if (scope && !valid(scope, frame)) {
-            reset();
+            reset(ownedByOtherDevice() ? 'device_taken_over' : undefined);
         }
 
         const { roomId, epoch, ugc } = frame;
@@ -511,11 +523,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
             try {
                 const output = current.output;
 
-                if (
-                    !restoring &&
-                    output &&
-                    (output.needsRebind || output.ownsPlayer || localPlaybackStatus(snapshot) !== 'playing')
-                ) {
+                if (!restoring && output && (output.hasBinding || localPlaybackStatus(snapshot) !== 'playing')) {
                     actual = output.sync(frame, receivedAt);
                 }
 
@@ -524,7 +532,8 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
                 if (current.phase === 'loading') {
                     if (actual || !target || target.status === 'buffering') {
                         current.deadline = now + 12000;
-                    } else if (now >= current.deadline) {
+                    } else if (attempt === current && now >= current.deadline) {
+                        output?.report('playback_timeout', 'failed');
                         fail(session, playbackError);
                     }
                 } else if (now >= current.expiresAt) {
@@ -535,6 +544,7 @@ export function installUgc(desktop: Desktop, currentFrame: () => ListeningFrame 
                     retryRequest(session, current, 0);
                 }
             } catch {
+                current.output?.report('operation_error', 'failed');
                 fail(session, playbackError);
             }
         }

@@ -4,6 +4,7 @@ import { getYnison, ownedByOtherDevice } from './nativeYnison';
 import { waitForPlayback } from './playbackWait';
 import { record } from './protocol';
 import { targetPositionTolerance } from './ynison';
+import type { ListeningUgcPlaybackDiagnostic } from '../../../../shared/musicDesktop';
 import type { ListeningFrame, UploadMetadata } from './protocol';
 import type { PulseSyncPlayer } from '../../contracts';
 import type { YnisonController } from './nativeYnison';
@@ -68,6 +69,32 @@ export function uploadMetadata(value: unknown): UploadMetadata | undefined {
 
 type Target = NonNullable<ListeningFrame['target']>;
 type Playback = Record<string, any>;
+type Operation = ListeningUgcPlaybackDiagnostic['operation'];
+type Reason = ListeningUgcPlaybackDiagnostic['reason'];
+export type UploadPlaybackFailure = (reason: Reason, operation: Operation) => void;
+
+const recoveryDelays = [0, 250, 750];
+const recoveryWindowMs = 12000;
+
+export function reportUploadPlayback(
+    reason: Reason,
+    action: ListeningUgcPlaybackDiagnostic['action'],
+    operation: Operation = 'sync',
+    attempt = 0,
+) {
+    try {
+        const status = getPlayerInstance()?.state?.playerState?.status?.value;
+
+        window.musicDesktop?.player?.reportDiagnostic?.({
+            kind: 'listening-ugc',
+            reason,
+            action,
+            operation,
+            attempt,
+            status: status === 'mediaElementError' ? 'error' : (status ?? 'unknown'),
+        });
+    } catch {}
+}
 
 function mainPlayback(player: PulseSyncPlayer | null): Playback | undefined {
     try {
@@ -187,7 +214,7 @@ function refreshTrack(playback: Playback, metadata: UploadMetadata | undefined, 
 export class NativeUploadPlayer {
     private readonly id = crypto.randomUUID();
     private readonly active: () => boolean;
-    private readonly failed: () => void;
+    private readonly failed: UploadPlaybackFailure;
     private readonly update: () => void;
     private binding?: {
         player: PulseSyncPlayer;
@@ -198,47 +225,118 @@ export class NativeUploadPlayer {
     };
     private setup?: Promise<void>;
     private closed = false;
-    private pending?: { operation: Promise<unknown>; start: boolean };
+    private pending?: { operation: Promise<unknown>; name: Operation; start: boolean };
+    private recovery?: { reason: Reason; operation: Operation; retryAt: number };
+    private recoveries: number[] = [];
+    private readonly speedOverrides = new WeakMap<Playback, { original: number; applied: number }>();
+    private metadata?: UploadMetadata;
     private readonly metadataDeadline = performance.now() + 200;
     private nextSeekAt = 0;
 
-    constructor(url: string, active: () => boolean, failed: () => void, update: () => void) {
+    constructor(url: string, active: () => boolean, failed: UploadPlaybackFailure, update: () => void) {
         this.active = active;
         this.failed = failed;
         this.update = update;
         setTrackReplacement(this.id, url, this.id);
     }
 
-    get needsRebind() {
+    private bindingLoss(): Reason | undefined {
         const binding = this.binding;
 
-        return Boolean(
-            binding &&
-            (binding.player !== getPlayerInstance() ||
-                binding.controller !== getYnison() ||
-                binding.playback !== mainPlayback(binding.player)),
-        );
+        if (!binding) {
+            return;
+        }
+
+        const { player, controller, playback, context } = binding;
+
+        if (player !== getPlayerInstance() || playback !== mainPlayback(player)) {
+            return 'player_changed';
+        }
+
+        if (controller !== getYnison()) {
+            return 'controller_changed';
+        }
+
+        const current = playback.state.currentContext.value;
+
+        if (current !== context) {
+            return current && current === context.pulseSyncYnisonSuccessor ? 'ynison_restore' : 'context_changed';
+        }
+
+        if (playback.state.queueState.currentEntity.value?.entity.data.meta.id !== this.id) {
+            return 'entity_changed';
+        }
+    }
+
+    get hasBinding() {
+        return Boolean(this.binding);
     }
 
     get ownsPlayer() {
-        const { playback, context } = this.binding ?? {};
+        return this.hasBinding && !this.bindingLoss();
+    }
 
-        return Boolean(playback && !this.needsRebind && playback.state.currentContext.value === context);
+    private get hasMediaError() {
+        const state = this.binding?.playback.state;
+        const player = state?.currentMediaPlayer.value;
+        const owner = player?.currentMediaPlayer ?? player;
+        const playId = state?.queueState.currentEntity.value?.entity.playId;
+
+        return Boolean(
+            state?.playerState.status.value === 'mediaElementError' ||
+            (playId && owner?.activePlayId === playId && owner.currentAudioElement?.value?.error),
+        );
+    }
+
+    report(reason: Reason, action: ListeningUgcPlaybackDiagnostic['action'], operation = this.pending?.name ?? 'sync') {
+        const issue = reason === 'playback_timeout' && this.hasMediaError ? 'media_error' : reason;
+
+        reportUploadPlayback(issue, action, operation, this.recoveries.length);
+    }
+
+    private recover(reason: Reason) {
+        const now = performance.now();
+        const operation = this.pending?.name ?? 'sync';
+
+        this.recoveries = this.recoveries.filter((time) => now - time < recoveryWindowMs);
+
+        const delay = recoveryDelays[this.recoveries.length];
+
+        if (delay === undefined) {
+            this.failed(reason, operation);
+
+            return;
+        }
+
+        this.recoveries.push(now);
+        this.recovery = { reason, operation, retryAt: now + delay };
+        this.report(reason, 'recover', operation);
+        this.nextSeekAt = 0;
+        this.setup = this.releaseBinding(this.setup);
+        this.run(this.setup, 'release');
+    }
+
+    private recovered() {
+        if (this.recovery) {
+            this.report(this.recovery.reason, 'recovered', this.recovery.operation);
+            this.recovery = undefined;
+        }
     }
 
     private current = () => !this.closed && this.active();
 
-    private async install(target: Target, receivedAt: number, metadata?: UploadMetadata) {
+    private async install(target: Target, receivedAt: number) {
         const controller = getYnison();
+        const current = () => this.current() && controller === getYnison();
 
-        if (controller && !(await waitForPlayback(controller, this.current, performance.now() + 5000))) {
+        if (controller && !(await waitForPlayback(controller, current, performance.now() + 5000))) {
             return;
         }
 
         const player = getPlayerInstance();
         const playback = mainPlayback(player);
 
-        if (controller !== getYnison() || !player?.factory || !playback || !this.current() || ownedByOtherDevice()) {
+        if (!player?.factory || !playback || !current() || ownedByOtherDevice()) {
             return;
         }
 
@@ -246,23 +344,36 @@ export class NativeUploadPlayer {
             data: { type: 'various', from: 'pulsesync-listening', meta: { id: this.id }, pulseSyncSharedUpload: true },
         });
         const saved = captureQueue(playback);
+        const override = this.speedOverrides.get(playback);
 
-        await playback.stop({ triggerAfterMediaEndPlaying: false });
+        if (override && saved.speed === override.applied) {
+            saved.speed = override.original;
+        }
 
-        if (
-            !this.current() ||
-            player !== getPlayerInstance() ||
-            playback !== mainPlayback(player) ||
-            controller !== getYnison() ||
-            playback.state.currentContext.value !== saved.context ||
-            ownedByOtherDevice()
-        ) {
+        const stillCurrent = () =>
+            current() &&
+            player === getPlayerInstance() &&
+            playback === mainPlayback(player) &&
+            playback.state.currentContext.value === saved.context &&
+            !ownedByOtherDevice();
+
+        try {
+            await playback.stop({ triggerAfterMediaEndPlaying: false });
+        } catch (error) {
+            if (stillCurrent()) {
+                throw error;
+            }
+
+            return;
+        }
+
+        if (!stillCurrent()) {
             return;
         }
 
         this.binding = { player, controller, playback, context, saved };
 
-        const meta = trackMeta(this.id, metadata, target.durationMs ?? 0);
+        const meta = trackMeta(this.id, this.metadata, target.durationMs ?? 0);
 
         await playback.setContext({
             context,
@@ -280,8 +391,10 @@ export class NativeUploadPlayer {
         }
     }
 
-    private run(operation: Promise<unknown>, start = false) {
-        this.pending = { operation, start };
+    private run(operation: Promise<unknown>, name: Operation) {
+        const start = name === 'play' || name === 'resume';
+
+        this.pending = { operation, name, start };
 
         void operation
             .catch((error: unknown) => {
@@ -290,7 +403,13 @@ export class NativeUploadPlayer {
                     this.current() &&
                     !(error instanceof DOMException && error.name === 'AbortError')
                 ) {
-                    this.failed();
+                    const lost = this.bindingLoss();
+
+                    if (lost) {
+                        this.recover(lost);
+                    } else {
+                        this.failed(this.hasMediaError ? 'media_error' : 'operation_error', name);
+                    }
                 }
             })
             .finally(() => {
@@ -300,12 +419,10 @@ export class NativeUploadPlayer {
 
                 this.pending = undefined;
 
-                if (
-                    this.current() &&
-                    this.ownsPlayer &&
-                    (operation === this.setup ||
-                        (start && this.binding?.playback.state.playerState.status.value === 'playing'))
-                ) {
+                const installed = name === 'install' && this.hasBinding;
+                const playing = start && this.binding?.playback.state.playerState.status.value === 'playing';
+
+                if (this.current() && (name === 'release' || installed || playing)) {
                     this.update();
                 }
             });
@@ -315,13 +432,20 @@ export class NativeUploadPlayer {
         const target = frame.target?.confirmationId ? frame.target : null;
         const playing = target?.status === 'playing';
 
-        if (this.closed) {
+        if (!this.current()) {
             return null;
         }
 
-        if (this.needsRebind) {
-            this.setup = this.releaseBinding(this.setup);
-            this.run(this.setup);
+        this.metadata = uploadMetadata(frame.ugc?.metadata) ?? this.metadata;
+
+        if (this.pending?.name === 'install') {
+            return null;
+        }
+
+        const lost = this.bindingLoss();
+
+        if (lost) {
+            this.recover(lost);
 
             return null;
         }
@@ -331,11 +455,14 @@ export class NativeUploadPlayer {
         }
 
         if (!this.binding) {
-            const metadata = uploadMetadata(frame.ugc?.metadata);
-
-            if (target && target.status !== 'buffering' && (metadata || performance.now() >= this.metadataDeadline)) {
-                this.setup = this.install(target, receivedAt, metadata);
-                this.run(this.setup);
+            if (
+                target &&
+                target.status !== 'buffering' &&
+                performance.now() >= (this.recovery?.retryAt ?? 0) &&
+                (this.metadata || performance.now() >= this.metadataDeadline)
+            ) {
+                this.setup = this.install(target, receivedAt);
+                this.run(this.setup, 'install');
             }
 
             return null;
@@ -344,16 +471,10 @@ export class NativeUploadPlayer {
         const { playback } = this.binding;
         const { playerState, queueState } = playback.state;
 
-        if (!this.ownsPlayer || queueState.currentEntity.value?.entity.data.meta.id !== this.id) {
-            this.failed();
-
-            return null;
-        }
-
         const status = playerState.status.value;
 
         if (!playing && (this.pending?.start || ['playing', 'loadingMediaSource', 'buffering'].includes(status))) {
-            this.run(playback.pause());
+            this.run(playback.pause(), 'pause');
 
             return null;
         }
@@ -363,7 +484,8 @@ export class NativeUploadPlayer {
         }
 
         if (Math.abs(playerState.speed.value - target.playbackRate) > 0.001) {
-            this.run(playback.setSpeed(target.playbackRate));
+            this.speedOverrides.set(playback, { original: this.binding.saved.speed, applied: target.playbackRate });
+            this.run(playback.setSpeed(target.playbackRate), 'speed');
 
             return null;
         }
@@ -382,7 +504,7 @@ export class NativeUploadPlayer {
             (ready && Number.isFinite(audio?.duration) && audio.duration > 0
                 ? Math.round(audio.duration * 1000)
                 : entity.data.meta.durationMs);
-        const pair = refreshTrack(playback, uploadMetadata(frame.ugc?.metadata), durationMs);
+        const pair = refreshTrack(playback, this.metadata, durationMs);
 
         if (['idle', 'stopped', 'ended'].includes(status) || (status === 'paused' && !ready)) {
             if (status === 'ended' && playing && target.durationMs && expected >= target.durationMs - tolerance) {
@@ -392,7 +514,7 @@ export class NativeUploadPlayer {
             pair.positionSec = expected / 1000;
 
             if (playing) {
-                this.run(playback.play(), true);
+                this.run(playback.play(), 'play');
 
                 return null;
             }
@@ -406,6 +528,8 @@ export class NativeUploadPlayer {
                 playerState.status.value = 'paused';
             }
 
+            this.recovered();
+
             return { positionMs: expected, durationMs, rate: playerState.speed.value };
         }
 
@@ -418,14 +542,14 @@ export class NativeUploadPlayer {
         if (Math.abs(positionMs - expected) > tolerance) {
             if (!audio.seeking && performance.now() >= this.nextSeekAt) {
                 this.nextSeekAt = performance.now() + 250;
-                this.run(playback.setProgress(expected / 1000));
+                this.run(playback.setProgress(expected / 1000), 'seek');
             }
 
             return null;
         }
 
         if (playing && status === 'paused') {
-            this.run(playback.resume(), true);
+            this.run(playback.resume(), 'resume');
 
             return null;
         }
@@ -433,6 +557,8 @@ export class NativeUploadPlayer {
         if (audio.seeking || audio.ended || audio.readyState < 2 || audio.paused === playing) {
             return null;
         }
+
+        this.recovered();
 
         return {
             positionMs,
@@ -447,6 +573,21 @@ export class NativeUploadPlayer {
         removeTrackReplacement(this.id, this.id);
 
         await this.releaseBinding(this.setup);
+
+        const playback = mainPlayback(getPlayerInstance());
+        const override = playback && this.speedOverrides.get(playback);
+
+        if (
+            this.recoveries.length &&
+            playback &&
+            override &&
+            override.original !== override.applied &&
+            playback.state.playerState.speed.value === override.applied &&
+            ['idle', 'stopped', 'paused'].includes(playback.state.playerState.status.value) &&
+            !ownedByOtherDevice()
+        ) {
+            await playback.setSpeed(override.original);
+        }
     }
 
     private async releaseBinding(setup: Promise<void> | undefined) {
