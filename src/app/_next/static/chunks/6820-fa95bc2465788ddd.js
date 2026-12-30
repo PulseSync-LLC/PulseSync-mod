@@ -684,7 +684,10 @@
                 startTask(t) {
                     (this.activeTasks.push(t),
                         t.start().finally(() => {
-                            (this.removeTaskFromActiveDownloads(t.id), this.startNextDownload());
+                            // for PulseSync: BEGIN leave a replacement download running when a cancelled task settles
+                            if (this.activeTasks.includes(t)) this.removeTaskFromActiveDownloads(t.id);
+                            this.startNextDownload();
+                            // for PulseSync: END leave a replacement download running when a cancelled task settles
                         }));
                 }
                 startNextDownload() {
@@ -1098,17 +1101,23 @@
                             let t = 0;
                             null === s || o + this.variables.chunkSize < s ? (t = o + this.variables.chunkSize - 1) : o + this.variables.chunkSize >= s && (t = s);
                             let { contentLength: e, data: r, contentRange: i } = await this.getFileInfoResource.getByteRange({ srcUrl: l, start: o, end: t });
+                            // for PulseSync: BEGIN discard late progress from a cancelled download
+                            if (this.isStopped) return;
+                            // for PulseSync: END discard late progress from a cancelled download
                             ((o += e),
                                 (s = Number(i.split('/')[1])),
                                 c.push(r),
                                 this.events.emit(a.CHUNK_MEDIA_FILE_RECEIVED, this.id, Math.floor((o / s) * 100)),
                                 null !== s && o < s && (await u()));
                         };
-                        (await u(),
-                            o === s
-                                ? (this.events.emit(a.MEDIA_FILE_RECEIVED, this.id, new Blob(c)),
-                                  this.events.emit(a.TRACK_DOWNLOAD_FINISHED, this.id, this.downloadSource))
-                                : this.events.emit(a.TRACK_DOWNLOAD_STOPPED, this.id));
+                        // for PulseSync: BEGIN only finalize the active download
+                        await u();
+                        if (this.isStopped) return;
+                        o === s
+                            ? (this.events.emit(a.MEDIA_FILE_RECEIVED, this.id, new Blob(c)),
+                              this.events.emit(a.TRACK_DOWNLOAD_FINISHED, this.id, this.downloadSource))
+                            : this.events.emit(a.TRACK_DOWNLOAD_STOPPED, this.id);
+                        // for PulseSync: END only finalize the active download
                     } catch (t) {
                         // for PulseSync: BEGIN ignore storage failures from cancelled downloads
                         if (!this.isStopped) this.handleDownloadError(String(t));
