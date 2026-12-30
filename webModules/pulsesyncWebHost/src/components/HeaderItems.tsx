@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { PulseSyncPageEntity } from '@pulsesync/yamusic-types'
 import type { HeaderItemContent, HeaderItemDefinition, PulseSyncAddonApi } from '../contracts'
+import { usePageEntity } from '../useAddonSnapshot'
 import { NativeSlotRegistrations, type NativeSlotRegistration } from './NativeSlotRegistrations'
 
 function normalizeContent(content: HeaderItemContent | null) {
@@ -34,32 +34,17 @@ type ResolvedHeaderItem = NativeSlotRegistration & { area: HeaderItemDefinition[
 type ResolutionState = { key: string; registrations: readonly ResolvedHeaderItem[] }
 
 export function HeaderItems({ api, items }: { api: PulseSyncAddonApi; items: readonly HeaderItemDefinition[] }) {
-    const [pageEntity, setPageEntity] = useState<PulseSyncPageEntity | null>(null)
+    const dynamic = items.some(item => typeof item.content === 'function')
+    const pageEntity = usePageEntity(api, dynamic)
     const [settingsRevision, setSettingsRevision] = useState(0)
     const resolutionKey = `${pageEntity?.revision ?? 'none'}:${settingsRevision}`
     const [resolution, setResolution] = useState<ResolutionState>({ key: resolutionKey, registrations: [] })
 
     useEffect(() => {
-        let active = true
-
-        void api.page
-            .getSnapshot()
-            .then(snapshot => {
-                if (active) {
-                    setPageEntity(snapshot)
-                }
-            })
-            .catch(error => api.logger.warn('Failed to load page entity for header items', error))
-
-        const unsubscribe = api.page.onChange(setPageEntity)
-
-        return () => {
-            active = false
-            unsubscribe()
+        if (dynamic) {
+            return api.settings.onChange(() => setSettingsRevision(revision => revision + 1))
         }
-    }, [api])
-
-    useEffect(() => api.settings.onChange(() => setSettingsRevision(revision => revision + 1)), [api])
+    }, [api, dynamic])
 
     useEffect(() => {
         let active = true
