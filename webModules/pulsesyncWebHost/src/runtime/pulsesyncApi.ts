@@ -8,7 +8,7 @@ import {
     createAddonSettingsStore,
 } from './addonResources'
 import { createAddonNet } from './addonNet'
-import { createAddonLifecycle } from './addonLifecycle'
+import { createAddonLifecycle, subscribeAddonListener } from './addonLifecycle'
 import { createAddonStorage, createStorageHandler } from './addonStorage'
 import { readAddonModSetting, subscribeAddonModSetting, type ModSettingValue } from './addonModSettings'
 
@@ -86,7 +86,12 @@ export function createAddonApi(
                 return readAddonModSetting(key)
             },
             onChange: (key: string, listener: (value: ModSettingValue | undefined) => void) =>
-                subscribeAddonModSetting(key, listener, lifetime),
+                subscribeAddonListener(
+                    lifetime,
+                    `${identity.id}.modSettings`,
+                    callback => subscribeAddonModSetting(key, callback, lifetime),
+                    listener,
+                ),
         }),
         assets: createAddonAssets(identity.id, lifetime),
         net: createAddonNet(lifetime),

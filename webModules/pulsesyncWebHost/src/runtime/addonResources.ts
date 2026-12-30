@@ -9,6 +9,7 @@ import type {
 } from '../contracts'
 import { createAddonModals } from './addonModals'
 import { getAddonClientArgs } from './addonClientPolicy'
+import { subscribeAddonListener } from './addonLifecycle'
 import type { PulseSyncRouteSnapshot } from '@pulsesync/yamusic-types'
 import type { AddonDiagnostics } from './addonDiagnostics'
 
@@ -115,9 +116,14 @@ export function createAddonSettingsStore(
         onChange(listener: (value: Record<string, unknown>) => void): Cleanup {
             lifecycle.signal.throwIfAborted()
 
-            const cleanup = getStore().onChange(listener)
+            const cleanup = subscribeAddonListener(
+                lifecycle.signal,
+                `${addonId}.settings`,
+                callback => getStore().onChange(callback),
+                listener,
+            )
 
-            return typeof cleanup === 'function' ? lifecycle.onCleanup(cleanup) : () => {}
+            return lifecycle.onCleanup(cleanup)
         },
     })
 }
@@ -166,11 +172,31 @@ export function createAddonClient(
                         lifetime.throwIfAborted()
                     }
 
-                    const result = Reflect.apply(value, api, getAddonClientArgs(property, args, ownerId))
+                    if (property === 'getSettings') {
+                        const { getCurrent, onChange } = createAddonSettingsStore(ownerId, getApi, lifecycle)
 
-                    if (property.startsWith('on') && typeof result === 'function') {
-                        return lifecycle.onCleanup(result as Cleanup)
+                        return Promise.resolve({ getCurrent, onChange })
                     }
+
+                    const bound = getAddonClientArgs(property, args, ownerId)
+
+                    if (/^on[A-Z]/.test(property)) {
+                        const index = property === 'onModSettingChange' ? 1 : 0
+                        const cleanup = subscribeAddonListener(
+                            lifetime,
+                            `${ownerId}.${property}`,
+                            callback => {
+                                bound[index] = callback
+
+                                return Reflect.apply(value, api, bound)
+                            },
+                            bound[index] as (...args: unknown[]) => unknown,
+                        )
+
+                        return lifecycle.onCleanup(cleanup)
+                    }
+
+                    const result = Reflect.apply(value, api, bound)
 
                     if (property === 'getModSettingSnapshot' || typeof result === 'function') {
                         return result
