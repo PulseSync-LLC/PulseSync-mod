@@ -15,7 +15,8 @@ import { refreshYaspTapMode } from '../audio/yasp';
 import { syncLocalAudioGainMute } from '../audio/webAudioGraph';
 import { cloneValue, isPlainObject } from '../core/values';
 import { syncLocalPlaybackState } from '../features/playerMethods';
-import { ensureYandexStationCastBridge } from '../features/yandexStation';
+import { ensureYandexStationCastBridge, requestPlaybackState } from '../features/yandexStation';
+import { callWithPlayer } from '../features/player';
 
 function playerId(value: unknown): string | undefined {
     if (typeof value === 'string') {
@@ -42,6 +43,7 @@ function dispatchPlayerRequest(api: PulseSyncApi, payload: unknown) {
     switch (action) {
         case 'play':
         case 'pause':
+            return callWithPlayer((player) => requestPlaybackState(player, action === 'play'));
         case 'togglePlayPause':
         case 'next':
         case 'previous':

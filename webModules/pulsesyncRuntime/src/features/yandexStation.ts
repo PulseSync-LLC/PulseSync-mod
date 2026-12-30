@@ -37,6 +37,7 @@ type StationBinding = {
     dispose: () => void;
     contextRevision: number;
     transition?: Promise<unknown>;
+    requestedPlayback?: { playing: boolean; route: number; revision: number };
 };
 
 let automaticTrackSync: StationBinding | undefined;
@@ -657,6 +658,69 @@ export function ensureYandexStationCastBridge() {
     }
 
     return window.pulseSyncYandexStationCast;
+}
+
+export async function requestPlaybackState(player: PulseSyncPlayer, playing: boolean) {
+    const binding = automaticTrackSync;
+
+    if (!binding || binding.player !== player) {
+        if (player === getPlayerInstance() && wouldPauseOnToggle(player) !== playing) {
+            await player.togglePause?.();
+        }
+
+        return;
+    }
+
+    const bridge = ensureYandexStationCastBridge();
+    const route = bridge.getRouteId();
+    const revision = binding.contextRevision;
+    const pending = binding.requestedPlayback;
+
+    if (
+        pending &&
+        pending.route === route &&
+        pending.revision === revision &&
+        (pending.playing === playing || binding.transition || wouldPauseOnToggle(player) === playing)
+    ) {
+        pending.playing = playing;
+
+        return;
+    }
+
+    const request = { playing, route, revision };
+
+    binding.requestedPlayback = request;
+
+    try {
+        while (
+            binding === automaticTrackSync &&
+            binding.requestedPlayback === request &&
+            getPlayerInstance() === player &&
+            binding.contextRevision === revision &&
+            bridge.getRouteId() === route
+        ) {
+            if (binding.transition) {
+                await binding.transition.catch(() => undefined);
+                continue;
+            }
+
+            const desired = request.playing;
+
+            if (wouldPauseOnToggle(player) === desired) {
+                return;
+            }
+
+            await player.togglePause?.();
+
+            if (request.playing === desired) {
+                return;
+            }
+        }
+    } finally {
+        if (binding.requestedPlayback === request) {
+            binding.requestedPlayback = undefined;
+        }
+    }
 }
 
 function wrapPlayerMethod(
