@@ -164,7 +164,7 @@ function invoke(callback: () => unknown) {
     }
 }
 
-function safelyInvoke(callback: () => unknown) {
+export function safelyInvoke(callback: () => unknown) {
     try {
         invoke(callback);
     } catch (error) {

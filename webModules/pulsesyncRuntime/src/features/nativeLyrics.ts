@@ -11,7 +11,7 @@ import {
     type NativePlayerRoot,
 } from './nativePlayer';
 import type { NativeLyricsOverride } from '../../../shared/nativeLyrics';
-import { getPlayerSnapshot } from './addonCapabilities';
+import { safelyInvoke, subscribePlayer } from './addonCapabilities';
 import { getPlayerInstance } from '../core/values';
 
 type Row = Record<string, any>;
@@ -45,7 +45,7 @@ let previousModel: WeakRef<Record<string, any>> | undefined;
 const ms = (seconds: unknown): number | null =>
     typeof seconds === 'number' && Number.isFinite(seconds) ? seconds * 1000 : null;
 
-export function getNativeLyricsSnapshot(): NativeLyricsSnapshot {
+function syncLeases() {
     const root = getNativePlayerRoot(),
         model = root?.store.fullscreenPlayer?.syncLyrics;
 
@@ -68,6 +68,11 @@ export function getNativeLyricsSnapshot(): NativeLyricsSnapshot {
         }
     }
 
+    return { model, trackId };
+}
+
+export function getNativeLyricsSnapshot(): NativeLyricsSnapshot {
+    const { model, trackId } = syncLeases();
     const lines: NativeLyricsLine[] = Array.from(model?.lines ?? [], (line: any) => ({
         text: String(line.text),
         startMs: ms(line.fromSec) ?? 0,
@@ -91,17 +96,47 @@ export function getNativeLyricsSnapshot(): NativeLyricsSnapshot {
     return { ...data, revision };
 }
 
-export function onNativeLyricsChange(listener: (snapshot: NativeLyricsSnapshot) => void) {
-    let seen = getNativeLyricsSnapshot().revision;
+type LyricsObserver = { seen: number; listener: (snapshot: NativeLyricsSnapshot) => void };
 
-    return observeNativePlayer(() => {
-        const snapshot = getNativeLyricsSnapshot();
+const observers = new Set<LyricsObserver>();
 
-        if (snapshot.revision !== seen) {
-            seen = snapshot.revision;
-            listener(snapshot);
+observeNativePlayer((lyricsChanged) => {
+    if (!lyricsChanged) {
+        return;
+    }
+
+    if (!observers.size) {
+        if (previousModel && previousModel.deref() !== getNativePlayerRoot()?.store.fullscreenPlayer?.syncLyrics) {
+            previousModel = undefined;
+            previousKey = '';
         }
-    });
+
+        if (leases.size || override) {
+            syncLeases();
+        }
+
+        return;
+    }
+
+    const snapshot = getNativeLyricsSnapshot();
+    const batch = [...observers];
+
+    for (const observer of batch) {
+        if (observers.has(observer) && snapshot.revision !== observer.seen) {
+            observer.seen = snapshot.revision;
+            safelyInvoke(() => observer.listener(batch.length === 1 ? snapshot : structuredClone(snapshot)));
+        }
+    }
+});
+
+export function onNativeLyricsChange(listener: (snapshot: NativeLyricsSnapshot) => void) {
+    const observer = { seen: getNativeLyricsSnapshot().revision, listener };
+
+    observers.add(observer);
+
+    return () => {
+        observers.delete(observer);
+    };
 }
 
 function ownerKey(owner: unknown) {
@@ -113,7 +148,9 @@ function ownerKey(owner: unknown) {
 }
 
 function currentTrackId() {
-    return String(getPlayerSnapshot().track?.id ?? '');
+    const entity = getPlayerInstance()?.state?.queueState?.currentEntity?.value?.entity;
+
+    return String((entity?.entityData?.meta ?? entity?.data?.meta)?.id ?? '');
 }
 
 function releaseOverride(lease: OverrideLease, resume: boolean) {
@@ -234,7 +271,7 @@ export function setNativeLyricsOverride(input: NativeLyricsOverride, ownerId = '
         return false;
     }
 
-    getNativeLyricsSnapshot();
+    syncLeases();
 
     if (override && override.trackId !== input.trackId) {
         override.dispose();
@@ -259,14 +296,26 @@ export function setNativeLyricsOverride(input: NativeLyricsOverride, ownerId = '
         override = lease;
         root.cleanups.add(lease.dispose);
 
-        const unsubscribe = getPlayerInstance()?.state?.queueState?.currentEntity?.onChange?.(() => {
-            if (currentTrackId() !== lease.trackId) {
-                lease.dispose();
-            }
-        });
+        try {
+            const unsubscribe = subscribePlayer(
+                () => {
+                    if (currentTrackId() !== lease.trackId) {
+                        lease.dispose();
+                    }
+                },
+                (player) => [player.state?.queueState?.currentEntity],
+            );
 
-        if (typeof unsubscribe === 'function') {
+            if (override !== lease) {
+                unsubscribe();
+
+                return false;
+            }
+
             lease.unsubscribe = unsubscribe;
+        } catch (error) {
+            releaseOverride(lease, true);
+            throw error;
         }
     }
 
@@ -355,7 +404,7 @@ export function setNativeLyricsTimings(input: NativeLyricsTimings, ownerId = 'gl
         snapshot.loadingState !== 'RESOLVE' ||
         snapshot.revision !== input.revision ||
         snapshot.trackId !== input.trackId ||
-        String(getPlayerSnapshot().track?.id ?? '') !== input.trackId
+        currentTrackId() !== input.trackId
     ) {
         return false;
     }

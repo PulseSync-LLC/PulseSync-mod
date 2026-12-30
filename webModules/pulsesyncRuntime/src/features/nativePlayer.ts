@@ -1,3 +1,5 @@
+import { safelyInvoke } from './addonCapabilities';
+
 type Model = Record<string, any>;
 export type NativePlayerAdapter = {
     getSnapshot: (model: Model) => any;
@@ -15,32 +17,36 @@ export type NativePlayerRoot = {
 let current: NativePlayerRoot | undefined;
 let disposeRoot: (() => void) | undefined;
 let scheduled = false;
-const listeners = new Set<() => void>();
+let pendingLyrics = false;
+const listeners = new Set<(lyricsChanged: boolean) => void>();
 
 export function getNativePlayerRoot() {
     return current && current.adapter.isAlive(current.store) ? current : undefined;
 }
 
-export function notifyNativePlayerChange() {
+export function notifyNativePlayerChange(lyricsChanged = true) {
+    pendingLyrics ||= lyricsChanged;
+
     if (scheduled) {
         return;
     }
 
     scheduled = true;
     queueMicrotask(() => {
+        const lyrics = pendingLyrics;
+
         scheduled = false;
+        pendingLyrics = false;
 
         for (const listener of [...listeners]) {
-            try {
-                listener();
-            } catch (error) {
-                console.error('[PulseSync] Native player listener failed', error);
+            if (listeners.has(listener)) {
+                safelyInvoke(() => listener(lyrics));
             }
         }
     });
 }
 
-export function observeNativePlayer(listener: () => void) {
+export function observeNativePlayer(listener: (lyricsChanged: boolean) => void) {
     listeners.add(listener);
 
     return () => {
@@ -59,9 +65,13 @@ export function registerNativePlayerRoot(store: Model, adapter?: NativePlayerAda
 
     current = root;
 
-    const unsubscribe = adapter.subscribe(store, (patch) => {
-        if (patch.path === '/fullscreenPlayer' || patch.path.startsWith('/fullscreenPlayer/')) {
+    const unsubscribe = adapter.subscribe(store, ({ path }) => {
+        if (!path || path === '/fullscreenPlayer') {
             notifyNativePlayerChange();
+        } else if (path.startsWith('/fullscreenPlayer/')) {
+            notifyNativePlayerChange(
+                path === '/fullscreenPlayer/syncLyrics' || path.startsWith('/fullscreenPlayer/syncLyrics/'),
+            );
         }
     });
     let active = true;

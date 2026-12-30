@@ -20,7 +20,8 @@ export function onFullscreenPlayerChange(listener: (snapshot: FullscreenPlayerSn
 
         if (key !== previous) {
             previous = key;
-            listener(snapshot);
+
+            return listener(snapshot);
         }
     });
 }
