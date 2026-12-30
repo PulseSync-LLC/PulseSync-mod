@@ -1,6 +1,7 @@
 import type { Cleanup } from '../contracts';
 
-const SLOT_SELECTOR = '[data-pulsesync-standard-slot]';
+const SLOT_ATTRIBUTE = 'data-pulsesync-standard-slot';
+const SLOT_SELECTOR = `[${SLOT_ATTRIBUTE}]`;
 const ANCHOR_ATTRIBUTE = 'data-pulsesync-native-tooltip';
 const DESCRIPTION_ATTRIBUTE = 'data-pulsesync-tooltip-description';
 const CHANGE_EVENT = 'pulsesync:native-controls-change';
@@ -52,6 +53,64 @@ class NativeTooltipRenderer {
     }
 }
 
+export function collectNativeMutationTargets(records: MutationRecord[], attribute: string, scopeAttribute?: string) {
+    const targets = new Set<Element>();
+    const roots = new Set<Element>();
+    let removed = false;
+
+    for (const record of records) {
+        if (record.type === 'attributes') {
+            const target = record.target as Element;
+
+            targets.add(target);
+
+            if (record.attributeName === scopeAttribute) {
+                roots.add(target);
+                removed = true;
+            }
+
+            continue;
+        }
+
+        for (const node of record.addedNodes) {
+            if (!(node instanceof Element) || node.getRootNode() !== document) {
+                continue;
+            }
+
+            if (node.hasAttribute(attribute)) {
+                targets.add(node);
+            }
+
+            if (node.firstElementChild) {
+                roots.add(node);
+            }
+        }
+
+        if (!removed) {
+            for (const node of record.removedNodes) {
+                if (node instanceof Element) {
+                    removed = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    for (const root of roots) {
+        let parent = root.parentElement;
+
+        while (parent && !roots.has(parent)) {
+            parent = parent.parentElement;
+        }
+
+        if (!parent && root.getRootNode() === document) {
+            root.querySelectorAll(`[${attribute}]`).forEach((target) => targets.add(target));
+        }
+    }
+
+    return { targets, removed };
+}
+
 function isInSlot(element: Element) {
     return Boolean(element.closest(SLOT_SELECTOR));
 }
@@ -73,11 +132,6 @@ function migrateTitle(element: Element) {
     if (!element.hasAttribute('aria-label')) {
         element.setAttribute('aria-label', title);
     }
-}
-
-function migrateTitles(root: Element) {
-    migrateTitle(root);
-    root.querySelectorAll('[title]').forEach(migrateTitle);
 }
 
 function resolveAnchor(target: EventTarget | null) {
@@ -180,36 +234,30 @@ export function enableNativeSlotTooltips(): Cleanup {
     };
     const onViewportChange = () => hide();
 
-    migrateTitles(document.body);
+    document.body.querySelectorAll(`${SLOT_SELECTOR}[title], ${SLOT_SELECTOR} [title]`).forEach(migrateTitle);
 
     const observer = new MutationObserver((records) => {
-        records.forEach((record) => {
-            if (record.type === 'attributes') {
-                const target = record.target as Element;
+        const { targets } = collectNativeMutationTargets(records, 'title', SLOT_ATTRIBUTE);
 
+        for (const target of targets) {
+            if (target.isConnected && target.hasAttribute('title')) {
                 migrateTitle(target);
-
-                if (target === activeAnchor && record.attributeName !== 'title') {
-                    const current = getNativeTooltip();
-
-                    if (!target.hasAttribute(ANCHOR_ATTRIBUTE)) {
-                        hide(target);
-                    } else if (
-                        current &&
-                        (current.title !== target.getAttribute(ANCHOR_ATTRIBUTE)?.trim() ||
-                            current.description !== (target.getAttribute(DESCRIPTION_ATTRIBUTE)?.trim() || undefined))
-                    ) {
-                        show(target, true);
-                    }
-                }
             }
+        }
 
-            record.addedNodes.forEach((node) => {
-                if (node instanceof Element) {
-                    migrateTitles(node);
-                }
-            });
-        });
+        if (activeAnchor && targets.has(activeAnchor)) {
+            const current = getNativeTooltip();
+
+            if (!activeAnchor.hasAttribute(ANCHOR_ATTRIBUTE)) {
+                hide();
+            } else if (
+                current &&
+                (current.title !== activeAnchor.getAttribute(ANCHOR_ATTRIBUTE)?.trim() ||
+                    current.description !== (activeAnchor.getAttribute(DESCRIPTION_ATTRIBUTE)?.trim() || undefined))
+            ) {
+                show(activeAnchor, true);
+            }
+        }
 
         if (activeAnchor && !activeAnchor.isConnected) {
             hide();
@@ -218,7 +266,7 @@ export function enableNativeSlotTooltips(): Cleanup {
 
     observer.observe(document.body, {
         attributes: true,
-        attributeFilter: ['title', ANCHOR_ATTRIBUTE, DESCRIPTION_ATTRIBUTE],
+        attributeFilter: ['title', ANCHOR_ATTRIBUTE, DESCRIPTION_ATTRIBUTE, SLOT_ATTRIBUTE],
         childList: true,
         subtree: true,
     });
