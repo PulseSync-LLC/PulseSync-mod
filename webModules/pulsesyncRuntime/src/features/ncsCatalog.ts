@@ -33,14 +33,24 @@ function normalizeTitle(value: string) {
     );
 }
 
-const tracksByTitle = new Map<string, { track: NcsCatalogTrack; artists: Set<string> }[]>();
+type CatalogEntry = { track: NcsCatalogTrack; artists?: string[] };
 
-for (const track of catalog.tracks) {
-    const title = normalizeTitle(track.title);
-    const entries = tracksByTitle.get(title) ?? [];
+let tracksByTitle: Map<string, CatalogEntry[]> | undefined;
 
-    entries.push({ track, artists: new Set(track.artists.map(normalize)) });
-    tracksByTitle.set(title, entries);
+function candidates(title: string) {
+    if (!tracksByTitle) {
+        tracksByTitle = new Map();
+
+        for (const track of catalog.tracks) {
+            const key = normalizeTitle(track.title);
+            const entries = tracksByTitle.get(key) ?? [];
+
+            entries.push({ track });
+            tracksByTitle.set(key, entries);
+        }
+    }
+
+    return tracksByTitle.get(title);
 }
 
 export function findNcsTrack(track: TrackMetadata | null | undefined): NcsCatalogTrack | null {
@@ -49,27 +59,44 @@ export function findNcsTrack(track: TrackMetadata | null | undefined): NcsCatalo
     }
 
     let title = normalizeTitle(track.title);
-    const version = normalizeTitle(track.version ?? '');
+    const version = typeof track.version === 'string' ? normalizeTitle(track.version) : '';
 
     if (version && !['original', 'original mix', 'ncs release'].includes(version) && !title.endsWith(` ${version}`)) {
         title = `${title} ${version}`;
     }
 
-    const mainArtist = normalize(track.artists[0]?.name ?? '');
+    const main = track.artists[0]?.name;
+    const mainArtist = typeof main === 'string' ? normalize(main) : '';
 
     if (!title || !mainArtist) {
         return null;
     }
 
-    const artists = new Set(track.artists.map((artist) => normalize(artist.name ?? '')));
+    const entries = candidates(title);
 
-    return (
-        tracksByTitle
-            .get(title)
-            ?.find(
-                (entry) => entry.artists.has(mainArtist) && [...entry.artists].every((artist) => artists.has(artist)),
-            )?.track ?? null
-    );
+    if (!entries) {
+        return null;
+    }
+
+    const artists = new Set([mainArtist]);
+
+    for (let index = 1; index < track.artists.length; index++) {
+        const artist = track.artists[index];
+
+        if (typeof artist?.name === 'string') {
+            artists.add(normalize(artist.name));
+        }
+    }
+
+    for (const entry of entries) {
+        const names = (entry.artists ??= entry.track.artists.map(normalize));
+
+        if (names.includes(mainArtist) && names.every((artist) => artists.has(artist))) {
+            return entry.track;
+        }
+    }
+
+    return null;
 }
 
 export function resolveNcsAnimationVariant(track: TrackMetadata | null | undefined): 'vibe' | 'ncs' {
