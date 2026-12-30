@@ -319,6 +319,7 @@ export function setLibraryOverrides(value: unknown, ownerId?: string): number {
 
     notifyLibraryChanges({
         artists: new Set([...(previous?.artists.keys() ?? []), ...next.artists.keys()]),
+        tracks: new Set([...(previous?.tracks.keys() ?? []), ...next.tracks.keys()]),
         albums: new Set([
             ...(previous?.albums.keys() ?? []),
             ...next.albums.keys(),
@@ -339,6 +340,7 @@ export function clearLibraryOverrides(ownerId?: string) {
         invalidateLists();
         notifyLibraryChanges({
             artists: previous!.artists.keys(),
+            tracks: previous!.tracks.keys(),
             albums: [...previous!.albums.keys(), ...previous!.localAlbums.keys()],
         });
     }
@@ -382,6 +384,7 @@ export function removeLibraryOverride(type: 'artist' | 'album', entityId: string
 
     notifyLibraryChanges({
         artists: type === 'artist' ? [entityId] : [],
+        tracks: [...old.tracks.keys()].filter((id) => old.tracks.get(id) !== registrations.get(key)?.tracks.get(id)),
         albums: type === 'album' ? [entityId] : old.artists.get(entityId)!.albums.map((item: Data) => item.entity.id),
     });
 

@@ -5547,6 +5547,9 @@
                         b.p,
                         q.X,
                     )
+                    // for PulseSync: BEGIN track changes to the current artist list
+                    .volatile(() => ({ pulseSyncTrackGeneration: 0 }))
+                    // for PulseSync: END track changes to the current artist list
                     .views((e) => ({
                         getTrackByIndex(t) {
                             if (!e.ids || !e.ids.length) return null;
@@ -5565,17 +5568,27 @@
                             // for PulseSync: BEGIN accept preloaded artist track IDs
                             let { artistId: a, preloadedTrackIds } = t,
                                 { artistsResource: i, modelActionsLogger: r } = (0, y._$)(e);
+                            const generation = e.pulseSyncTrackGeneration;
                             // for PulseSync: END accept preloaded artist track IDs
                             try {
                                 e.loadingState = A.G.PENDING;
                                 // for PulseSync: BEGIN use preloaded artist track IDs before requesting native IDs
-                                let t = preloadedTrackIds ?? (yield i.getArtistTrackIds({ artistId: a })),
-                                    { sonataState: l } = (0, v.M)(e);
+                                let t = preloadedTrackIds ?? (yield i.getArtistTrackIds({ artistId: a }));
+                                if (!(0, y._n)(e) || generation !== e.pulseSyncTrackGeneration) return;
+                                let { sonataState: l } = (0, v.M)(e);
+                                if (preloadedTrackIds) {
+                                    const nextIds = new Set(t);
+                                    for (const id of e.tracks.keys()) if (!nextIds.has(id)) e.tracks.delete(id);
+                                }
                                 // for PulseSync: END use preloaded artist track IDs before requesting native IDs
                                 (l.setUnloadedEntitiesData(t.map((e) => (0, ej.l)(e))),
                                     (e.ids = (0, y.wg)(t)),
                                     e.loadingState !== A.G.IDLE && (e.loadingState = A.G.RESOLVE));
+                                // for PulseSync: BEGIN ignore failures from prior artist lists
+                                if (preloadedTrackIds) e.pulseSyncTrackGeneration++;
                             } catch (t) {
+                                if (!(0, y._n)(e) || generation !== e.pulseSyncTrackGeneration) return;
+                                // for PulseSync: END ignore failures from prior artist lists
                                 (r.error(t),
                                     t instanceof K.GX && (t.statusCode === K.X1.NOT_FOUND || t.statusCode === K.X1.BAD_REQUEST) && (e.errorStatusCode = K.X1.NOT_FOUND),
                                     e.loadingState !== A.G.IDLE && (e.loadingState = A.G.REJECT));
@@ -5584,8 +5597,22 @@
                         getTracks: (0, y.L3)(function* (t) {
                             let { trackIds: a } = t,
                                 { tracksResource: i, modelActionsLogger: r } = (0, y._$)(e);
+                            // for PulseSync: BEGIN capture the artist list before loading track metadata
+                            const generation = e.pulseSyncTrackGeneration,
+                                isCurrent = t.isCurrent;
+                            // for PulseSync: END capture the artist list before loading track metadata
                             try {
                                 let t = yield i.getTracksMeta({ trackIds: a, withProgress: !0 });
+                                // for PulseSync: BEGIN discard obsolete rows and retry visible tracks still missing
+                                if (!(0, y._n)(e) || (isCurrent && !isCurrent())) return;
+                                if (generation !== e.pulseSyncTrackGeneration) {
+                                    if (!e.ids?.length || isCurrent) return;
+                                    const ids = new Set(e.ids),
+                                        missing = a.filter((id) => ids.has(id) && !e.tracks.has(id));
+                                    if (missing.length) yield e.getTracks({ trackIds: missing });
+                                    return;
+                                }
+                                // for PulseSync: END discard obsolete rows and retry visible tracks still missing
                                 e.tracks.merge(t.reduce((e, t) => ((e[t.id] = (0, e5.v)(t)), e), {}));
                             } catch (e) {
                                 r.error(e);
@@ -5593,6 +5620,9 @@
                         }),
                         reset() {
                             let { sonataState: t } = (0, v.M)(e);
+                            // for PulseSync: BEGIN invalidate pending artist track loads on exit
+                            e.pulseSyncTrackGeneration++;
+                            // for PulseSync: END invalidate pending artist track loads on exit
                             (t.resetUnloadedEntitiesData(), (e.loadingState = A.G.IDLE), e.destroyItems([e.tracks, e.ids]));
                         },
                     }));

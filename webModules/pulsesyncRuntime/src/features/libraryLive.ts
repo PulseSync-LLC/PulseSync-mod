@@ -1,12 +1,13 @@
 import { registerNativePlayerRoot, type NativePlayerAdapter } from './nativePlayer';
 
 type Store = Record<string, any>;
-type Changes = { artists: Iterable<string>; albums: Iterable<string> };
+type Changes = { artists: Iterable<string>; albums: Iterable<string>; tracks: Iterable<string> };
 type Root = { store: Store; environment: (store: Store) => Store };
 
 const roots = new Set<Root>();
 const pendingArtists = new Set<string>();
 const pendingAlbums = new Set<string>();
+const pendingTracks = new Set<string>();
 let scheduled = false;
 let running = false;
 let revision = 0;
@@ -39,6 +40,10 @@ export function notifyLibraryChanges(changes: Changes) {
 
     for (const id of changes.albums) {
         pendingAlbums.add(id);
+    }
+
+    for (const id of changes.tracks) {
+        pendingTracks.add(id);
     }
 
     revision++;
@@ -118,11 +123,54 @@ function artistBlocks(landing: Store): Store[] {
         );
 }
 
-async function refreshArtist(root: Root, ids: Set<string>, generation: number, route: string) {
+async function refreshArtistTracks(
+    list: Store,
+    trackIds: string[],
+    changed: Set<string>,
+    stillCurrent: () => boolean,
+    id: string,
+) {
+    await list.getTracksIds({ artistId: id, preloadedTrackIds: trackIds });
+
+    if (!stillCurrent() || !list.isResolved) {
+        return;
+    }
+
+    const loaded = [...changed].filter((trackId) => list.tracks.has(trackId));
+
+    for (let index = 0; index < loaded.length; index += 100) {
+        if (!stillCurrent() || !list.isResolved) {
+            return;
+        }
+
+        await list.getTracks({ trackIds: loaded.slice(index, index + 100), isCurrent: stillCurrent });
+    }
+}
+
+async function refreshArtist(root: Root, ids: Set<string>, tracks: Set<string>, generation: number, route: string) {
     const id = routeId('artist');
     const page = root.store.artist;
 
-    if (!ids.has(id) || String(page?.id) !== id || !page?.meta) {
+    if (!id || String(page?.id) !== id || !page?.meta) {
+        return;
+    }
+
+    const stillCurrent = () =>
+        roots.has(root) && revision === generation && currentRoute() === route && String(page.id) === id;
+    const subpage = window.location.pathname.split('/')[2];
+
+    if (!ids.has(id)) {
+        const list = page.fullTracksListSubpage;
+
+        if (
+            subpage === 'tracks' &&
+            list?.isResolved &&
+            tracks.size &&
+            list.ids?.some((key: string) => tracks.has(key))
+        ) {
+            await refreshArtistTracks(list, [...list.ids], tracks, stillCurrent, id);
+        }
+
         return;
     }
 
@@ -132,8 +180,6 @@ async function refreshArtist(root: Root, ids: Set<string>, generation: number, r
         return;
     }
 
-    const stillCurrent = () =>
-        roots.has(root) && revision === generation && currentRoute() === route && String(page.id) === id;
     const info = await resource.getInfo({ artistId: id });
 
     if (!stillCurrent()) {
@@ -145,8 +191,6 @@ async function refreshArtist(root: Root, ids: Set<string>, generation: number, r
     if (!stillCurrent()) {
         return;
     }
-
-    const subpage = window.location.pathname.split('/')[2];
 
     if (!subpage) {
         for (const block of artistBlocks(page.landing)) {
@@ -165,11 +209,11 @@ async function refreshArtist(root: Root, ids: Set<string>, generation: number, r
 
         const trackIds = await resource.getArtistTrackIds({ artistId: id });
 
-        if (!stillCurrent() || !Array.isArray(trackIds)) {
+        if (!stillCurrent() || !list.isResolved || !Array.isArray(trackIds)) {
             return;
         }
 
-        await list.getTracksIds({ artistId: id, preloadedTrackIds: trackIds });
+        await refreshArtistTracks(list, trackIds, tracks, stillCurrent, id);
     } else if (subpage === 'albums') {
         await refreshArtistAlbums(page.albumsSubpage, resource, id, stillCurrent);
     }
@@ -233,33 +277,26 @@ async function refresh() {
     running = true;
 
     try {
-        while (pendingArtists.size || pendingAlbums.size) {
-            const artists = new Set(pendingArtists);
-            const albums = new Set(pendingAlbums);
-
-            pendingArtists.clear();
-            pendingAlbums.clear();
-
+        while (pendingArtists.size || pendingAlbums.size || pendingTracks.size) {
             const generation = revision;
             const route = currentRoute();
 
             for (const root of roots) {
                 try {
-                    await refreshAlbum(root, albums, generation, route);
-                    await refreshArtist(root, artists, generation, route);
+                    await refreshAlbum(root, pendingAlbums, generation, route);
+
+                    if (revision === generation && roots.has(root) && currentRoute() === route) {
+                        await refreshArtist(root, pendingArtists, pendingTracks, generation, route);
+                    }
                 } catch (error) {
                     console.warn('[PulseSync] Could not refresh library page', error);
                 }
             }
 
-            if (revision !== generation) {
-                for (const id of artists) {
-                    pendingArtists.add(id);
-                }
-
-                for (const id of albums) {
-                    pendingAlbums.add(id);
-                }
+            if (revision === generation) {
+                pendingArtists.clear();
+                pendingAlbums.clear();
+                pendingTracks.clear();
             }
         }
     } finally {
