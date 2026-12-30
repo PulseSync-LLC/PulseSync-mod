@@ -95,7 +95,7 @@ export type PulseSyncApi = PulseSyncClient &
 
 export type RuntimeServices = {
     getLastWasapiOutputState: () => unknown;
-    installStationPlayerProxy: (player: PulseSyncPlayer) => void;
+    installStationPlayerProxy: (player: PulseSyncPlayer | null) => void;
     bindWasapiCrossfadePlayer: (player: PulseSyncPlayer | null) => void;
     syncWasapiCrossfadePolicy: () => void;
     syncWasapiPlayerHold: (state: unknown) => void;
@@ -193,6 +193,7 @@ declare global {
         __pulseSyncYaspNativeAudioSourceConfigHookInstalled?: boolean;
         Ya?: { YaspAudioElement?: Record<string, any> };
         __pulseSyncYandexStationCastEnabled?: boolean;
+        __pulseSyncListeningLockUntil?: number;
         ENABLE_YANDEX_STATION_CAST?: () => boolean;
         pulseSyncYandexStationCast?: Record<string, any>;
         __pulsesyncDesktopListenerRegistered?: boolean;

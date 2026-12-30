@@ -2,7 +2,12 @@ import type { PulseSyncPlayer } from '../contracts';
 import { YANDEX_STATION_CAST_SETTING_KEY } from '../config';
 import { createEntityId, getPlayerInstance } from '../core/values';
 import { setLocalAudioMuted } from '../audio/webAudioGraph';
-import { callOriginalPlayerMethod, originalPlayerMethods, syncLocalPlaybackState } from './playerMethods';
+import {
+    callOriginalPlayerMethod,
+    originalPlayerMethods,
+    syncLocalPlaybackState,
+    wouldPauseOnToggle,
+} from './playerMethods';
 
 const BACK_THRESHOLD_SECONDS = 5;
 const CROSSFADE_EVENT = 'ShouldAutomoveForward';
@@ -27,10 +32,7 @@ type SeekRequest = {
     positionSampledAt: number;
 };
 
-const automaticTrackSync = new WeakMap<
-    PulseSyncPlayer,
-    { lastSentKey: string | null; lastSentReason?: string; unsubscribers: Array<() => void> }
->();
+let automaticTrackSync: { player: PulseSyncPlayer; dispose: () => void } | undefined;
 
 function isCastEnabled() {
     try {
@@ -85,16 +87,39 @@ function getCurrentTrackId(player: PulseSyncPlayer | null) {
     return getPlayableTrackId(getQueuePairEntity(player?.state?.queueState?.currentEntity?.value));
 }
 
-function getNextQueuePair(player: PulseSyncPlayer) {
-    return (
-        player.state?.queueState?.nextEntity?.value ??
-        player.state?.queueState?.entityList?.value?.[getQueueIndex(player) + 1] ??
-        null
-    );
+function getAdjacentEntity(player: PulseSyncPlayer, offset: 1 | -1) {
+    const queue = player.state?.queueState;
+    const adjacent = offset === 1 ? queue?.nextEntity : queue?.prevEntity;
+
+    if (adjacent) {
+        return getQueuePairEntity(adjacent.value);
+    }
+
+    const index = Number(queue?.index?.value ?? 0) + offset;
+    const order = queue?.order?.value;
+
+    return getQueueEntity(player, order ? order[index] : index);
 }
 
-function getQueueIndex(player: PulseSyncPlayer) {
-    return Number(player.state?.queueState?.index?.value ?? 0);
+function getAutomaticEntity(player: PulseSyncPlayer) {
+    const queue = player.state?.queueState;
+    const current = queue?.currentEntity?.value;
+    const repeat = queue?.repeat?.value;
+    const repeating = repeat === 'one' || (repeat === 'context' && queue?.order?.value?.length === 1);
+
+    if (
+        repeating &&
+        current &&
+        current.canBePlayed?.({
+            entityChangeMethod: 'autoMoveForward',
+            index: Number(queue.index?.value ?? 0) + 1,
+            filterParams: queue.filterParams?.value,
+        }) !== false
+    ) {
+        return getQueuePairEntity(current);
+    }
+
+    return getAdjacentEntity(player, 1);
 }
 
 function getProgress(player: PulseSyncPlayer | null) {
@@ -134,10 +159,23 @@ function normalizeVolume(value: unknown) {
     return { percent, normalized: percent / 100 };
 }
 
-function runAfterStationStart(stationStartPromise: Promise<unknown>, callback: () => unknown) {
-    const delayCap = new Promise((resolve) => setTimeout(resolve, LOCAL_TRACK_START_DELAY_CAP_MS));
+async function runAfterStationStart(
+    player: PulseSyncPlayer,
+    stationStartPromise: Promise<unknown>,
+    callback: () => unknown,
+) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const delayCap = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, LOCAL_TRACK_START_DELAY_CAP_MS);
+    });
 
-    return Promise.race([Promise.resolve(stationStartPromise).catch(() => undefined), delayCap]).then(callback);
+    try {
+        await Promise.race([Promise.resolve(stationStartPromise).catch(() => undefined), delayCap]);
+    } finally {
+        clearTimeout(timer);
+    }
+
+    return player === getPlayerInstance() ? callback() : undefined;
 }
 
 function notifyCastChange(detail: Record<string, unknown>) {
@@ -164,6 +202,13 @@ function createBridge() {
         savedClientVolume: undefined,
         suppressVolumeSync: false,
         isActive: () => isCastEnabled() && Boolean(bridge.activeSpeakerId),
+        getRouteId: () => routeId,
+        detachPlayer() {
+            lastSeek = null;
+            delayedSeek = null;
+            trackCommandId++;
+            bridge.stopPlaybackTransitionGuard();
+        },
         startMuteGuard() {
             clearInterval(bridge.muteTimer);
             setLocalAudioMuted(true);
@@ -374,6 +419,7 @@ function createBridge() {
 
             const control = window.musicDesktop?.pulsesync.station.control;
             const commandRouteId = routeId;
+            const commandPlayer = getPlayerInstance();
 
             return (control?.(action, payload, bridge.activeSpeakerId) ?? Promise.resolve({ ok: false }))
                 .then((result) => {
@@ -381,7 +427,7 @@ function createBridge() {
                         return SUPERSEDED;
                     }
 
-                    if (result?.ok && options.syncLocalPlayback !== false) {
+                    if (result?.ok && options.syncLocalPlayback !== false && commandPlayer === getPlayerInstance()) {
                         if (action === 'PLAY') {
                             syncLocalPlaybackState(true);
                         }
@@ -597,6 +643,7 @@ export function ensureYandexStationCastBridge() {
 function wrapPlayerMethod(
     player: PulseSyncPlayer,
     methodName: string,
+    playbackIdIndex: 0 | 1,
     handler: (player: PulseSyncPlayer, args: any[]) => unknown,
 ) {
     if (typeof player[methodName] !== 'function') {
@@ -614,61 +661,77 @@ function wrapPlayerMethod(
     }
 
     originals.set(methodName, player[methodName]);
-    player[methodName] = (...args: any[]) => handler(player, args);
+
+    player[methodName] = (...args: any[]) => {
+        const playbackId = args[playbackIdIndex];
+
+        if (
+            player !== getPlayerInstance() ||
+            (playbackId !== undefined && playbackId !== 'MAIN') ||
+            (methodName !== 'setVolume' &&
+                methodName !== 'setExponentVolume' &&
+                performance.now() < (window.__pulseSyncListeningLockUntil ?? 0)) ||
+            (window.pulseSyncYandexStationCast?.activeSpeakerId &&
+                player.playbackController?.checkPlaybackBlockingStatus?.(playbackId)?.status === 'blocked')
+        ) {
+            return callOriginalPlayerMethod(player, methodName, args);
+        }
+
+        return handler(player, args);
+    };
 }
 
 function installAutomaticTrackSync(player: PulseSyncPlayer) {
-    if (automaticTrackSync.has(player)) {
-        return;
-    }
-
-    const state: { lastSentKey: string | null; lastSentReason?: string; unsubscribers: Array<() => void> } = {
-        lastSentKey: null,
-        unsubscribers: [],
-    };
-
-    automaticTrackSync.set(player, state);
-
-    const syncNext = (reason: string) => {
+    let lastSentKey: string | null = null;
+    const syncNext = () => {
         const bridge = ensureYandexStationCastBridge();
 
-        if (!bridge.isActive()) {
+        if (player !== getPlayerInstance() || !bridge.isActive()) {
             return;
         }
 
         const current = getQueuePairEntity(player.state?.queueState?.currentEntity?.value);
-        const next = getQueuePairEntity(getNextQueuePair(player));
-        const currentParts = getEntityIdParts(current);
-        const nextParts = getEntityIdParts(next);
-        const currentId = currentParts.trackId ? createEntityId(currentParts.trackId, currentParts.albumId) : null;
-        const nextId = nextParts.trackId ? createEntityId(nextParts.trackId, nextParts.albumId) : null;
+        const next = getAutomaticEntity(player);
+        const nextId = getPlayableTrackId(next);
 
         if (!nextId) {
             return;
         }
 
-        const key = `${currentId ?? 'unknown'}->${nextId}`;
+        const key = `${bridge.getRouteId()}:${getPlayableTrackId(current)}->${nextId}`;
 
-        if (state.lastSentKey === key) {
+        if (lastSentKey === key) {
             return;
         }
 
-        state.lastSentKey = key;
-        state.lastSentReason = reason;
+        lastSentKey = next === current ? null : key;
         void bridge.sendTrackFromEntity(next);
         bridge.startMuteGuard();
     };
     const eventUnsubscribe = player.state?.playerState?.event?.onChange?.(
-        (event: string) => event === CROSSFADE_EVENT && syncNext('crossfade-event'),
+        (event: string) => event === CROSSFADE_EVENT && syncNext(),
+        { skipFirstChange: true },
     );
-    const entityUnsubscribe = player.state?.queueState?.currentEntity?.onChange?.(() => (state.lastSentKey = null));
+    const entityUnsubscribe = player.state?.queueState?.currentEntity?.onChange?.(() => (lastSentKey = null));
 
-    [eventUnsubscribe, entityUnsubscribe].forEach(
-        (unsubscribe) => typeof unsubscribe === 'function' && state.unsubscribers.push(unsubscribe),
-    );
+    automaticTrackSync = {
+        player,
+        dispose() {
+            eventUnsubscribe?.();
+            entityUnsubscribe?.();
+            window.pulseSyncYandexStationCast?.detachPlayer?.();
+        },
+    };
 }
 
-export function installYandexStationPlayerProxy(player: PulseSyncPlayer) {
+export function installYandexStationPlayerProxy(player: PulseSyncPlayer | null) {
+    if (automaticTrackSync?.player === player) {
+        return;
+    }
+
+    automaticTrackSync?.dispose();
+    automaticTrackSync = undefined;
+
     if (!player) {
         return;
     }
@@ -679,21 +742,21 @@ export function installYandexStationPlayerProxy(player: PulseSyncPlayer) {
         return;
     }
 
-    wrapPlayerMethod(player, 'togglePause', (current, args) => {
+    wrapPlayerMethod(player, 'togglePause', 0, (current, args) => {
         const bridge = ensureYandexStationCastBridge();
 
         if (bridge.isActive()) {
-            const action = isPlaying(current) ? 'PAUSE' : 'PLAY';
+            const action = wouldPauseOnToggle(current) ? 'PAUSE' : 'PLAY';
 
             bridge.startMuteGuard();
 
             if (action === 'PLAY' && !bridge.initialTrackSent) {
-                return runAfterStationStart(bridge.sendInitialCurrentTrack(), () =>
+                return runAfterStationStart(current, bridge.sendInitialCurrentTrack(), () =>
                     callOriginalPlayerMethod(current, 'togglePause', args),
                 );
             }
 
-            void bridge.sendCommand(action);
+            void bridge.sendCommand(action, {}, { syncLocalPlayback: false });
         }
 
         return callOriginalPlayerMethod(current, 'togglePause', args);
@@ -703,20 +766,25 @@ export function installYandexStationPlayerProxy(player: PulseSyncPlayer) {
         ['moveForward', 1],
         ['moveBackward', -1],
     ] as const) {
-        wrapPlayerMethod(player, method, (current, args) => {
+        wrapPlayerMethod(player, method, 0, (current, args) => {
             const bridge = ensureYandexStationCastBridge();
 
             if (!bridge.isActive()) {
                 return callOriginalPlayerMethod(current, method, args);
             }
 
-            if (method === 'moveBackward' && getProgress(current) > BACK_THRESHOLD_SECONDS) {
+            if (
+                method === 'moveBackward' &&
+                args[1]?.restartCurrentTrack !== false &&
+                getProgress(current) > BACK_THRESHOLD_SECONDS &&
+                !current.playbackController?.getPlayback?.()?.mediaController?.isPendingBurstDebounce
+            ) {
                 bridge.seekFromPlayer(current, 0, false);
 
                 return callOriginalPlayerMethod(current, method, args);
             }
 
-            const entity = getQueueEntity(current, getQueueIndex(current) + offset);
+            const entity = getAdjacentEntity(current, offset);
 
             bridge.startMuteGuard();
 
@@ -730,11 +798,13 @@ export function installYandexStationPlayerProxy(player: PulseSyncPlayer) {
                               : 'Previous queue entity is missing',
                   });
 
-            return runAfterStationStart(stationStartPromise, () => callOriginalPlayerMethod(current, method, args));
+            return runAfterStationStart(current, stationStartPromise, () =>
+                callOriginalPlayerMethod(current, method, args),
+            );
         });
     }
 
-    wrapPlayerMethod(player, 'setProgress', (current, args) => {
+    wrapPlayerMethod(player, 'setProgress', 1, (current, args) => {
         const bridge = ensureYandexStationCastBridge();
 
         bridge.seekFromPlayer(current, Math.max(Number(args[0]) || 0, 0));
@@ -743,7 +813,7 @@ export function installYandexStationPlayerProxy(player: PulseSyncPlayer) {
     });
 
     for (const method of ['setVolume', 'setExponentVolume']) {
-        wrapPlayerMethod(player, method, (current, args) => {
+        wrapPlayerMethod(player, method, 1, (current, args) => {
             const bridge = ensureYandexStationCastBridge();
 
             if (bridge.isActive() && !bridge.suppressVolumeSync) {
@@ -754,7 +824,7 @@ export function installYandexStationPlayerProxy(player: PulseSyncPlayer) {
         });
     }
 
-    wrapPlayerMethod(player, 'setEntityByIndex', (current, args) => {
+    wrapPlayerMethod(player, 'setEntityByIndex', 1, (current, args) => {
         const bridge = ensureYandexStationCastBridge();
 
         if (!bridge.isActive()) {
@@ -763,25 +833,49 @@ export function installYandexStationPlayerProxy(player: PulseSyncPlayer) {
 
         bridge.startMuteGuard();
 
-        return runAfterStationStart(bridge.sendTrackFromEntity(getQueueEntity(current, Number(args[0]))), () =>
+        return runAfterStationStart(current, bridge.sendTrackFromEntity(getQueueEntity(current, Number(args[0]))), () =>
             callOriginalPlayerMethod(current, 'setEntityByIndex', args),
         );
     });
-    wrapPlayerMethod(player, 'playContext', (current, args) => {
-        const result = callOriginalPlayerMethod(current, 'playContext', args);
+
+    let contextRevision = 0;
+
+    wrapPlayerMethod(player, 'playContext', 1, (current, args) => {
         const bridge = ensureYandexStationCastBridge();
+        const revision = ++contextRevision;
 
-        if (bridge.isActive()) {
-            const sync = () => setTimeout(() => void bridge.sendCurrentTrack(), 0);
-
-            if (result && typeof (result as Promise<unknown>).then === 'function') {
-                void Promise.resolve(result).then(sync, sync);
-            } else {
-                sync();
-            }
-
-            bridge.startMuteGuard();
+        if (!bridge.isActive()) {
+            return callOriginalPlayerMethod(current, 'playContext', args);
         }
+
+        const route = bridge.getRouteId();
+        const before = current.state?.queueState?.currentEntity?.value;
+        const playing = wouldPauseOnToggle(current);
+        const result = callOriginalPlayerMethod(current, 'playContext', args);
+
+        bridge.startMuteGuard();
+        void Promise.resolve(result).then(
+            () => {
+                if (
+                    revision !== contextRevision ||
+                    current !== getPlayerInstance() ||
+                    !bridge.isActive() ||
+                    route !== bridge.getRouteId()
+                ) {
+                    return;
+                }
+
+                const nowPlaying = wouldPauseOnToggle(current);
+                const sameEntity = before === current.state?.queueState?.currentEntity?.value;
+
+                if (nowPlaying && (!sameEntity || (!playing && !bridge.initialTrackSent))) {
+                    void bridge.sendCurrentTrack();
+                } else if (sameEntity && playing !== nowPlaying) {
+                    void bridge.sendCommand(nowPlaying ? 'PLAY' : 'PAUSE', {}, { syncLocalPlayback: false });
+                }
+            },
+            () => {},
+        );
 
         return result;
     });

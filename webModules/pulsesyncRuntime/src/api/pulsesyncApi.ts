@@ -453,6 +453,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
             }
 
             currentPlayer = next;
+            services.installStationPlayerProxy(next);
             services.bindWasapiCrossfadePlayer(next);
             updatePlayerBindings(next);
         },
@@ -598,7 +599,6 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
             };
         },
         setPlayerInstance(player: PulseSyncPlayer) {
-            services.installStationPlayerProxy(player);
             api.playerInstance = player;
             services.syncWasapiCrossfadePolicy();
             services.syncWasapiPlayerHold(services.getLastWasapiOutputState());
