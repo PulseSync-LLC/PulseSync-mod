@@ -383,6 +383,7 @@ function applySnapshot(snapshot: WebHostAddonsSnapshot) {
         if (
             !previous ||
             previous.asset.type !== addon.type ||
+            previous.asset.directoryName !== addon.directoryName ||
             previous.asset.css !== addon.css ||
             previous.asset.cssScope !== addon.cssScope ||
             JSON.stringify(previous.asset.type === 'web-addon' ? previous.asset.requirements : undefined) !==

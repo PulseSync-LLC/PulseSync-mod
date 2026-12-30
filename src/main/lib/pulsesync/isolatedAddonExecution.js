@@ -200,6 +200,7 @@ const resolveCanonicalAddon = (snapshot, requestedAddonId) => {
         id: addonId,
         name: typeof addon.name === 'string' && addon.name.trim() ? addon.name : addonId,
         directoryName: typeof addon.directoryName === 'string' && addon.directoryName.trim() ? addon.directoryName : addonId,
+        fingerprint: addon.fingerprint,
         ...(typeof addon.version === 'string' ? { version: addon.version } : {}),
         code,
         allowedUrls: normalizeAllowedUrls(addon.allowedUrls) ?? [],
@@ -354,6 +355,8 @@ class IsolatedAddonExecutionStore {
 
     begin(senderId, addonId) {
         const key = JSON.stringify([senderId, addonId]);
+        const previous = this.activations.get(key);
+        if (previous) this.finish(previous);
         const activation = { key, senderId };
         this.activations.set(key, activation);
         return activation;
@@ -364,15 +367,18 @@ class IsolatedAddonExecutionStore {
     }
 
     finish(activation) {
-        if (this.activations.get(activation.key) === activation) this.activations.delete(activation.key);
+        if (this.activations.get(activation.key) !== activation) return;
+        this.activations.delete(activation.key);
+        if (activation.executionToken) {
+            this.pending.delete(activation.executionToken);
+            clearTimeout(activation.timeout);
+        }
+        activation.release?.();
     }
 
     clearSender(senderId) {
         for (const activation of this.activations.values()) {
             if (activation.senderId === senderId) this.finish(activation);
-        }
-        for (const [token, pending] of this.pending) {
-            if (pending.senderId === senderId) this.pending.delete(token);
         }
     }
 
@@ -381,6 +387,10 @@ class IsolatedAddonExecutionStore {
         this.assertCurrent(value.activation);
         const executionToken = crypto.randomUUID();
         this.pending.set(executionToken, { ...value, expiresAt: this.now() + ISOLATED_EXECUTION_TTL_MS });
+        const { activation } = value;
+        activation.executionToken = executionToken;
+        activation.timeout = setTimeout(() => this.finish(activation), ISOLATED_EXECUTION_TTL_MS);
+        activation.timeout.unref();
         return executionToken;
     }
 
@@ -389,16 +399,16 @@ class IsolatedAddonExecutionStore {
         const pending = typeof executionToken === 'string' ? this.pending.get(executionToken) : undefined;
         if (!pending || pending.senderId !== senderId) throw new Error('PulseSync isolated addon execution token is invalid or expired');
         this.pending.delete(executionToken);
+        clearTimeout(pending.activation.timeout);
+        delete pending.activation.executionToken;
+        delete pending.activation.timeout;
         return pending;
     }
 
     clearExpired() {
         const now = this.now();
-        for (const [token, pending] of this.pending) {
-            if (pending.expiresAt <= now) {
-                this.pending.delete(token);
-                this.finish(pending.activation);
-            }
+        for (const pending of this.pending.values()) {
+            if (pending.expiresAt <= now) this.finish(pending.activation);
         }
     }
 }
