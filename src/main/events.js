@@ -86,7 +86,8 @@ const iconv = require('iconv-lite');
 
 let mainWindow = undefined;
 let isPlayerReady = false;
-let downloadQueue = Promise.resolve();
+const downloadQueue = new Map();
+let processingTrackDownloads = false;
 let isGlobalShortcutsRecordingActive = false;
 let toastOperationNonce = 0;
 let unsubscribePulseSyncValidationConnectionError = null;
@@ -94,6 +95,26 @@ let unsubscribeYaspAudioFormatChanged = null;
 let unsubscribeWasapiExclusiveOutputStateChanged = null;
 const activeTrackDownloadControllers = new Map();
 const addonTrackDownloads = new Map();
+
+async function drainTrackDownloads() {
+    if (processingTrackDownloads) return;
+    processingTrackDownloads = true;
+    try {
+        for (const [nonce, run] of downloadQueue) {
+            downloadQueue.delete(nonce);
+            try {
+                await Promise.resolve().then(run);
+            } catch (error) {
+                eventsLogger.error('Download queue error:', error);
+            } finally {
+                activeTrackDownloadControllers.delete(nonce);
+            }
+        }
+    } finally {
+        processingTrackDownloads = false;
+    }
+}
+
 const BACKGROUND_THROTTLING_KEY = 'modSettings.window.backgroundThrottling';
 const WASAPI_EXCLUSIVE_DEVICE_ID_SETTING_KEY = 'modSettings.nativeAudioOutput.wasapiExclusiveDeviceId';
 const WASAPI_EXCLUSIVE_OUTPUT_ENABLED_SETTING_KEY = 'modSettings.nativeAudioOutput.enableWasapiExclusiveOutput';
@@ -611,8 +632,8 @@ const handleApplicationEvents = (window) => {
         };
 
         const queuedAt = Date.now();
-        downloadQueue = downloadQueue
-            .then(async () => {
+        downloadQueue.set(toastNonce, async () => {
+            try {
                 const startedAt = Date.now();
                 let failed = false;
                 let downloadResult;
@@ -681,17 +702,17 @@ const handleApplicationEvents = (window) => {
                             },
                         });
                     }
-                    activeTrackDownloadControllers.delete(toastNonce);
                     resetProgress(abortController.signal.aborted ? 'Отменено' : undefined);
                     setTimeout(() => {
                         sendBasicToastDismiss(window, toastID, toastNonce);
                     }, 2000);
                 }
-            })
-            .catch((err) => {
-                eventsLogger.error('Download queue error:', err);
+            } catch (err) {
                 publishAddonProgress('failed', addonOperation?.snapshot.progress ?? 0, 'Не удалось запустить загрузку');
-            });
+                throw err;
+            }
+        });
+        void drainTrackDownloads();
         return addonOperation?.snapshot;
     };
     ipcRegistry.on(events_js_1.Events.DOWNLOAD_TRACKS, (_event, ids, dirType, dirName) => startTrackDownload(ids, dirType, dirName));
@@ -706,18 +727,29 @@ const handleApplicationEvents = (window) => {
             throw new Error('Invalid addon download tracks');
         }
         if (addonTrackDownloads.has(operationId)) throw new Error('Download operation already exists');
-        const active = [...addonTrackDownloads.values()].filter((operation) => activeTrackDownloadControllers.has(operation.nonce));
+        const active = [...addonTrackDownloads.values()].filter((operation) => operation.publish);
         if (active.length >= 16 || active.filter((operation) => operation.ownerId === ownerId).length >= 4) throw new Error('Too many active addon downloads');
         return startTrackDownload([...new Set(ids)], undefined, undefined, { ownerId, operationId });
     });
+    const cancelTrackDownload = (toastID, nonce, operation, reason) => {
+        const controller = activeTrackDownloadControllers.get(nonce);
+        if (!controller || controller.signal.aborted) return false;
+        const queued = downloadQueue.delete(nonce);
+        activeTrackDownloadControllers.delete(nonce);
+        controller.abort(new Error(reason));
+        operation?.publish?.('cancelled', operation.snapshot.progress);
+        if (queued) {
+            sendBasicToastDismiss(window, toastID, nonce);
+        } else {
+            sendProgressBarChange(window, toastID, -1, 'Отменено', nonce);
+            window.setProgressBar(-1);
+        }
+        return true;
+    };
     ipcRegistry.handle(events_js_1.Events.ADDON_DOWNLOAD_CANCEL, (_event, request) => {
         const operation = addonTrackDownloads.get(request?.operationId);
         if (!operation?.publish || operation.ownerId !== request?.ownerId || operation.windowId !== window.webContents.id) return false;
-        const controller = activeTrackDownloadControllers.get(operation.nonce);
-        if (!controller || controller.signal.aborted) return false;
-        controller.abort(new Error('Addon track download cancelled'));
-        operation.publish('cancelled', operation.snapshot.progress);
-        return true;
+        return cancelTrackDownload(`addonTrackDownload|${operation.snapshot.id}`, operation.nonce, operation, 'Addon track download cancelled');
     });
 
     ipcRegistry.on(events_js_1.Events.DOWNLOAD_TRACKS_CANCEL, (event, payload = {}) => {
@@ -731,12 +763,8 @@ const handleApplicationEvents = (window) => {
         }
 
         eventsLogger.info('Canceling multiple track download:', toastID);
-        abortController.abort(new Error('Multiple track download canceled by user'));
         const addonOperation = [...addonTrackDownloads.values()].find((operation) => operation.nonce === operationNonce);
-        addonOperation?.publish?.('cancelled', addonOperation.snapshot.progress);
-        sendProgressBarChange(window, toastID, -1, 'Отменено', operationNonce);
-        window.setProgressBar(-1);
-        activeTrackDownloadControllers.delete(operationNonce);
+        cancelTrackDownload(toastID, operationNonce, addonOperation, 'Multiple track download canceled by user');
     });
 
     electron_1.app.on('will-quit', () => {
@@ -746,6 +774,7 @@ const handleApplicationEvents = (window) => {
                 abortController.abort(new Error('Application is closing'));
             }
         });
+        downloadQueue.clear();
         activeTrackDownloadControllers.clear();
         trackDownloader.abortActiveDownloads(new Error('Application is closing'));
         ugcLoudness.dispose();
