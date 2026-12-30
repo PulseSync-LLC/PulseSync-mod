@@ -1367,20 +1367,37 @@
                 }
                 onTrackDownloadFinished(t, e) {
                     let [r, a] = (0, ti.d)(t);
-                    // for PulseSync: BEGIN track pending catalog writes before notifying offline subscribers
+                    // for PulseSync: BEGIN finish the current offline download only after file and catalog writes
                     if (!r) return;
-                    const writes = (this.store.tracks.pulseSyncCatalogWrites ??= new Set());
-                    const write = this.usersTracksManager.put({ uid: this.userConfig.uid, downloadSource: e, trackId: r, albumId: a });
-                    writes.add(write);
-                    void write.then(
-                        () => writes.delete(write),
-                        (error) => {
+                    const tracks = this.store.tracks,
+                        state = tracks.state[r],
+                        uid = this.userConfig.uid;
+                    if (state?.loadingState !== o.DOWNLOADING) return;
+                    const current = () => tracks.state[r] === state && this.userConfig.uid === uid;
+                    const finish = async () => {
+                        const media = this.pulseSyncMediaWrites?.get(state);
+                        if (!media) throw Error('Offline media file was not written');
+                        await media;
+                        if (!current()) return;
+                        const writes = (tracks.pulseSyncCatalogWrites ??= new Set());
+                        const write = this.usersTracksManager.put({ uid, downloadSource: e, trackId: r, albumId: a }).then(async () => {
+                            if (current()) this.changeState(r, { loadingState: o.DOWNLOADED });
+                            else if (this.userConfig.uid === uid && tracks.state[r]?.loadingState === o.IDLE) await this.usersTracksManager.delete(r);
+                        });
+                        writes.add(write);
+                        try {
+                            await write;
+                        } finally {
                             writes.delete(write);
-                            void this.hooks.afterError.promise(error).catch(() => console.warn('[PulseSync] Local track catalog write failed'));
-                        },
-                    );
-                    this.changeState(r, { loadingState: o.DOWNLOADED });
-                    // for PulseSync: END track pending catalog writes before notifying offline subscribers
+                        }
+                    };
+                    void finish()
+                        .catch((error) => {
+                            if (current()) this.changeState(r, { loadingState: o.DOWNLOAD_FAILED });
+                            return this.hooks.afterError.promise(error);
+                        })
+                        .catch(() => console.warn('[PulseSync] Local track storage failed'));
+                    // for PulseSync: END finish the current offline download only after file and catalog writes
                 }
                 onTrackDownloadStopped(t) {
                     let [e] = (0, ti.d)(t);
@@ -1406,14 +1423,12 @@
                         this.changeState(a, { loadingState: o.DOWNLOADING, progress: e });
                 }
                 onMediaFileReceived(t, e) {
-                    var r, a;
+                    // for PulseSync: BEGIN bind the media write to the final progress state
                     let [i] = (0, ti.d)(t);
-                    if (!i || (null == (r = this.store.tracks.state[i]) ? void 0 : r.loadingState) === o.IDLE) return;
-                    let n = tb(i);
-                    null == (a = this.fileStorage) ||
-                        a.writeFile(n, e).catch(() => {
-                            (this.hooks.afterError.promise(Error('Error in tracks manager')), this.stopDownload(t), this.onTrackDownloadFailed(t));
-                        });
+                    const state = i && this.store.tracks.state[i];
+                    if (state?.loadingState !== o.DOWNLOADING || !this.fileStorage) return;
+                    (this.pulseSyncMediaWrites ??= new WeakMap()).set(state, this.fileStorage.writeFile(tb(i), e));
+                    // for PulseSync: END bind the media write to the final progress state
                 }
                 changeState(t, e) {
                     this.store.tracks.setEntityState(t, e);
