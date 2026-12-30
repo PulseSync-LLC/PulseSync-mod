@@ -1,7 +1,6 @@
 import { installListeningRuntime } from './features/listening';
 import type { RuntimeServices } from './contracts';
 import { ensurePulseSyncApi } from './api/pulsesyncApi';
-import { requestInitialAddonSettingsSnapshot } from './api/addonSettingsBridge';
 import {
     getLastWasapiOutputState,
     bindWasapiCrossfadePlayer,
@@ -43,7 +42,6 @@ export function bootstrapPulseSyncRuntime() {
     installListeningRuntime();
     window.__pulsesyncBridgeInitialized = true;
     document.dispatchEvent(new Event('pulsesync:runtime-ready'));
-    void requestInitialAddonSettingsSnapshot(ensureApi);
     console.info('[PulseSync Runtime] ready', { apiVersion: 1 });
 
     return true;

@@ -330,19 +330,26 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
 
                     listeners.add(listener);
 
-                    if (Object.prototype.hasOwnProperty.call(currentApi._addonSettings, key)) {
-                        listener(cloneValue(currentApi._addonSettings[key] ?? {}));
-                    }
+                    const unsubscribe = () => {
+                        listeners.delete(listener);
 
-                    return () => {
-                        const currentListeners = window.pulsesyncApi?._addonSettingsListeners.get(key);
-
-                        currentListeners?.delete(listener);
-
-                        if (!currentListeners?.size) {
-                            window.pulsesyncApi?._addonSettingsListeners.delete(key);
+                        if (!listeners.size && currentApi._addonSettingsListeners.get(key) === listeners) {
+                            currentApi._addonSettingsListeners.delete(key);
                         }
                     };
+
+                    if (Object.hasOwn(currentApi._addonSettings, key)) {
+                        try {
+                            void Promise.resolve(listener(cloneValue(currentApi._addonSettings[key]))).catch((error) =>
+                                console.error('[PulseSync] Addon settings listener failed:', key, error),
+                            );
+                        } catch (error) {
+                            unsubscribe();
+                            throw error;
+                        }
+                    }
+
+                    return unsubscribe;
                 },
             };
         },
@@ -448,7 +455,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         client: Object.freeze(client),
         playerInstance: null,
         _pendingCalls: [],
-        _addonSettings: {},
+        _addonSettings: Object.create(null),
         _addonSettingsListeners: new Map(),
         _modSettingsListeners: new Map(),
         _waitForPlayer: callWithPlayer,

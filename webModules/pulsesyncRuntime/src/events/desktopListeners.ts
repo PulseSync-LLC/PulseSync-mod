@@ -5,7 +5,11 @@ import {
     WASAPI_PRELOAD_SETTING_KEY,
     YANDEX_STATION_CAST_SETTING_KEY,
 } from '../config';
-import { applyAddonSettingsSnapshot, applyAddonSettingsUpdate } from '../api/addonSettingsBridge';
+import {
+    applyAddonSettingsSnapshot,
+    applyAddonSettingsUpdate,
+    requestInitialAddonSettingsSnapshot,
+} from '../api/addonSettingsBridge';
 import { applyWasapiOutputState, syncWasapiCrossfadePolicy } from '../audio/wasapi';
 import { refreshYaspTapMode } from '../audio/yasp';
 import { syncLocalAudioGainMute } from '../audio/webAudioGraph';
@@ -63,6 +67,7 @@ export function registerDesktopListeners(ensureApi: () => PulseSyncApi) {
             applyAddonSettingsUpdate(payload.addon, payload.settings);
         }
     });
+    void requestInitialAddonSettingsSnapshot(ensureApi);
     desktop.audio.onWasapiStateChanged((state) => applyWasapiOutputState(state));
     desktop.settings.onChange((key: string, value: unknown) => {
         const listeners = ensureApi()._modSettingsListeners.get(key);

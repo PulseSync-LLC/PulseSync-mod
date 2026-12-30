@@ -1666,10 +1666,11 @@ const registerGlobalApplicationEvents = () => {
     ipcRegistry.handle(events_js_1.Events.PULSESYNC_SETTINGS_SNAPSHOT, () => {
         try {
             const mgr = pulseSyncManager_js_1 || (mainWindow ? (0, getPulseSyncManager)(mainWindow) : null);
-            return mgr?.getAddonSettingsSnapshot?.() ?? {};
+            if (!mgr) throw new Error('PulseSync manager is unavailable');
+            return mgr.getAddonSettingsSnapshot();
         } catch (err) {
             eventsLogger.error('PULSESYNC_SETTINGS_SNAPSHOT handler failed:', err);
-            return {};
+            throw err;
         }
     });
 
