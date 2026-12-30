@@ -441,65 +441,97 @@ export class IsolatedAddonRuntime {
         }
 
         const message = parseEventDetail<{ event?: unknown; active?: unknown }>(event)
+        const key = message?.event
 
-        if (isPublicModSetting(message?.event)) {
-            const key = message.event
+        if (typeof key !== 'string' || typeof message?.active !== 'boolean') {
+            return
+        }
 
-            this.subscriptionCleanups.get(key)?.()
-            this.subscriptionCleanups.delete(key)
+        const current = this.subscriptionCleanups.get(key)
 
-            if (
-                message.active === true &&
-                this.subscriptionCleanups.size <
-                    MAX_MOD_SETTING_SUBSCRIPTIONS + Object.keys(ISOLATED_SUBSCRIPTIONS).length
-            ) {
-                const cleanup = subscribeAddonModSetting(
-                    key,
-                    value => this.dispatch('event', { type: key, value }),
-                    this.resourceLifetime.signal,
-                )
-
-                this.subscriptionCleanups.set(key, cleanup)
+        if (current) {
+            if (!message.active) {
+                this.subscriptionCleanups.delete(key)
+                this.runCleanup(`${key} subscription`, current)
             }
 
             return
         }
 
-        if (typeof message?.event !== 'string' || !Object.hasOwn(ISOLATED_SUBSCRIPTIONS, message.event)) {
+        if (!message.active) {
             return
         }
 
-        const eventName = message.event as keyof typeof ISOLATED_SUBSCRIPTIONS
-        const subscription = ISOLATED_SUBSCRIPTIONS[eventName]
+        if (isPublicModSetting(key)) {
+            const count = [...this.subscriptionCleanups.keys()].filter(name => name.startsWith('modSettings.')).length
+
+            if (count < MAX_MOD_SETTING_SUBSCRIPTIONS) {
+                this.subscribe(key, () =>
+                    subscribeAddonModSetting(
+                        key,
+                        value => this.dispatch('event', { type: key, value }),
+                        this.resourceLifetime.signal,
+                    ),
+                )
+            }
+
+            return
+        }
+
+        if (!Object.hasOwn(ISOLATED_SUBSCRIPTIONS, key)) {
+            return
+        }
+
+        const subscription = ISOLATED_SUBSCRIPTIONS[key as keyof typeof ISOLATED_SUBSCRIPTIONS]
         const api = getPulseSyncApi()
-
-        this.subscriptionCleanups.get(eventName)?.()
-        this.subscriptionCleanups.delete(eventName)
-
-        if (message.active !== true) {
-            return
-        }
-
         const subscribe = api?.[subscription.methodName]
 
         if (typeof subscribe !== 'function') {
             return
         }
 
-        const cleanup = Reflect.apply(subscribe, api, [
-            (value: unknown) =>
-                this.dispatch('event', {
-                    type: subscription.eventType,
-                    value:
-                        eventName === 'native-lyrics'
-                            ? copyResourceData(value, 4 * 1024 * 1024)
-                            : toTransportValue(value),
-                }),
-            ...(eventName === 'downloads' ? [this.addon.id] : []),
-        ])
+        this.subscribe(key, () =>
+            Reflect.apply(subscribe, api, [
+                (value: unknown) =>
+                    this.dispatch('event', {
+                        type: subscription.eventType,
+                        value:
+                            key === 'native-lyrics'
+                                ? copyResourceData(value, 4 * 1024 * 1024)
+                                : toTransportValue(value),
+                    }),
+                ...(key === 'downloads' ? [this.addon.id] : []),
+            ]),
+        )
+    }
 
-        if (typeof cleanup === 'function') {
-            this.subscriptionCleanups.set(eventName, cleanup as () => void)
+    private subscribe(key: string, register: () => unknown) {
+        let cleanup: (() => void) | undefined
+        const release = () => cleanup?.()
+
+        this.subscriptionCleanups.set(key, release)
+
+        try {
+            const result = register()
+
+            if (typeof result === 'function') {
+                cleanup = result as () => void
+
+                if (this.subscriptionCleanups.get(key) !== release) {
+                    this.runCleanup(`${key} subscription`, cleanup)
+                }
+            }
+        } catch (error) {
+            if (this.subscriptionCleanups.get(key) === release) {
+                this.subscriptionCleanups.delete(key)
+            }
+
+            this.diagnostics.record({
+                operation: `subscriptions.${key}`,
+                stage: 'host',
+                status: 'failed',
+                error: describeDiagnosticError(error, { operation: `subscriptions.${key}`, stage: 'host' }),
+            })
         }
     }
 

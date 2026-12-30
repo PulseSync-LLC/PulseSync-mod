@@ -1,10 +1,12 @@
-import type { PulseSyncResourcesApi, PulseSyncApi } from '../contracts'
+import type { PulseSyncAddonApi, PulseSyncResourcesApi, PulseSyncApi } from '../contracts'
 
 export function createAddonResourceHooks(
     getApi: () => PulseSyncApi | undefined,
     ownerId: string,
-    lifetime: AbortSignal,
+    lifecycle: Pick<PulseSyncAddonApi, 'signal' | 'onCleanup'>,
 ): PulseSyncResourcesApi {
+    const lifetime = lifecycle.signal
+
     async function readLyrics(
         method: 'getNativeLyrics' | 'getNativeLyricsWithMetadata',
         trackId: string,
@@ -46,20 +48,8 @@ export function createAddonResourceHooks(
             }
 
             const unregister = Reflect.apply(register, api, [target, hooks, ownerId]) as () => void
-            let active = true
-            const cleanup = () => {
-                if (!active) {
-                    return
-                }
 
-                active = false
-                lifetime.removeEventListener('abort', cleanup)
-                unregister()
-            }
-
-            lifetime.addEventListener('abort', cleanup, { once: true })
-
-            return cleanup
+            return lifecycle.onCleanup(unregister)
         },
     } satisfies PulseSyncResourcesApi)
 }

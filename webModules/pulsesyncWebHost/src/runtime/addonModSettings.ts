@@ -57,7 +57,11 @@ export function subscribeAddonModSetting(
         unsubscribe()
     }
 
-    signal.addEventListener('abort', cleanup, { once: true })
+    if (signal.aborted) {
+        cleanup()
+    } else {
+        signal.addEventListener('abort', cleanup, { once: true })
+    }
 
     return cleanup
 }

@@ -73,12 +73,12 @@ export function createAddonApi(
     return Object.freeze({
         addonId: identity.id,
         addon: identity,
-        resources: createAddonResourceHooks(getPulseSyncApi, identity.id, lifetime),
+        resources: createAddonResourceHooks(getPulseSyncApi, identity.id, lifecycle),
         client,
         pulsesyncApi: client,
         ...namespaces,
         ...lifecycle,
-        settings: createAddonSettingsStore(identity.id, getPulseSyncApi, lifetime),
+        settings: createAddonSettingsStore(identity.id, getPulseSyncApi, lifecycle),
         modSettings: Object.freeze({
             get: async (key: string) => {
                 lifetime.throwIfAborted()

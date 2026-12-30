@@ -96,7 +96,7 @@ export async function setAddonSetting(
 export function createAddonSettingsStore(
     addonId: string,
     getApi: () => PulseSyncApi | undefined,
-    lifetime: AbortSignal,
+    lifecycle: Pick<PulseSyncAddonApi, 'signal' | 'onCleanup'>,
 ): PulseSyncAddonSettingsStore {
     const getStore = () => {
         const api = getApi()
@@ -111,11 +111,13 @@ export function createAddonSettingsStore(
 
     return Object.freeze({
         getCurrent: () => getStore().getCurrent(),
-        set: (key: string, value: string | number | boolean) => setAddonSetting(addonId, key, value, lifetime),
+        set: (key: string, value: string | number | boolean) => setAddonSetting(addonId, key, value, lifecycle.signal),
         onChange(listener: (value: Record<string, unknown>) => void): Cleanup {
+            lifecycle.signal.throwIfAborted()
+
             const cleanup = getStore().onChange(listener)
 
-            return typeof cleanup === 'function' ? cleanup : () => {}
+            return typeof cleanup === 'function' ? lifecycle.onCleanup(cleanup) : () => {}
         },
     })
 }
