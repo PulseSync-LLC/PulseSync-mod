@@ -5,9 +5,7 @@ import * as jsxRuntime from 'react/jsx-runtime'
 import { WEB_HOST_API_VERSION } from '../constants'
 import type { Cleanup, PulseSyncAddonDefinition, PulseSyncAddonFactory, PulseSyncWebHostApi } from '../contracts'
 import { clearAddonModalSessions } from '../runtime/addonModals'
-import { createAddonLifecycle, runAddonCleanup } from '../runtime/addonLifecycle'
-import { createAddonAssets, createAddonNamespaces } from '../runtime/addonResources'
-import { createAddonNet } from '../runtime/addonNet'
+import { runAddonCleanup } from '../runtime/addonLifecycle'
 import { IsolatedAddonHost } from './IsolatedAddonHost'
 import { IsolatedBridge } from './IsolatedBridge'
 import { IsolatedTargetRegistry } from './IsolatedTargetRegistry'
@@ -266,17 +264,7 @@ export class IsolatedWebHostRuntime {
 
         const generation = ++this.definitionGeneration
         const signal = AbortSignal.any([activation.signal, this.bridge.addonApi.signal])
-        const lifecycle = createAddonLifecycle(signal)
-        const client = this.bridge.createActivationClient(lifecycle)
-        const api = Object.freeze({
-            ...this.bridge.addonApi,
-            client,
-            pulsesyncApi: client,
-            ...this.bridge.diagnostics.instrument(lifecycle, 'lifecycle', 'lifecycle'),
-            ...createAddonNamespaces(client, undefined, signal, this.bridge.diagnostics),
-            assets: this.bridge.diagnostics.instrument(createAddonAssets(addonId, signal), 'assets'),
-            net: this.bridge.diagnostics.instrument(createAddonNet(signal), 'net'),
-        })
+        const api = this.bridge.createActivationApi(signal)
 
         this.activationApi = api
 
@@ -287,14 +275,16 @@ export class IsolatedWebHostRuntime {
                 generation,
             })
         } catch (error) {
-            activation.abort()
-            clearAddonModalSessions(api.modals)
-            this.activation = undefined
-            this.activationApi = undefined
+            if (this.activation === activation) {
+                this.unregisterCurrentAddon()
+            }
+
             throw error
         }
 
-        this.bridge.reportRegistered()
+        if (!signal.aborted) {
+            this.bridge.reportRegistered()
+        }
 
         const complete = (result: void | Cleanup) => {
             if (this.disposed || signal.aborted || generation !== this.definitionGeneration) {
