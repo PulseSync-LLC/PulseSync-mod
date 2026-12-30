@@ -1367,9 +1367,20 @@
                 }
                 onTrackDownloadFinished(t, e) {
                     let [r, a] = (0, ti.d)(t);
-                    r &&
-                        (this.usersTracksManager.put({ uid: this.userConfig.uid, downloadSource: e, trackId: r, albumId: a }),
-                        this.changeState(r, { loadingState: o.DOWNLOADED }));
+                    // for PulseSync: BEGIN track pending catalog writes before notifying offline subscribers
+                    if (!r) return;
+                    const writes = (this.store.tracks.pulseSyncCatalogWrites ??= new Set());
+                    const write = this.usersTracksManager.put({ uid: this.userConfig.uid, downloadSource: e, trackId: r, albumId: a });
+                    writes.add(write);
+                    void write.then(
+                        () => writes.delete(write),
+                        (error) => {
+                            writes.delete(write);
+                            void this.hooks.afterError.promise(error).catch(() => console.warn('[PulseSync] Local track catalog write failed'));
+                        },
+                    );
+                    this.changeState(r, { loadingState: o.DOWNLOADED });
+                    // for PulseSync: END track pending catalog writes before notifying offline subscribers
                 }
                 onTrackDownloadStopped(t) {
                     let [e] = (0, ti.d)(t);

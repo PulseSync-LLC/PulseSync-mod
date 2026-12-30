@@ -5152,7 +5152,11 @@
                                 p.isAuthorized && p.account.data.uid
                                     ? {
                                           source: {
-                                              list: () => controller.getTracks(),
+                                              list: async () => {
+                                                  const writes = tracks.pulseSyncCatalogWrites;
+                                                  if (writes?.size) await Promise.allSettled(writes);
+                                                  return controller.getTracks();
+                                              },
                                               subscribe: (listener) => {
                                                   const changed = ({ state }) => {
                                                       if (['DOWNLOADED', 'IDLE', 'DOWNLOAD_FAILED'].includes(state?.loadingState)) listener();

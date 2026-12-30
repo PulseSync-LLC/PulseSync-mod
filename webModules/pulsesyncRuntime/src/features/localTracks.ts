@@ -24,13 +24,18 @@ function changed() {
     queueMicrotask(() => {
         scheduled = false;
 
-        const change = { available: Boolean(source), revision };
+        const change = Object.freeze({ available: Boolean(source), revision });
+        const reportError = (error: unknown) => console.error('[PulseSync] Local tracks listener failed', error);
 
         for (const listener of [...listeners]) {
+            if (!listeners.has(listener)) {
+                continue;
+            }
+
             try {
-                listener(change);
+                void Promise.resolve(listener(change)).catch(reportError);
             } catch (error) {
-                console.error('[PulseSync] Local tracks listener failed', error);
+                reportError(error);
             }
         }
     });
@@ -38,17 +43,19 @@ function changed() {
 
 export function registerNativeLocalTracks(next: NativeLocalTracksSource) {
     disposeSource?.();
-    source = next;
 
-    const unsubscribe = next.subscribe(changed);
     let active = true;
+    const unsubscribe = next.subscribe(() => {
+        if (active) {
+            changed();
+        }
+    });
     const dispose = () => {
         if (!active) {
             return;
         }
 
         active = false;
-        unsubscribe();
 
         if (source === next) {
             source = undefined;
@@ -59,8 +66,10 @@ export function registerNativeLocalTracks(next: NativeLocalTracksSource) {
         }
 
         changed();
+        unsubscribe();
     };
 
+    source = next;
     disposeSource = dispose;
     changed();
 
@@ -91,11 +100,14 @@ function normalizeTrack(value: unknown): LocalTrack | null {
         playbackId: id,
         title: text(meta.title),
         version: text(meta.version) || null,
-        artists: Array.from(meta.artists ?? [], (artist: any) => ({
+        artists: Array.from(Array.isArray(meta.artists) ? meta.artists.filter(Boolean) : [], (artist: any) => ({
             id: artist.id == null ? null : String(artist.id),
             name: text(artist.name),
         })),
-        albums: Array.from(meta.albums ?? [], (album: any) => ({ id: String(album.id), title: text(album.title) })),
+        albums: Array.from(
+            Array.isArray(meta.albums) ? meta.albums.filter((album: any) => album?.id != null) : [],
+            (album: any) => ({ id: String(album.id), title: text(album.title) }),
+        ),
         durationMs: typeof meta.durationMs === 'number' && Number.isFinite(meta.durationMs) ? meta.durationMs : null,
         coverUri: text(meta.coverUri) || null,
         trackSource: text(meta.trackSource) || null,
@@ -160,9 +172,11 @@ export async function listLocalTracks(options: { offset?: number; limit?: number
 }
 
 export function onLocalTracksChange(listener: (change: LocalTracksChange) => void) {
-    listeners.add(listener);
+    const callback = (change: LocalTracksChange) => listener(change);
+
+    listeners.add(callback);
 
     return () => {
-        listeners.delete(listener);
+        listeners.delete(callback);
     };
 }
