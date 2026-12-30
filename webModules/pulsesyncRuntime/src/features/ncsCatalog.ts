@@ -1,6 +1,6 @@
 import catalog from '../data/ncsCatalog.json';
 import { getPlayerInstance } from '../core/values';
-import { subscribePlayer } from './player';
+import { subscribePlayer } from './addonCapabilities';
 
 const ANIMATION_VARIANT_KEY = 'modSettings.vibeAnimationEnhancement.animationVariant';
 let animationVariant: unknown;

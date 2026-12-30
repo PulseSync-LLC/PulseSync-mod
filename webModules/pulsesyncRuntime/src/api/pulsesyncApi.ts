@@ -49,13 +49,7 @@ import { notifySubscriptionListeners, type SubscriptionListener } from '../../..
 import type { PulseSyncToastOptions } from '@pulsesync/yamusic-types';
 import type { AddonSettings, PulseSyncApi, PulseSyncClient, PulseSyncPlayer, RuntimeServices } from '../contracts';
 import { clamp, cloneValue, createEntityId, getPlayerInstance, normalizeAddonId } from '../core/values';
-import {
-    callWithPlayer,
-    flushPlayerCalls,
-    subscribePlayer,
-    tryStoreMethod,
-    updatePlayerBindings,
-} from '../features/player';
+import { callWithPlayer, flushPlayerCalls, tryStoreMethod } from '../features/player';
 import { enableNativeSlotTooltips } from '../features/nativeUi';
 import { injectNativeSlotItems } from '../features/nativeSlots';
 import { createNativeControlsRenderer } from '../features/nativeControls';
@@ -89,6 +83,8 @@ import {
     removeTrackReplacement,
     setTrackReplacement,
     setTrackReplacements,
+    subscribePlayer,
+    updatePlayerBindings,
 } from '../features/addonCapabilities';
 
 function getCurrentEntity() {

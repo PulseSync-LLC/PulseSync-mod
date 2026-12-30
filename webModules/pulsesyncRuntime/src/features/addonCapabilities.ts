@@ -8,7 +8,7 @@ import type {
     PulseSyncTrackMeta,
 } from '@pulsesync/yamusic-types';
 import { cloneValue, getPlayerInstance } from '../core/values';
-import { subscribePlayer } from './player';
+import type { Cleanup, PulseSyncPlayer } from '../contracts';
 
 type PageEntityType = 'album' | 'playlist' | 'artist';
 
@@ -92,31 +92,46 @@ export function getQueueSnapshot(): PulseSyncQueueSnapshot & { readonly offset: 
     const entities = queue?.entityList?.value ?? [];
     const order = queue?.order?.value;
     const current = queue?.index?.value;
-    const tracks: PulseSyncTrackMeta[] = [];
-    let selected: number | null = null;
-
-    for (let index = 0; index < (order?.length ?? entities.length); index++) {
+    const length = order?.length ?? entities.length;
+    const metaAt = (index: number) => {
         const entity = entities[order ? order[index] : index]?.entity;
         const meta = entity?.entityData?.meta ?? entity?.data?.meta;
 
-        if (!meta || typeof meta !== 'object') {
+        return meta && typeof meta === 'object' ? meta : null;
+    };
+    const tracks: PulseSyncTrackMeta[] = [];
+    let total = 0;
+    let selected: number | null = null;
+    let windowEnd =
+        Number.isInteger(current) && current >= 0 && current < length && metaAt(current) ? Infinity : QUEUE_WINDOW_SIZE;
+
+    for (let index = 0; index < length; index++) {
+        const meta = metaAt(index);
+
+        if (!meta) {
             continue;
         }
 
         if (index === current) {
-            selected = tracks.length;
+            selected = total;
+            windowEnd = Math.max(QUEUE_WINDOW_SIZE, selected + QUEUE_WINDOW_SIZE / 2);
         }
 
-        tracks.push(meta);
+        // Keep only the last window up to the selected track plus half a window.
+        if (total < windowEnd) {
+            tracks[total % QUEUE_WINDOW_SIZE] = meta;
+        }
+
+        total++;
     }
 
     // offset counts playable entries with metadata. currentIndex is local to this window.
-    const offset = Math.max(0, Math.min((selected ?? 0) - QUEUE_WINDOW_SIZE / 2, tracks.length - QUEUE_WINDOW_SIZE));
-    const items = tracks.slice(offset, offset + QUEUE_WINDOW_SIZE).map((item) => cloneValue(item));
+    const offset = Math.max(0, Math.min(windowEnd, total) - QUEUE_WINDOW_SIZE);
+    const items = tracks.map((_, index) => cloneValue(tracks[(offset + index) % QUEUE_WINDOW_SIZE]));
 
     return Object.freeze({
         offset,
-        total: tracks.length,
+        total,
         currentIndex: selected === null ? null : selected - offset,
         items: Object.freeze(items),
     });
@@ -129,6 +144,98 @@ export function getRouteSnapshot(): PulseSyncRouteSnapshot {
         search: window.location.search,
         hash: window.location.hash,
     });
+}
+
+type PlayerBinding = (player: PulseSyncPlayer | null) => void;
+type Observable = { onChange?: (callback: () => void, options: { skipFirstChange: boolean }) => unknown };
+
+const bindings = new Set<PlayerBinding>();
+
+function reportPlayerError(error: unknown) {
+    console.error('[PulseSync] Player callback failed', error);
+}
+
+function invoke(callback: () => unknown) {
+    const result = callback();
+
+    if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        void Promise.resolve(result).catch(reportPlayerError);
+    }
+}
+
+function safelyInvoke(callback: () => unknown) {
+    try {
+        invoke(callback);
+    } catch (error) {
+        reportPlayerError(error);
+    }
+}
+
+export function updatePlayerBindings(player: PulseSyncPlayer | null) {
+    for (const bind of [...bindings]) {
+        if (bindings.has(bind) && getPlayerInstance() === player) {
+            safelyInvoke(() => bind(player));
+        }
+    }
+}
+
+export function subscribePlayer(
+    listener: () => void,
+    observables: (player: PulseSyncPlayer) => (Observable | undefined)[],
+) {
+    let detach: Cleanup | undefined;
+    const bind = (player: PulseSyncPlayer | null) => {
+        detach?.();
+        detach = undefined;
+
+        if (!player) {
+            return;
+        }
+
+        const cleanups: Cleanup[] = [];
+        let active = false;
+        const changed = () => {
+            if (active) {
+                safelyInvoke(listener);
+            }
+        };
+
+        detach = () => {
+            active = false;
+            cleanups.splice(0).forEach(safelyInvoke);
+        };
+
+        try {
+            for (const observable of new Set(observables(player))) {
+                const cleanup = observable?.onChange?.(changed, { skipFirstChange: true });
+
+                if (typeof cleanup === 'function') {
+                    cleanups.push(cleanup as Cleanup);
+                }
+            }
+
+            active = true;
+            invoke(listener);
+        } catch (error) {
+            detach();
+            throw error;
+        }
+    };
+
+    bindings.add(bind);
+
+    try {
+        bind(getPlayerInstance());
+    } catch (error) {
+        bindings.delete(bind);
+        throw error;
+    }
+
+    return () => {
+        bindings.delete(bind);
+        detach?.();
+        detach = undefined;
+    };
 }
 
 export function onPlayerSnapshotChange(listener: (snapshot: PulseSyncPlayerSnapshot) => void) {
@@ -156,16 +263,12 @@ export function onQueueChange(listener: (snapshot: PulseSyncQueueSnapshot) => vo
 
     const emit = () => listener(getQueueSnapshot());
 
-    return subscribePlayer(
-        emit,
-        (player) => [
-            player.state?.queueState?.entityList,
-            player.state?.queueState?.order,
-            player.state?.queueState?.index,
-            player.state?.queueState?.currentEntity,
-        ],
-        { batch: true },
-    );
+    return subscribePlayer(emit, (player) => [
+        player.state?.queueState?.entityList,
+        player.state?.queueState?.order,
+        player.state?.queueState?.index,
+        player.state?.queueState?.currentEntity,
+    ]);
 }
 
 function routeKey(snapshot: PulseSyncRouteSnapshot) {
