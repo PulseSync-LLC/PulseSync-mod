@@ -49,7 +49,13 @@ import { notifySubscriptionListeners, type SubscriptionListener } from '../../..
 import type { PulseSyncToastOptions } from '@pulsesync/yamusic-types';
 import type { AddonSettings, PulseSyncApi, PulseSyncClient, PulseSyncPlayer, RuntimeServices } from '../contracts';
 import { clamp, cloneValue, createEntityId, getPlayerInstance, normalizeAddonId } from '../core/values';
-import { callWithPlayer, tryStoreMethod } from '../features/player';
+import {
+    callWithPlayer,
+    flushPlayerCalls,
+    subscribePlayer,
+    tryStoreMethod,
+    updatePlayerBindings,
+} from '../features/player';
 import { enableNativeSlotTooltips } from '../features/nativeUi';
 import { injectNativeSlotItems } from '../features/nativeSlots';
 import { createNativeControlsRenderer } from '../features/nativeControls';
@@ -145,6 +151,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
     }
 
     const subscriptionListeners = new Set<SubscriptionListener>();
+    let currentPlayer: PulseSyncPlayer | null = null;
     let unsubscribeSubscription: (() => void) | undefined;
 
     const client: PulseSyncClient &
@@ -406,28 +413,10 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
                 return () => {};
             }
 
-            let active = true;
-            let unsubscribe: (() => void) | undefined;
-
-            callWithPlayer((player) => {
-                if (!active) {
-                    return;
-                }
-
-                const emit = () => listener(cloneValue(getCurrentEntity()?.entityData?.meta ?? null));
-                const cleanup = player.state?.queueState?.currentEntity?.onChange?.(emit);
-
-                if (typeof cleanup === 'function') {
-                    unsubscribe = cleanup;
-                }
-
-                emit();
-            });
-
-            return () => {
-                active = false;
-                unsubscribe?.();
-            };
+            return subscribePlayer(
+                () => listener(cloneValue(getCurrentEntity()?.entityData?.meta ?? null)),
+                (player) => [player.state?.queueState?.currentEntity],
+            );
         },
         onPlayerSnapshotChange,
         onQueueChange,
@@ -453,7 +442,20 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         registerNativeLocalTracks,
         registerNativeTrackDownloads,
         client: Object.freeze(client),
-        playerInstance: null,
+        get playerInstance() {
+            return currentPlayer;
+        },
+        set playerInstance(player) {
+            const next = player ?? null;
+
+            if (next === currentPlayer) {
+                return;
+            }
+
+            currentPlayer = next;
+            services.bindWasapiCrossfadePlayer(next);
+            updatePlayerBindings(next);
+        },
         _pendingCalls: [],
         _addonSettings: Object.create(null),
         _addonSettingsListeners: new Map(),
@@ -598,13 +600,9 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         setPlayerInstance(player: PulseSyncPlayer) {
             services.installStationPlayerProxy(player);
             api.playerInstance = player;
-            services.bindWasapiCrossfadePlayer(player);
             services.syncWasapiCrossfadePolicy();
             services.syncWasapiPlayerHold(services.getLastWasapiOutputState());
-
-            while (api._pendingCalls.length) {
-                api._pendingCalls.shift()?.(player);
-            }
+            flushPlayerCalls(player);
         },
     };
 

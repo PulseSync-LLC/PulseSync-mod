@@ -1,6 +1,6 @@
 import catalog from '../data/ncsCatalog.json';
 import { getPlayerInstance } from '../core/values';
-import { callWithPlayer } from './player';
+import { subscribePlayer } from './player';
 
 const ANIMATION_VARIANT_KEY = 'modSettings.vibeAnimationEnhancement.animationVariant';
 let animationVariant: unknown;
@@ -122,9 +122,8 @@ export function installNcsCatalog() {
         unlockAnimation();
     });
 
-    callWithPlayer((player) => {
-        player.state?.playerState?.status?.onChange?.(unlockAnimation);
-        player.state?.queueState?.currentEntity?.onChange?.(unlockAnimation);
-        unlockAnimation();
-    });
+    subscribePlayer(unlockAnimation, (player) => [
+        player.state?.playerState?.status,
+        player.state?.queueState?.currentEntity,
+    ]);
 }

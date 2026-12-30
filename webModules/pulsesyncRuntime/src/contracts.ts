@@ -96,7 +96,7 @@ export type PulseSyncApi = PulseSyncClient &
 export type RuntimeServices = {
     getLastWasapiOutputState: () => unknown;
     installStationPlayerProxy: (player: PulseSyncPlayer) => void;
-    bindWasapiCrossfadePlayer: (player: PulseSyncPlayer) => void;
+    bindWasapiCrossfadePlayer: (player: PulseSyncPlayer | null) => void;
     syncWasapiCrossfadePolicy: () => void;
     syncWasapiPlayerHold: (state: unknown) => void;
 };

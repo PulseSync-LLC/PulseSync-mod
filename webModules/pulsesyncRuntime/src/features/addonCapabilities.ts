@@ -8,7 +8,7 @@ import type {
     PulseSyncTrackMeta,
 } from '@pulsesync/yamusic-types';
 import { cloneValue, getPlayerInstance } from '../core/values';
-import { callWithPlayer } from './player';
+import { subscribePlayer } from './player';
 
 type PageEntityType = 'album' | 'playlist' | 'artist';
 
@@ -131,34 +131,6 @@ export function getRouteSnapshot(): PulseSyncRouteSnapshot {
     });
 }
 
-function subscribePlayer(listener: () => void, observables: (player: Record<string, any>) => unknown[]) {
-    let active = true;
-    const cleanups: (() => void)[] = [];
-
-    callWithPlayer((player) => {
-        if (!active) {
-            return;
-        }
-
-        for (const observable of observables(player)) {
-            const cleanup = (observable as { onChange?: (callback: () => void) => unknown } | undefined)?.onChange?.(
-                listener,
-            );
-
-            if (typeof cleanup === 'function') {
-                cleanups.push(cleanup as () => void);
-            }
-        }
-
-        listener();
-    });
-
-    return () => {
-        active = false;
-        cleanups.splice(0).forEach((cleanup) => cleanup());
-    };
-}
-
 export function onPlayerSnapshotChange(listener: (snapshot: PulseSyncPlayerSnapshot) => void) {
     if (typeof listener !== 'function') {
         return () => {};
@@ -184,12 +156,16 @@ export function onQueueChange(listener: (snapshot: PulseSyncQueueSnapshot) => vo
 
     const emit = () => listener(getQueueSnapshot());
 
-    return subscribePlayer(emit, (player) => [
-        player.state?.queueState?.entityList,
-        player.state?.queueState?.order,
-        player.state?.queueState?.index,
-        player.state?.queueState?.currentEntity,
-    ]);
+    return subscribePlayer(
+        emit,
+        (player) => [
+            player.state?.queueState?.entityList,
+            player.state?.queueState?.order,
+            player.state?.queueState?.index,
+            player.state?.queueState?.currentEntity,
+        ],
+        { batch: true },
+    );
 }
 
 function routeKey(snapshot: PulseSyncRouteSnapshot) {
