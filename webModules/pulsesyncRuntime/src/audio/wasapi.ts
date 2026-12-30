@@ -5,6 +5,8 @@ import { syncLocalPlaybackState } from '../features/playerMethods';
 import { audioState } from './state';
 import { syncLocalAudioGainMute, syncWasapiAudioParking } from './webAudioGraph';
 
+let outputRevision = 0;
+
 export function isWasapiExclusiveOutputEnabled() {
     try {
         if (window.nativeAudioOutput?.isWasapiExclusiveOutputEnabled?.()) {
@@ -54,13 +56,48 @@ function enforceCrossfadePolicy() {
     policy.applying = true;
 
     try {
+        const alreadyForced = player.isCrossfadeForceDisabled;
+
         player.forceStopCrossfade();
+
+        if (!alreadyForced && player.isCrossfadeForceDisabled) {
+            policy.ownsForceStop = true;
+        }
 
         if (player.isEnabled.value !== false) {
             player.isEnabled.value = false;
         }
     } catch (error) {
         console.warn('[PulseSync] Failed to force-disable crossfade for WASAPI exclusive:', error);
+    } finally {
+        policy.applying = false;
+    }
+}
+
+function restoreCrossfadePolicy() {
+    const policy = audioState.crossfadePolicy;
+    const player = policy.crossfadePlayer;
+    const { restoreEnabled, ownsForceStop } = policy;
+
+    policy.restoreEnabled = null;
+    policy.ownsForceStop = false;
+
+    if (!player || restoreEnabled === null) {
+        return;
+    }
+
+    policy.applying = true;
+
+    try {
+        player.isEnabled.value = restoreEnabled;
+
+        const repeat = policy.playerInstance?.state?.queueState?.repeat?.value;
+
+        if (ownsForceStop && player.isCrossfadeForceDisabled && (repeat === undefined || repeat === 'none')) {
+            player.releaseForceStopCrossfade?.();
+        }
+    } catch (error) {
+        console.warn('[PulseSync] Failed to restore crossfade after WASAPI exclusive:', error);
     } finally {
         policy.applying = false;
     }
@@ -76,11 +113,11 @@ function bindCrossfadePlayer() {
 
     policy.crossfadeEnabledUnsubscribe?.();
     policy.crossfadeEnabledUnsubscribe = null;
-    policy.restoreEnabled = null;
+    restoreCrossfadePolicy();
     policy.crossfadePlayer = player ?? null;
 
     if (!player?.isEnabled?.onChange) {
-        return;
+        return enforceCrossfadePolicy();
     }
 
     policy.crossfadeEnabledUnsubscribe = player.isEnabled.onChange((enabled: boolean) => {
@@ -107,8 +144,11 @@ export function bindWasapiCrossfadePlayer(player: PulseSyncPlayer | null) {
     policy.currentMediaPlayerUnsubscribe = null;
     policy.mediaPlayersStoreUnsubscribe = null;
     policy.crossfadeEnabledUnsubscribe = null;
+    restoreCrossfadePolicy();
     policy.crossfadePlayer = null;
     policy.playerInstance = player;
+    audioState.playerHold.active = false;
+    audioState.playerHold.resumeOnRelease = false;
 
     if (player?.state?.currentMediaPlayer?.onChange) {
         policy.currentMediaPlayerUnsubscribe = player.state.currentMediaPlayer.onChange(bindCrossfadePlayer);
@@ -124,35 +164,11 @@ export function bindWasapiCrossfadePlayer(player: PulseSyncPlayer | null) {
 export function syncWasapiCrossfadePolicy(enabled = isWasapiExclusiveOutputEnabled()) {
     const policy = audioState.crossfadePolicy;
 
+    policy.enabled = enabled;
     bindWasapiCrossfadePlayer(getPlayerInstance());
 
-    if (enabled === policy.enabled) {
-        return enforceCrossfadePolicy();
-    }
-
-    policy.enabled = enabled;
-
-    if (enabled) {
-        return enforceCrossfadePolicy();
-    }
-
-    const observable = policy.crossfadePlayer?.isEnabled;
-    const restoreEnabled = policy.restoreEnabled;
-
-    policy.restoreEnabled = null;
-
-    if (!observable || restoreEnabled === null) {
-        return;
-    }
-
-    policy.applying = true;
-
-    try {
-        observable.value = restoreEnabled;
-    } catch (error) {
-        console.warn('[PulseSync] Failed to restore crossfade after WASAPI exclusive:', error);
-    } finally {
-        policy.applying = false;
+    if (!enabled) {
+        restoreCrossfadePolicy();
     }
 }
 
@@ -211,6 +227,12 @@ export function syncWasapiPlayerHold(state: unknown) {
 
 const getSeekTrackId = (id: unknown) => (id == null ? null : String(id).split(':')[0]);
 
+function getPlayerTrackId(player: PulseSyncPlayer | null) {
+    const entity = player?.state?.queueState?.currentEntity?.value?.entity;
+
+    return getSeekTrackId(entity?.data?.meta?.id ?? entity?.entityData?.meta?.id);
+}
+
 function reportWasapiPlayerSeek(position: number, id: unknown) {
     if (!isWasapiExclusiveOutputEnabled() || !Number.isFinite(position) || position < 0) {
         return;
@@ -236,7 +258,7 @@ function syncPlayerProgress(state: Record<string, any> | null) {
     const playerPosition = Number(progress?.position ?? progress?.currentTime ?? progress);
     const now = Date.now();
     const sync = audioState.progressSync;
-    const trackId = getSeekTrackId(player?.state?.queueState?.currentEntity?.value?.entity?.data?.meta?.id);
+    const trackId = getPlayerTrackId(player);
 
     if (
         state?.active !== true ||
@@ -261,7 +283,12 @@ function syncPlayerProgress(state: Record<string, any> | null) {
     sync.lastSyncAt = now;
     void Promise.resolve()
         .then(() => {
-            if (Date.now() >= sync.manualSeekUntil && audioState.lastWasapiOutputState === state) {
+            if (
+                Date.now() >= sync.manualSeekUntil &&
+                audioState.lastWasapiOutputState === state &&
+                getPlayerInstance() === player &&
+                getPlayerTrackId(player) === trackId
+            ) {
                 return player.setProgress(nativePosition);
             }
         })
@@ -276,6 +303,7 @@ function syncPlayerProgress(state: Record<string, any> | null) {
 export function applyWasapiOutputState(state: unknown) {
     const outputState = (state ?? null) as Record<string, any> | null;
 
+    outputRevision++;
     audioState.lastWasapiOutputState = outputState;
     audioState.wasapiOutputActive = isOutputActive(outputState);
     syncWasapiCrossfadePolicy(
@@ -297,12 +325,23 @@ export function installNativeAudioOutputMonitor() {
     window.__pulseSyncReportWasapiSeek = reportWasapiPlayerSeek;
     syncLocalAudioGainMute();
 
+    const revision = outputRevision;
+
     try {
-        window.nativeAudioOutput
-            ?.getWasapiExclusiveStatus?.()
-            ?.then?.((status) => applyWasapiOutputState(status?.outputState ?? null))
-            ?.catch?.(() => {});
-    } catch {}
+        const status = window.nativeAudioOutput?.getWasapiExclusiveStatus?.();
+
+        void status
+            ?.then((value) => {
+                if (revision === outputRevision) {
+                    applyWasapiOutputState(value?.outputState ?? null);
+                }
+            })
+            .catch((error) => console.warn('[PulseSync] Failed to initialize WASAPI state:', error));
+
+        return status;
+    } catch (error) {
+        console.warn('[PulseSync] Failed to request WASAPI status:', error);
+    }
 }
 
 export function getLastWasapiOutputState(): UnknownRecord | null {

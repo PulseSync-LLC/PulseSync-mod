@@ -4,6 +4,7 @@ import {
     WASAPI_PRELOAD_SETTING_KEY,
 } from '../config';
 import { YASP_METADATA_PROBE_CHUNK_LIMIT, pulseSyncYaspWorkerBootstrap } from './yaspWorker';
+import type { NativeAudioOutputBridge } from '../contracts';
 
 const TAP_OFF = 'off';
 const TAP_METADATA = 'metadata';
@@ -159,18 +160,6 @@ function installWorkerPatch() {
         return;
     }
 
-    if (window.musicDesktop?.runtime.platform === 'win32') {
-        void window.nativeAudioOutput
-            ?.getWasapiExclusiveStatus?.()
-            .then((status) => {
-                if (status.available === false || status.supported === false) {
-                    wasapiSupported = false;
-                    refreshYaspTapMode();
-                }
-            })
-            .catch((error) => console.warn('[PulseSync] Failed to check WASAPI support:', error));
-    }
-
     const OriginalWorker = window.Worker;
     const PatchedWorker = function (url: URL | string, options?: WorkerOptions) {
         const tapMode = getTapMode();
@@ -263,8 +252,22 @@ function installSourceConfigHook() {
     return true;
 }
 
-export function installYaspNativeAudioHooks() {
+export function installYaspNativeAudioHooks(
+    initialStatus?: ReturnType<NonNullable<NativeAudioOutputBridge['getWasapiExclusiveStatus']>>,
+) {
     installWorkerPatch();
+
+    if (window.musicDesktop?.runtime.platform === 'win32') {
+        void initialStatus?.then(
+            (status) => {
+                if (status.available === false || status.supported === false) {
+                    wasapiSupported = false;
+                    refreshYaspTapMode();
+                }
+            },
+            () => {},
+        );
+    }
 
     if (sourceTimer !== undefined || installSourceConfigHook()) {
         return;

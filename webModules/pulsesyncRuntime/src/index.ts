@@ -34,8 +34,10 @@ export function bootstrapPulseSyncRuntime() {
     installFindCssRuleHelper();
     installWebAudioGraphMonitor();
     installTrackQualityApi();
-    installNativeAudioOutputMonitor();
-    installYaspNativeAudioHooks();
+
+    const initialAudioStatus = installNativeAudioOutputMonitor();
+
+    installYaspNativeAudioHooks(initialAudioStatus);
     ensureApi();
     installNcsCatalog();
     registerDesktopListeners(ensureApi);
