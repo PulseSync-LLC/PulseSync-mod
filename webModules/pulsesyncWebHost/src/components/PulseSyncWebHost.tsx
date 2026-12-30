@@ -24,7 +24,11 @@ type PortalTargets = ReadonlyMap<string, readonly Element[]>
 function resolvePortalTargets(addons: ReadonlyMap<string, RegisteredAddon>): PortalTargets {
     const targets = new Map<string, readonly Element[]>()
 
-    addons.forEach(({ definition, generation }) => {
+    addons.forEach(({ definition, generation, pending }) => {
+        if (pending) {
+            return
+        }
+
         Object.entries(definition.slots ?? {}).forEach(([name, component]) => {
             if (component) {
                 const element = resolveSlot(name)
@@ -125,6 +129,10 @@ export function PulseSyncWebHost() {
         content.push(
             <AddonModals key={`${addonId}:modals:${addon.generation}`} modals={addon.api.modals} addonId={addonId} />,
         )
+
+        if (addon.pending) {
+            return
+        }
 
         const AddonComponent = addon.definition.component
 

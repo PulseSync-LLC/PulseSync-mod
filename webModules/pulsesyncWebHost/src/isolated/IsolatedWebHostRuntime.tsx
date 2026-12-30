@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import * as jsxDevRuntime from 'react/jsx-dev-runtime'
 import * as jsxRuntime from 'react/jsx-runtime'
 import { WEB_HOST_API_VERSION } from '../constants'
+import { AddonModals } from '../components/AddonModals'
 import type { Cleanup, PulseSyncAddonDefinition, PulseSyncAddonFactory, PulseSyncWebHostApi } from '../contracts'
 import { clearAddonModalSessions } from '../runtime/addonModals'
 import { runAddonCleanup } from '../runtime/addonLifecycle'
@@ -95,6 +96,11 @@ export class IsolatedWebHostRuntime {
         this.defineGlobal('__PULSESYNC_ISOLATED_DISPOSE__', this.dispose)
         document.addEventListener(this.bridge.eventName('dispose'), this.dispose)
         this.defineGlobal('__PULSESYNC_ISOLATED_RUNTIME_READY__', true)
+
+        if (this.modules) {
+            this.renderDefinition()
+        }
+
         this.started = true
     }
 
@@ -182,15 +188,25 @@ export class IsolatedWebHostRuntime {
             data: { generation: this.definitionGeneration },
         })
 
+        const addonId = this.init.addon.id
+
         this.ensureReactRoot().render(
-            <IsolatedAddonHost
-                addonId={this.init.addon.id}
-                addonApi={this.activationApi ?? this.bridge.addonApi}
-                definition={this.currentDefinition}
-                generation={this.definitionGeneration}
-                reportError={this.reportRuntimeError}
-                targets={this.targets}
-            />,
+            <>
+                {this.modules && <AddonModals modals={this.bridge.addonApi.modals} addonId={addonId} />}
+                {this.activationApi && (
+                    <AddonModals key={this.definitionGeneration} modals={this.activationApi.modals} addonId={addonId} />
+                )}
+                {this.currentDefinition && this.activationApi && (
+                    <IsolatedAddonHost
+                        addonId={addonId}
+                        addonApi={this.activationApi}
+                        definition={this.currentDefinition}
+                        generation={this.definitionGeneration}
+                        reportError={this.reportRuntimeError}
+                        targets={this.targets}
+                    />
+                )}
+            </>,
         )
     }
 
@@ -347,6 +363,7 @@ export class IsolatedWebHostRuntime {
         }
 
         if (cleanup && typeof cleanup !== 'function') {
+            this.renderDefinition()
             this.activationTimer = window.setTimeout(() => {
                 this.activationTimer = 0
 
@@ -407,7 +424,9 @@ export class IsolatedWebHostRuntime {
             runAddonCleanup(() => clearAddonModalSessions(api.modals))
         }
 
-        runAddonCleanup(() => clearAddonModalSessions(this.bridge.addonApi.modals))
+        if (hadDefinition || this.disposed) {
+            runAddonCleanup(() => clearAddonModalSessions(this.bridge.addonApi.modals))
+        }
 
         if (cleanup) {
             runAddonCleanup(

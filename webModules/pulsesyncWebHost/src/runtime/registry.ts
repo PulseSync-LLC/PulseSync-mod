@@ -41,7 +41,7 @@ export function getRegistryRevision() {
 }
 
 export function getRegisteredAddons(): ReadonlyMap<string, RegisteredAddon> {
-    return new Map([...addons].filter(([, addon]) => !addon.pending))
+    return new Map(addons)
 }
 
 function unregisterAddonInternal(addonId: string, expectedGeneration: number | undefined, allowSystem: boolean) {
