@@ -1,4 +1,9 @@
-import { setLibraryOverrides, removeLibraryOverride, clearLibraryOverrides } from '../features/libraryOverrides';
+import {
+    setLibraryOverrides,
+    removeLibraryOverride,
+    clearLibraryOverrides,
+    hasLibraryAlbum,
+} from '../features/libraryOverrides';
 import {
     registerNativeResourceResolver,
     readResource,
@@ -564,6 +569,7 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
         applyMetadataResponse,
         registerNativeMetadataModel,
         registerNativeMetadataRoot,
+        hasLibraryAlbum,
         async selectWasapiExclusiveDevice(deviceId: unknown) {
             return cloneValue(await window.nativeAudioOutput?.selectWasapiExclusiveDevice?.(deviceId || null));
         },

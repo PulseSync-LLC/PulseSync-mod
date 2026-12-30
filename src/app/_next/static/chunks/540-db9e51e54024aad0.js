@@ -2156,22 +2156,34 @@
                                     let { trackIds: i } = t,
                                         { tracksResource: r, modelActionsLogger: l } = (0, y._$)(e),
                                         { experiments: s } = (0, v.M)(e);
+                                    // for PulseSync: BEGIN identify the album volumes owning a track request
+                                    let volumes;
+                                    const current = () => (0, y._n)(e) && e.indexItems === volumes && e.loadingState !== A.G.IDLE;
+                                    // for PulseSync: END identify the album volumes owning a track request
                                     try {
                                         var n, o;
                                         if (!(null == (n = e.meta) ? void 0 : n.id)) return;
                                         a.updateVolumeItemsState(i, A.G.PENDING);
-                                        let t = !e.meta.isNonMusic && s.checkExperiment(E.z.WebNextNewTrackModelOnAlbumPage, 'on'),
+                                        // for PulseSync: BEGIN load overridden tracks against the active album volumes
+                                        volumes = e.indexItems;
+                                        const overridden = globalThis.pulsesyncApi?.hasLibraryAlbum?.(e.meta.id);
+                                        let t = !e.meta.isNonMusic && !overridden && s.checkExperiment(E.z.WebNextNewTrackModelOnAlbumPage, 'on'),
                                             l = yield t
                                                 ? r.getTracksBatch({ trackIds: G(i, e.meta.id) })
                                                 : ((e) => {
                                                       let { albumId: t, trackIds: a, getTracksMeta: i } = e;
                                                       return i({ trackIds: G(a, t), withProgress: !0 });
                                                   })({ albumId: e.meta.id, trackIds: i, getTracksMeta: (e) => r.getTracksMeta(e) });
+                                        if (!current()) return;
+                                        // for PulseSync: END load overridden tracks against the active album volumes
                                         for (let t of Array.isArray(l) ? a.insertDataToVolumeItems(l) : a.insertTracksToVolumeItems(l)) {
                                             let a = e.items[t];
                                             U(a) && (null == (o = a.data) ? void 0 : o.resolveAllDisclaimers) && a.data.resolveAllDisclaimers();
                                         }
                                     } catch (e) {
+                                        // for PulseSync: BEGIN ignore failed requests for previous album volumes
+                                        if (volumes && !current()) return;
+                                        // for PulseSync: END ignore failed requests for previous album volumes
                                         (l.error(e), a.updateVolumeItemsState(i, A.G.REJECT));
                                     }
                                 }),
@@ -2198,27 +2210,43 @@
                                 }),
                                 // for PulseSync: BEGIN refresh album volumes after addon metadata changes
                                 refreshLibraryVolumes: (0, y.L3)(function* (t) {
-                                    let { albumId, preloadedAlbum, sonataState, isCurrent } = t,
+                                    let { albumId, preloadedAlbum, sonataState, changedTracks, isCurrent } = t,
                                         { tracksResource, modelActionsLogger } = (0, y._$)(e);
                                     try {
-                                        if (!(0, y._n)(e) || e.id !== albumId || !e.meta || !e.isResolved || !isCurrent()) return;
-                                        let trackIds = preloadedAlbum.volumes.flat().map((track) => String(track.id)),
-                                            initialTrackIds = trackIds.slice(0, R.vY),
-                                            tracks = initialTrackIds.length
-                                                ? yield tracksResource.getTracksMeta({ trackIds: initialTrackIds.map((id) => `${id}:${albumId}`), withProgress: !0 })
-                                                : [];
-                                        if (!(0, y._n)(e) || e.id !== albumId || !e.meta || !e.isResolved || !isCurrent()) return;
-                                        if (
-                                            tracks.length !== initialTrackIds.length ||
-                                            initialTrackIds.some((id) => !tracks.some((track) => String(track.id) === id)) ||
-                                            tracks.some((track) => !$.v.is((0, M.K)(track)))
-                                        )
-                                            throw Error('[PulseSync] Invalid album track metadata');
+                                        const current = () => (0, y._n)(e) && e.id === albumId && isCurrent();
+                                        if (!current() || (!e.isResolved && !e.isNotFound)) return;
+                                        if (preloadedAlbum.error === 'not-found' || preloadedAlbum.deprecation?.targetAlbumId || e.isNotFound) {
+                                            e.reset(sonataState);
+                                            yield e.getData({ albumId, preloadedAlbum, sonataState, withLatestGenreAlbumsRequest: !1, withOtherArtistAlbumsRequest: !1 });
+                                            return;
+                                        }
+                                        const meta = (0, eW.p)(preloadedAlbum);
+                                        if (!e.meta || meta.id !== albumId || !eI.J.is(meta)) throw Error('[PulseSync] Invalid album metadata');
+                                        const trackIds = preloadedAlbum.volumes.flat().map((track) => String(track.id)),
+                                            loaded = new Set(e.items.filter((item) => U(item) && item.loadingState !== A.G.IDLE).map((item) => String(item.id))),
+                                            requested = [...new Set(trackIds.filter((id, i) => i < R.vY || (loaded.has(id) && changedTracks.has(id))))],
+                                            tracks = [];
+                                        for (let start = 0; start < requested.length; start += 100) {
+                                            const ids = requested.slice(start, start + 100);
+                                            const batch = yield tracksResource.getTracksMeta({ trackIds: G(ids, albumId), withProgress: !0 });
+                                            if (!current() || !e.isResolved) return;
+                                            const received = new Set(batch.map((track) => String(track.id)));
+                                            if (batch.length !== ids.length || ids.some((id) => !received.has(id)) || batch.some((track) => !$.v.is((0, M.K)(track))))
+                                                throw Error('[PulseSync] Invalid album track metadata');
+                                            tracks.push(...batch);
+                                        }
+                                        e.meta = meta;
+                                        e.labels = (0, y.wg)(preloadedAlbum.labels);
+                                        e.contentWarning = (0, y.wg)(preloadedAlbum.contentWarning);
+                                        e.description = (0, y.wg)(preloadedAlbum.description);
+                                        e.otherAlbumVersions = (0, y.wg)(preloadedAlbum.duplicates?.map(eW.p));
                                         a.makeFlatVolumeItems(preloadedAlbum, !0);
-                                        e.meta.trackCount = trackIds.length;
-                                        if (Number.isFinite(preloadedAlbum.durationMs)) e.meta.durationSec = preloadedAlbum.durationMs / 1000;
                                         sonataState.setUnloadedEntitiesData(trackIds.map((id) => (0, ej.l)(id)));
-                                        for (let index of a.insertDataToVolumeItems(tracks)) e.items[index].data?.resolveAllDisclaimers?.();
+                                        const updates = [e.meta.resolveAllDisclaimers?.()];
+                                        for (let index of a.insertDataToVolumeItems(tracks)) updates.push(e.items[index].data?.resolveAllDisclaimers?.());
+                                        const pending = e.items.filter((item) => U(item) && item.loadingState === A.G.PENDING).map((item) => String(item.id));
+                                        if (pending.length) updates.push(a.getTracks({ trackIds: pending }));
+                                        yield Promise.allSettled(updates);
                                     } catch (error) {
                                         modelActionsLogger.error(error);
                                     }

@@ -66,6 +66,7 @@ export type PulseSyncApi = PulseSyncClient &
         applyMetadataResponse: (kind: string, value: unknown) => unknown;
         registerNativeMetadataModel: typeof import('./features/metadataLive').registerNativeMetadataModel;
         registerNativeMetadataRoot: typeof import('./features/libraryLive').registerNativeMetadataRoot;
+        hasLibraryAlbum: typeof import('./features/libraryOverrides').hasLibraryAlbum;
         registerNativeTrackDownloads: typeof import('./features/downloads').registerNativeTrackDownloads;
         registerNativeLocalTracks: typeof import('./features/localTracks').registerNativeLocalTracks;
         getTrackReplacement: (trackId: unknown) => string | null;

@@ -142,14 +142,15 @@ function deferUntilLoaded(
     return true;
 }
 
-async function refreshAlbum(root: Root, ids: Set<string>, generation: number, route: string) {
+async function refreshAlbum(root: Root, ids: Set<string>, tracks: Set<string>, generation: number, route: string) {
     const id = routeId('album');
     const page = root.store.album;
 
     if (
         !ids.has(id) ||
         String(page?.id) !== id ||
-        !page?.isResolved ||
+        deferUntilLoaded(root, 'album', id, route, tracks, () => page.loadingState === 'PENDING') ||
+        (!page.isResolved && !page.isNotFound) ||
         typeof page.refreshLibraryVolumes !== 'function'
     ) {
         return;
@@ -161,14 +162,27 @@ async function refreshAlbum(root: Root, ids: Set<string>, generation: number, ro
         return;
     }
 
-    const album = await resource.getAlbumWithTracksIds({ albumId: Number(id), resumeStream: false });
+    const isCurrent = () =>
+        roots.has(root) &&
+        revision === generation &&
+        currentRoute() === route &&
+        root.store.album === page &&
+        String(page.id) === id;
+    let album;
+
+    try {
+        album = await resource.getAlbumWithTracksIds({ albumId: Number(id), resumeStream: false });
+    } catch (error) {
+        if ((error as Store)?.statusCode !== 404) {
+            throw error;
+        }
+
+        album = { error: 'not-found' };
+    }
 
     if (
-        !roots.has(root) ||
-        revision !== generation ||
-        currentRoute() !== route ||
-        String(page.id) !== id ||
-        !Array.isArray(album?.volumes)
+        !isCurrent() ||
+        (!Array.isArray(album?.volumes) && album?.error !== 'not-found' && !album?.deprecation?.targetAlbumId)
     ) {
         return;
     }
@@ -177,8 +191,8 @@ async function refreshAlbum(root: Root, ids: Set<string>, generation: number, ro
         albumId: Number(id),
         preloadedAlbum: album,
         sonataState: root.store.sonataState,
-        isCurrent: () =>
-            roots.has(root) && revision === generation && currentRoute() === route && String(page.id) === id,
+        changedTracks: tracks,
+        isCurrent,
     });
 }
 
@@ -375,7 +389,7 @@ async function refresh() {
 
             for (const root of roots) {
                 try {
-                    await refreshAlbum(root, pendingAlbums, generation, route);
+                    await refreshAlbum(root, pendingAlbums, pendingTracks, generation, route);
 
                     if (revision === generation && roots.has(root) && currentRoute() === route) {
                         await refreshArtist(root, pendingArtists, pendingTracks, generation, route);

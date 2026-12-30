@@ -408,6 +408,10 @@ function lookup(type: keyof Registration, entityId: unknown): Data | undefined {
     return result;
 }
 
+export function hasLibraryAlbum(albumId: number) {
+    return registrations.size > 0 && Boolean(lookup('albums', albumId) ?? lookup('localAlbums', albumId));
+}
+
 function merge(
     base: any[],
     entries: Data[],
@@ -461,9 +465,11 @@ function albumResult(value: any, request: Data, rich: boolean): any {
         return value;
     }
 
+    const tracks = selectedVolumes.flat();
+    const durationMs = tracks.reduce((n: number, t: Data) => n + (t.durationMs ?? 0), 0);
     let flatIndex = 0;
     const page = Number(request.page ?? 0),
-        size = Number(request.pageSize ?? selectedVolumes.flat().length);
+        size = Number(request.pageSize ?? tracks.length);
     const start = page * size,
         end = start + size;
     const mapped = selectedVolumes.map((volume: Data[], v: number) =>
@@ -490,7 +496,8 @@ function albumResult(value: any, request: Data, rich: boolean): any {
         volumes: mapped,
         trackCount: flatIndex,
         ...(value.pager ? { pager: { ...value.pager, total: flatIndex, page, perPage: size } } : {}),
-        durationMs: selectedVolumes.flat().reduce((n: number, t: Data) => n + (t.durationMs ?? 0), 0),
+        durationMs,
+        durationSec: durationMs / 1000,
     };
 }
 
