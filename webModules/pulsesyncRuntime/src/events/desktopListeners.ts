@@ -13,9 +13,114 @@ import {
 import { applyWasapiOutputState, syncWasapiCrossfadePolicy } from '../audio/wasapi';
 import { refreshYaspTapMode } from '../audio/yasp';
 import { syncLocalAudioGainMute } from '../audio/webAudioGraph';
-import { cloneValue } from '../core/values';
+import { cloneValue, isPlainObject } from '../core/values';
 import { syncLocalPlaybackState } from '../features/playerMethods';
 import { ensureYandexStationCastBridge } from '../features/yandexStation';
+
+function playerId(value: unknown): string | undefined {
+    if (typeof value === 'string') {
+        return value.trim() || undefined;
+    }
+
+    return typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : undefined;
+}
+
+function dispatchPlayerRequest(api: PulseSyncApi, payload: unknown) {
+    if (!isPlainObject(payload)) {
+        return;
+    }
+
+    const { action, args } = payload;
+
+    if (args !== undefined && !Array.isArray(args)) {
+        return;
+    }
+
+    const first = args ? args[0] : payload.options;
+    const client = api.client;
+
+    switch (action) {
+        case 'play':
+        case 'pause':
+        case 'togglePlayPause':
+        case 'next':
+        case 'previous':
+        case 'toggleShuffle':
+            return client[action]();
+        case 'setVolume':
+        case 'setProgress':
+            return typeof first === 'number' && Number.isFinite(first) ? client[action](first) : undefined;
+        case 'setRepeatMode':
+            return typeof first === 'string' && ['none', 'context', 'all', 'one'].includes(first)
+                ? client.setRepeatMode(first)
+                : undefined;
+        case 'playVibe':
+
+        case 'playVibeNative': {
+            const params = first ?? {};
+
+            if (
+                !isPlainObject(params) ||
+                ['seed', 'screen', 'from', 'parentContextId'].some(
+                    (key) => params[key] !== undefined && typeof params[key] !== 'string',
+                ) ||
+                (params.seeds !== undefined &&
+                    (!Array.isArray(params.seeds) || !params.seeds.every((seed) => typeof seed === 'string')))
+            ) {
+                return;
+            }
+
+            if (action === 'playVibeNative') {
+                return typeof api.playVibeNative === 'function' ? api.playVibeNative(params) : undefined;
+            }
+
+            return client.playVibe(params);
+        }
+
+        case 'playPlaylistById':
+        case 'playTrackById':
+        case 'addTrackToQueueById':
+        case 'reloadPlayer':
+        case 'likeTrack':
+        case 'unlikeTrack':
+        case 'dislikeTrack':
+
+        case 'undislikeTrack': {
+            const rawId = args ? args[0] : action === 'playPlaylistById' ? payload.playlistId : payload.trackId;
+            const id = playerId(rawId);
+            const options = (args ? args[1] : payload.options) ?? {};
+
+            if (
+                (rawId !== undefined && !id) ||
+                !isPlainObject(options) ||
+                ['from', 'position', 'uuid', 'utmLink'].some(
+                    (key) => options[key] !== undefined && typeof options[key] !== 'string',
+                )
+            ) {
+                return;
+            }
+
+            const album = args ? options.albumId : (payload.albumId ?? options.albumId);
+            const albumId = playerId(album);
+
+            if (album != null && !albumId) {
+                return;
+            }
+
+            const selector = albumId ? { ...options, albumId } : options;
+
+            if (action === 'reloadPlayer') {
+                return client.reloadPlayer(id);
+            }
+
+            if (action === 'playPlaylistById' || action === 'playTrackById' || action === 'addTrackToQueueById') {
+                return id ? client[action](id, selector) : undefined;
+            }
+
+            return client[action](id, selector);
+        }
+    }
+}
 
 export function registerDesktopListeners(ensureApi: () => PulseSyncApi) {
     if (window.__pulsesyncDesktopListenerRegistered) {
@@ -31,32 +136,14 @@ export function registerDesktopListeners(ensureApi: () => PulseSyncApi) {
     }
 
     window.__pulsesyncDesktopListenerRegistered = true;
-    desktop.player.onApiRequest((payload: Record<string, any>) => {
-        const api = ensureApi();
+    desktop.player.onApiRequest((payload) => {
+        const reportError = () => console.warn('[PulseSync] Desktop playback command failed');
 
-        if (!payload?.action) {
-            return;
+        try {
+            void Promise.resolve(dispatchPlayerRequest(ensureApi(), payload)).catch(reportError);
+        } catch {
+            reportError();
         }
-
-        const method = api[payload.action];
-
-        if (typeof method !== 'function') {
-            return;
-        }
-
-        if (Array.isArray(payload.args)) {
-            return void method(...payload.args);
-        }
-
-        if (payload.trackId !== undefined) {
-            return void method(payload.trackId, { ...payload.options, albumId: payload.albumId });
-        }
-
-        if (payload.playlistId !== undefined) {
-            return void method(payload.playlistId, payload.options);
-        }
-
-        method(payload.options);
     });
     desktop.settings.onAddonChange((payload: Record<string, any>) => {
         ensureApi();
@@ -70,18 +157,26 @@ export function registerDesktopListeners(ensureApi: () => PulseSyncApi) {
     void requestInitialAddonSettingsSnapshot(ensureApi);
     desktop.audio.onWasapiStateChanged((state) => applyWasapiOutputState(state));
     desktop.settings.onChange((key: string, value: unknown) => {
+        if (typeof key !== 'string') {
+            return;
+        }
+
         const listeners = ensureApi()._modSettingsListeners.get(key);
         const reportListenerError = (error: unknown) => {
             console.error('[PulseSync] Mod setting listener failed:', key, error);
         };
 
-        listeners?.forEach((listener) => {
+        for (const listener of [...(listeners ?? [])]) {
+            if (!listeners?.has(listener)) {
+                continue;
+            }
+
             try {
                 void Promise.resolve(listener(cloneValue(value))).catch(reportListenerError);
             } catch (error) {
                 reportListenerError(error);
             }
-        });
+        }
 
         if (key.startsWith('modSettings.vibeAnimationEnhancement.')) {
             window.dispatchEvent(

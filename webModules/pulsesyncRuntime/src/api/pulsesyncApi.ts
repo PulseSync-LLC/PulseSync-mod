@@ -582,14 +582,14 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
                 api._modSettingsListeners.set(normalizedKey, (listeners = new Set()));
             }
 
-            listeners.add(listener);
+            const callback = (value: unknown) => listener(value);
+
+            listeners.add(callback);
 
             return () => {
-                const currentListeners = api._modSettingsListeners.get(normalizedKey);
+                listeners.delete(callback);
 
-                currentListeners?.delete(listener);
-
-                if (!currentListeners?.size) {
+                if (!listeners.size && api._modSettingsListeners.get(normalizedKey) === listeners) {
                     api._modSettingsListeners.delete(normalizedKey);
                 }
             };
