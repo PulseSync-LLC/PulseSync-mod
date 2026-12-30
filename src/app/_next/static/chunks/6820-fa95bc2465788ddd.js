@@ -1294,9 +1294,11 @@
                           )
                         : Promise.resolve();
                 }
-                async saveTrack(t) {
+                // for PulseSync: BEGIN keep offline metadata refreshes separate from downloads
+                async saveTrack(t, refreshing = !1) {
                     var e;
-                    this.store.tracks.setEntityState(String(t.id), { loadingState: o.DOWNLOADING });
+                    if (!refreshing) this.store.tracks.setEntityState(String(t.id), { loadingState: o.DOWNLOADING });
+                    // for PulseSync: END keep offline metadata refreshes separate from downloads
                     let r = (0, tg.A)(t);
                     return (
                         delete r.albums,
@@ -1574,7 +1576,13 @@
                     if (!a) return;
                     let i = null == (r = t.albums) || null == (e = r[0]) ? void 0 : e.id;
                     if ((void 0 === a.albumId && void 0 === i) || a.albumId === String(i)) {
-                        (await this.trackManager.deleteTrackArtists(String(t.id)), await this.trackManager.saveTrack(t));
+                        // for PulseSync: BEGIN invalidate the catalog only for the same downloaded track
+                        const id = String(t.id),
+                            state = this.store.tracks.state[id];
+                        await this.trackManager.deleteTrackArtists(id);
+                        await this.trackManager.saveTrack(t, !0);
+                        if (state?.loadingState === o.DOWNLOADED && this.store.tracks.state[id] === state) this.store.tracks.setEntityState(id, state);
+                        // for PulseSync: END invalidate the catalog only for the same downloaded track
                         return;
                     }
                     (await this.trackManager.deleteTrack(String((0, ti.V)(a.trackId, a.albumId))), this.download(String((0, ti.V)(t.id, i))));
