@@ -4,7 +4,7 @@
     "workspaces": [
         "native/wasapiExclusive"
     ],
-    "version": "2.3.5",
+    "version": "2.4.0",
     "description": "Mod for Yandex Music Desktop",
     "main": "index.js",
     "scripts": {
