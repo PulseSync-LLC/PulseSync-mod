@@ -1,5 +1,6 @@
 import type { NotificationOptions } from '@pulsesync/yamusic-types';
 import type { Cleanup } from '../contracts';
+import { normalizeInternalPath } from './navigation';
 
 type NativeNotification = {
     id: string;
@@ -68,8 +69,8 @@ function readUrl(value: unknown) {
         throw new TypeError('Notification URL is invalid');
     }
 
-    if (value.startsWith('/') && !value.startsWith('//')) {
-        return value;
+    if (value.startsWith('/')) {
+        return normalizeInternalPath(value);
     }
 
     const url = new URL(value);
