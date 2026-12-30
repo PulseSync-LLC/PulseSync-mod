@@ -11,6 +11,7 @@ import {
 } from '../../runtime/addonModSettings'
 import type { WebHostAddonAsset } from '../contracts'
 import { getAddonClientArgs } from '../../runtime/addonClientPolicy'
+import { runAddonCleanup } from '../../runtime/addonLifecycle'
 import { createAddonDiagnosticConsole } from './addonDiagnostics'
 import {
     describeDiagnosticError,
@@ -1005,13 +1006,7 @@ export class IsolatedAddonRuntime {
     }
 
     private runCleanup(resource: string, cleanup: () => unknown) {
-        const reportError = (error: unknown) => this.reportCleanupError(resource, error)
-
-        try {
-            void Promise.resolve(cleanup()).catch(reportError)
-        } catch (error) {
-            reportError(error)
-        }
+        runAddonCleanup(cleanup, error => this.reportCleanupError(resource, error))
     }
 
     destroy() {

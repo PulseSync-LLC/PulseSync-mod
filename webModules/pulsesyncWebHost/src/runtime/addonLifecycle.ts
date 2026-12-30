@@ -2,6 +2,21 @@ import type { PulseSyncAddonApi } from '../contracts'
 
 type AddonLifecycle = Pick<PulseSyncAddonApi, 'signal' | 'onCleanup' | 'setTimeout' | 'setInterval' | 'listen'>
 
+export function runAddonCleanup(
+    cleanup: () => unknown,
+    report: (error: unknown) => void = error => console.error('[PulseSync] Addon cleanup failed', error),
+) {
+    try {
+        const result = cleanup()
+
+        if (result !== undefined) {
+            void Promise.resolve(result).catch(report)
+        }
+    } catch (error) {
+        report(error)
+    }
+}
+
 export function createAddonLifecycle(signal: AbortSignal): AddonLifecycle {
     const cleanups = new Set<() => void>()
     const onCleanup = (cleanup: () => void) => {
@@ -13,7 +28,7 @@ export function createAddonLifecycle(signal: AbortSignal): AddonLifecycle {
 
             active = false
             cleanups.delete(dispose)
-            cleanup()
+            runAddonCleanup(cleanup)
         }
 
         if (signal.aborted) {
@@ -29,11 +44,7 @@ export function createAddonLifecycle(signal: AbortSignal): AddonLifecycle {
         'abort',
         () => {
             for (const cleanup of [...cleanups]) {
-                try {
-                    cleanup()
-                } catch (error) {
-                    console.error('[PulseSync] Addon cleanup failed', error)
-                }
+                cleanup()
             }
         },
         { once: true },

@@ -1,6 +1,7 @@
 import type { PulseSyncAddonApi } from '../contracts'
 import { ModuleExportsGuard } from './ModuleExportsGuard'
 import type { AddonDiagnostics } from '../runtime/addonDiagnostics'
+import { runAddonCleanup } from '../runtime/addonLifecycle'
 
 type Descriptor = Readonly<{
     formatVersion: 1
@@ -41,7 +42,7 @@ export class IsolatedModuleRuntime {
     private readonly cleanups = new Set<() => void>()
     private readonly exportsGuard: ModuleExportsGuard
     private registration?: { alias: string; definition?: Definition }
-    private queue: Promise<unknown> = Promise.resolve()
+    private queue = Promise.resolve()
 
     private readonly bridge: ModuleBridge | undefined
     private readonly init: ModuleInit
@@ -168,7 +169,10 @@ export class IsolatedModuleRuntime {
             }
         })
 
-        this.queue = execution.catch(() => {})
+        this.queue = execution.then(
+            () => {},
+            () => {},
+        )
 
         const result = await execution
 
@@ -221,24 +225,39 @@ export class IsolatedModuleRuntime {
             definition.create({ api: this.api, signal: this.abort.signal }),
         )
 
-        if (
-            !instance ||
-            !Object.hasOwn(instance, 'exports') ||
-            (instance.dispose !== undefined && typeof instance.dispose !== 'function')
-        ) {
+        const dispose = instance?.dispose
+
+        if (!instance || (dispose !== undefined && typeof dispose !== 'function')) {
             throw new Error('PulseSync modules: initialization-failed')
         }
 
-        if (this.abort.signal.aborted) {
-            instance.dispose?.()
+        const cleanup = dispose?.bind(instance)
+
+        if (cleanup) {
+            this.cleanups.add(cleanup)
+        }
+
+        try {
             this.assertActive()
-        }
 
-        if (instance.dispose) {
-            this.cleanups.add(instance.dispose)
-        }
+            if (!Object.hasOwn(instance, 'exports')) {
+                throw new Error('PulseSync modules: initialization-failed')
+            }
 
-        return this.exportsGuard.wrap(instance.exports)
+            return await this.exportsGuard.wrap(instance.exports)
+        } catch (error) {
+            if (cleanup) {
+                this.releaseInstance(cleanup)
+            }
+
+            throw error
+        }
+    }
+
+    private releaseInstance(cleanup: () => void) {
+        if (this.cleanups.delete(cleanup)) {
+            runAddonCleanup(() => this.diagnostics.invoke('modules.cleanup', 'module', cleanup))
+        }
     }
 
     readonly load = <T = unknown>(alias: string, options: Options): Promise<T> =>
@@ -261,16 +280,13 @@ export class IsolatedModuleRuntime {
         const bridge = this.bridge
 
         if (bridge) {
-            void this.diagnostics.invoke('modules.dispose', 'module', () => bridge.dispose()).catch(() => {})
+            runAddonCleanup(() => this.diagnostics.invoke('modules.dispose', 'module', () => bridge.dispose()))
         }
 
         for (const cleanup of this.cleanups) {
-            try {
-                this.diagnostics.invoke('modules.cleanup', 'module', cleanup)
-            } catch {}
+            this.releaseInstance(cleanup)
         }
 
-        this.cleanups.clear()
         this.loads.clear()
     }
 }
