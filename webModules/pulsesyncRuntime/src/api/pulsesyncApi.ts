@@ -17,7 +17,7 @@ import {
     clearMetadataOverrides,
     applyMetadataResponse,
 } from '../features/metadataOverrides';
-import { registerNativeMetadataModel } from '../features/metadataLive';
+import { registerNativeMetadataModel, releasePlayerMetadata } from '../features/metadataLive';
 import { registerNativeMetadataRoot } from '../features/libraryLive';
 import { registerNativeLocalTracks, listLocalTracks, onLocalTracksChange } from '../features/localTracks';
 import { navigate } from '../features/navigation';
@@ -462,6 +462,10 @@ export function ensurePulseSyncApi(services: RuntimeServices): PulseSyncApi {
 
             if (next === currentPlayer) {
                 return;
+            }
+
+            if (currentPlayer) {
+                releasePlayerMetadata();
             }
 
             currentPlayer = next;
