@@ -217,6 +217,16 @@ export function installListeningRuntime(): void {
             return;
         }
 
+        const now = performance.now();
+        const deliveryMs = frame.capturedAtMs === undefined ? 0 : Math.max(0, Date.now() - frame.capturedAtMs);
+        const capturedAt = now - deliveryMs;
+
+        if (deliveryMs >= frame.validForMs) {
+            disable('frame_expired');
+
+            return;
+        }
+
         const nextIntent = JSON.stringify([
             frame.roomId,
             frame.epoch,
@@ -231,8 +241,6 @@ export function installListeningRuntime(): void {
             frame.target?.playbackRate,
             frame.target?.confirmationId,
         ]);
-        const now = performance.now();
-
         const expired = latest && now - receivedAt >= latest.validForMs;
 
         if (!frame.ugc || expired) {
@@ -241,7 +249,7 @@ export function installListeningRuntime(): void {
 
         const expected = latest?.target
             ? latest.target.positionMs +
-              (latest.target.status === 'playing' ? (now - receivedAt) * latest.target.playbackRate : 0)
+              (latest.target.status === 'playing' ? (capturedAt - receivedAt) * latest.target.playbackRate : 0)
             : 0;
         const seek =
             frame.target &&
@@ -279,7 +287,7 @@ export function installListeningRuntime(): void {
         }
 
         latest = frame;
-        receivedAt = performance.now();
+        receivedAt = capturedAt;
 
         if (frame.role === 'listener' && currentFrame()) {
             ugc.prepare(frame);

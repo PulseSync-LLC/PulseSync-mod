@@ -17,6 +17,7 @@ export type ListeningAction =
 export interface ListeningFrame {
     protocolVersion: 1;
     enabled: boolean;
+    capturedAtMs?: number;
     canLeave?: boolean;
     roomPanel?: boolean;
     trackSuggestions?: boolean;
@@ -77,6 +78,13 @@ export function parseFrame(value: unknown): ListeningFrame | null {
         target = record(frame.target),
         command = record(frame.command),
         action = record(command.action);
+    const playingUpload =
+        frame.enabled &&
+        frame.role === 'listener' &&
+        target.status === 'playing' &&
+        uuid(target.confirmationId) &&
+        uuid(frame.ugc?.streamId) &&
+        record(target.item).trackId === 'ugc-' + frame.ugc.streamId;
     const validAction =
         (action.type === 'setPaused' && typeof action.paused === 'boolean') ||
         (action.type === 'seek' && integer(action.positionMs, 0, 86400000)) ||
@@ -100,7 +108,8 @@ export function parseFrame(value: unknown): ListeningFrame | null {
         !(frame.roomId === null || uuid(frame.roomId)) ||
         !integer(frame.epoch) ||
         !integer(frame.revision) ||
-        !integer(frame.validForMs, 0, 3000) ||
+        (frame.capturedAtMs !== undefined && !integer(frame.capturedAtMs, 1)) ||
+        !integer(frame.validForMs, 0, playingUpload ? 8000 : 3000) ||
         !Array.isArray(frame.queue) ||
         frame.queue.length > 32 ||
         !frame.queue.every(item) ||

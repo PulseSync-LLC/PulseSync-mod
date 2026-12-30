@@ -225,11 +225,12 @@ export class NativeUploadPlayer {
     };
     private setup?: Promise<void>;
     private closed = false;
-    private pending?: { operation: Promise<unknown>; name: Operation; start: boolean };
+    private pending?: { operation: Promise<unknown>; name: Operation; start: boolean; cleanup?: () => void };
     private recovery?: { reason: Reason; operation: Operation; retryAt: number };
     private recoveries: number[] = [];
     private readonly speedOverrides = new WeakMap<Playback, { original: number; applied: number }>();
     private metadata?: UploadMetadata;
+    private latest?: { frame: ListeningFrame; receivedAt: number };
     private readonly metadataDeadline = performance.now() + 200;
     private nextSeekAt = 0;
 
@@ -391,10 +392,59 @@ export class NativeUploadPlayer {
         }
     }
 
-    private run(operation: Promise<unknown>, name: Operation) {
+    private play(playback: Playback, entity: Playback) {
+        const player = playback.mediaController.getMediaPlayerForEntity(entity);
+        const owner = player?.currentMediaPlayer ?? player;
+        const audio: HTMLMediaElement | undefined = owner?.currentAudioElement?.value;
+        const operation = playback.play();
+
+        if (!audio?.addEventListener || !owner?.setProgress) {
+            this.run(operation, 'play');
+
+            return;
+        }
+
+        const align = async () => {
+            const latest = this.latest;
+            const target = latest?.frame.target;
+
+            if (
+                this.pending?.operation !== operation ||
+                !this.current() ||
+                !this.ownsPlayer ||
+                !latest ||
+                !target?.confirmationId ||
+                target.status !== 'playing' ||
+                !entity.playId ||
+                owner.activePlayId !== entity.playId ||
+                playback.state.currentMediaPlayer.value !== player ||
+                (player.currentMediaPlayer ?? player) !== owner ||
+                owner.currentAudioElement.value !== audio ||
+                audio.seeking ||
+                audio.error
+            ) {
+                return;
+            }
+
+            const expected = expectedPosition(target, latest.receivedAt);
+
+            if (Math.abs(audio.currentTime * 1000 - expected) > targetPositionTolerance(latest.frame)) {
+                // Sonata's top-level seek restarts a pending play. Seek the loaded media instead.
+                await owner.setProgress(expected / 1000);
+            }
+        };
+        const onReady = () => void align().catch(() => {});
+        const options = { capture: true, once: true };
+
+        audio.addEventListener('canplay', onReady, options);
+        this.run(operation, 'play', () => audio.removeEventListener('canplay', onReady, options));
+    }
+
+    private run(operation: Promise<unknown>, name: Operation, cleanup?: () => void) {
         const start = name === 'play' || name === 'resume';
 
-        this.pending = { operation, name, start };
+        this.pending?.cleanup?.();
+        this.pending = { operation, name, start, cleanup };
 
         void operation
             .catch((error: unknown) => {
@@ -417,6 +467,7 @@ export class NativeUploadPlayer {
                     return;
                 }
 
+                this.pending.cleanup?.();
                 this.pending = undefined;
 
                 const installed = name === 'install' && this.hasBinding;
@@ -436,6 +487,7 @@ export class NativeUploadPlayer {
             return null;
         }
 
+        this.latest = { frame, receivedAt };
         this.metadata = uploadMetadata(frame.ugc?.metadata) ?? this.metadata;
 
         if (this.pending?.name === 'install') {
@@ -514,7 +566,7 @@ export class NativeUploadPlayer {
             pair.positionSec = expected / 1000;
 
             if (playing) {
-                this.run(playback.play(), 'play');
+                this.play(playback, entity);
 
                 return null;
             }
@@ -540,7 +592,11 @@ export class NativeUploadPlayer {
         const positionMs = audio.currentTime * 1000;
 
         if (Math.abs(positionMs - expected) > tolerance) {
-            if (!audio.seeking && performance.now() >= this.nextSeekAt) {
+            if (
+                (status === 'paused' || audio.readyState >= 2) &&
+                !audio.seeking &&
+                performance.now() >= this.nextSeekAt
+            ) {
                 this.nextSeekAt = performance.now() + 250;
                 this.run(playback.setProgress(expected / 1000), 'seek');
             }
@@ -570,6 +626,8 @@ export class NativeUploadPlayer {
 
     async close() {
         this.closed = true;
+        this.pending?.cleanup?.();
+        this.pending = undefined;
         removeTrackReplacement(this.id, this.id);
 
         await this.releaseBinding(this.setup);
