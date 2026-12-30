@@ -12,6 +12,11 @@ const scrobblerTypeEnum_1 = require('../../constants/scrobblerTypeEnum');
 const node_path_1 = require('node:path');
 const node_fs_1 = require('node:fs');
 const env_paths_1 = require('env-paths');
+
+function hasPendingUploadMetadata(track) {
+    return track.trackSource === 'UGC' && track.realId === '' && (!track.title || !track.artists?.[0]?.name || !(track.durationMs > 0));
+}
+
 class LastFmScrobbler {
     /* #endregion */
     constructor(apiKey, sharedSecret, baseUrl) {
@@ -157,6 +162,12 @@ class LastFmScrobbler {
         this.currentTrack = playingState.track;
         if (playingState.isPlaying) this.startTrackPlayback();
     }
+    refreshTrackMetadata({ track, isPlaying }) {
+        if (this.currentTrack?.id !== track.id) return;
+        const wasIncomplete = hasPendingUploadMetadata(this.currentTrack);
+        this.currentTrack = track;
+        if (wasIncomplete && isPlaying && this.currentTrackStartTime !== null && !hasPendingUploadMetadata(track)) void this.updateNowPlaying(track);
+    }
     isPlaybackStateChanged(playingState) {
         return this.currentTrack?.id === playingState.track?.id && (playingState.isPlaying ? this.currentTrackStartTime === null : this.currentTrackStartTime !== null);
     }
@@ -175,7 +186,7 @@ class LastFmScrobbler {
     startTrackPlayback() {
         if (!this.currentTrack) return;
         this.currentTrackStartTime = Date.now();
-        void this.updateNowPlaying(this.currentTrack);
+        if (!hasPendingUploadMetadata(this.currentTrack)) void this.updateNowPlaying(this.currentTrack);
     }
     pauseTrackPlayback() {
         if (!this.currentTrack || !this.currentTrackStartTime) return;
@@ -183,7 +194,7 @@ class LastFmScrobbler {
         this.currentTrackStartTime = null;
     }
     maybeScrobbleCurrentTrack() {
-        if (!this.currentTrack) return false;
+        if (!this.currentTrack || hasPendingUploadMetadata(this.currentTrack)) return false;
         const totalPlayedTime = this.calculateTotalPlayedTime();
         if (!this.isTrackEligibleForScrobble(this.currentTrack, totalPlayedTime)) return false;
 
