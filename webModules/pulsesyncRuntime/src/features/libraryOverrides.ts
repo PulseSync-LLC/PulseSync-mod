@@ -14,6 +14,8 @@ type Registration = {
 const registrations = new Map<string, Registration>();
 const MAX_NATIVE_ITEMS = 5000;
 const PAGE_SIZE = 100;
+const PAGE_CONCURRENCY = 3;
+const CACHE_TTL = 30_000;
 let revision = 0;
 const listCache = new Map<string, { expires: number; total: number; items: any[] }>();
 const pendingLists = new Map<string, Promise<any[] | undefined>>();
@@ -494,6 +496,7 @@ async function collectUncached(
     request: Data,
     first: any,
     invoke: ResourceInvoke,
+    signal?: AbortSignal,
 ): Promise<any[] | undefined> {
     const key =
         method === 'getArtistTracks' || method === 'landingTracks'
@@ -523,29 +526,34 @@ async function collectUncached(
         return first[key];
     }
 
+    const generation = revision;
     const all: any[] = [];
+    const pages = Math.ceil(total / PAGE_SIZE);
 
-    for (let p = 0; p < Math.ceil(total / PAGE_SIZE); p++) {
-        const response =
-            page === p && size === PAGE_SIZE ? first : await invoke({ ...request, page: p, pageSize: PAGE_SIZE });
-
-        if (!Array.isArray(response?.[key])) {
+    for (let start = 0; start < pages; start += PAGE_CONCURRENCY) {
+        if (generation !== revision || signal?.aborted) {
             return undefined;
         }
 
-        all.push(...response[key]);
+        const batch = Array.from({ length: Math.min(PAGE_CONCURRENCY, pages - start) }, async (_, offset) => {
+            const p = start + offset;
+
+            return page === p && size === PAGE_SIZE ? first : invoke({ ...request, page: p, pageSize: PAGE_SIZE });
+        });
+
+        for (const response of await Promise.all(batch)) {
+            if (!Array.isArray(response?.[key])) {
+                return undefined;
+            }
+
+            all.push(...response[key]);
+        }
     }
 
-    return all;
+    return signal?.aborted ? undefined : all;
 }
 
-async function collect(
-    method: string,
-    request: Data,
-    first: any,
-    invoke: ResourceInvoke,
-    signal?: AbortSignal,
-): Promise<any[] | undefined> {
+function listKey(method: string, request: Data, total: number) {
     const { page: _page, pageSize: _pageSize, ...identity } = request;
 
     if (identity.source) {
@@ -560,8 +568,18 @@ async function collect(
         identity.source = source;
     }
 
+    return method + JSON.stringify(identity) + ':' + total;
+}
+
+async function collect(
+    method: string,
+    request: Data,
+    first: any,
+    invoke: ResourceInvoke,
+    signal?: AbortSignal,
+): Promise<any[] | undefined> {
     const total = Number(first?.pager?.total),
-        key = method + JSON.stringify(identity) + ':' + total;
+        key = listKey(method, request, total);
     const cached = listCache.get(key);
 
     if (cached && cached.expires > Date.now() && cached.total === total) {
@@ -572,14 +590,14 @@ async function collect(
     let pending = !signal ? pendingLists.get(key) : undefined;
 
     if (!pending) {
-        pending = collectUncached(method, request, first, invoke).then((items) => {
+        pending = collectUncached(method, request, first, invoke, signal).then((items) => {
             if (items && revision === generation) {
                 if (listCache.size >= 16) {
                     listCache.delete(listCache.keys().next().value!);
                 }
 
                 listCache.set(key, {
-                    expires: Date.now() + 30000,
+                    expires: Date.now() + CACHE_TTL,
                     total,
                     items: copyResourceData(items, 8 * 1024 * 1024, true),
                 });
@@ -604,6 +622,59 @@ async function collect(
     const items = await pending;
 
     return items ? copyResourceData(items, 8 * 1024 * 1024, true) : undefined;
+}
+
+function countMerged(items: any[], entries: Data[]) {
+    const ids = new Set(items.map((item) => String(item?.id ?? item)));
+
+    for (const entry of entries) {
+        ids.add(entry.entity.id);
+    }
+
+    return ids.size;
+}
+
+async function adjustArtistCounts(
+    artistId: string,
+    patch: Data,
+    counts: Data,
+    auxiliary: ResourceAuxiliary,
+    signal?: AbortSignal,
+) {
+    const generation = revision;
+
+    if (patch.tracks.length && !signal?.aborted) {
+        const ids = await auxiliary('getArtistTrackIds', { artistId });
+
+        if (Array.isArray(ids)) {
+            counts.tracks = countMerged(ids, patch.tracks);
+        }
+    }
+
+    if (!patch.albums.length || generation !== revision || signal?.aborted) {
+        return;
+    }
+
+    const request = { artistId, page: 0, pageSize: PAGE_SIZE };
+    const cached = listCache.get(listKey('getDirectAlbums', request, Number(counts.directAlbums)));
+
+    if (cached && cached.total === Number(counts.directAlbums) && cached.expires > Date.now()) {
+        counts.directAlbums = countMerged(cached.items, patch.albums);
+
+        return;
+    }
+
+    const first = await auxiliary('getDirectAlbums', request);
+
+    if (generation !== revision || signal?.aborted) {
+        return;
+    }
+
+    const all = await collect('getDirectAlbums', request, first, (r) => auxiliary('getDirectAlbums', r), signal);
+
+    if (all && generation === revision && !signal?.aborted) {
+        counts.directAlbums = countMerged(all, patch.albums);
+    }
 }
 
 function getArtistId(request: Data): string {
@@ -812,28 +883,7 @@ export async function runLibraryResource(
 
         if (result.artist?.counts && auxiliary) {
             try {
-                if (patch.tracks.length) {
-                    const ids = await auxiliary('getArtistTrackIds', { artistId });
-
-                    if (Array.isArray(ids)) {
-                        result.artist.counts.tracks = merge(ids, patch.tracks, undefined, (value) => value.id).length;
-                    }
-                }
-
-                if (patch.albums.length) {
-                    const first = await auxiliary('getDirectAlbums', { artistId, page: 0, pageSize: PAGE_SIZE });
-                    const all = await collect(
-                        'getDirectAlbums',
-                        { artistId, page: 0, pageSize: PAGE_SIZE },
-                        first,
-                        (r) => auxiliary('getDirectAlbums', r),
-                        signal,
-                    );
-
-                    if (all) {
-                        result.artist.counts.directAlbums = merge(all, patch.albums).length;
-                    }
-                }
+                await adjustArtistCounts(artistId, patch, result.artist.counts, auxiliary, signal);
             } catch {
                 return response;
             }
