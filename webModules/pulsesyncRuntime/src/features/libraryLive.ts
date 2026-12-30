@@ -2,7 +2,12 @@ import { registerNativePlayerRoot, type NativePlayerAdapter } from './nativePlay
 
 type Store = Record<string, any>;
 type Changes = { artists: Iterable<string>; albums: Iterable<string>; tracks: Iterable<string> };
-type Root = { store: Store; environment: (store: Store) => Store };
+type Root = {
+    store: Store;
+    environment: (store: Store) => Store;
+    adapter?: NativePlayerAdapter;
+    deferred?: { page: Store; route: string; tracks: Set<string>; dispose: () => void };
+};
 
 const roots = new Set<Root>();
 const pendingArtists = new Set<string>();
@@ -17,13 +22,14 @@ export function registerNativeMetadataRoot(
     environment: Root['environment'],
     adapter?: NativePlayerAdapter,
 ) {
-    const entry = { store, environment };
+    const entry: Root = { store, environment, adapter };
 
     roots.add(entry);
 
     const disposePlayer = registerNativePlayerRoot(store, adapter);
 
     return () => {
+        entry.deferred?.dispose();
         disposePlayer();
         roots.delete(entry);
     };
@@ -66,6 +72,74 @@ function routeId(type: 'album' | 'artist') {
     }
 
     return new URLSearchParams(window.location.search).get(`${type}Id`) ?? '';
+}
+
+function deferUntilLoaded(
+    root: Root,
+    type: 'artist' | 'album',
+    id: string,
+    route: string,
+    tracks: Set<string>,
+    loading: () => boolean,
+) {
+    const { adapter } = root;
+    const page = root.store[type];
+
+    if (!adapter || !loading()) {
+        return false;
+    }
+
+    if (root.deferred && root.deferred.page === page && root.deferred.route === route) {
+        for (const track of tracks) {
+            root.deferred.tracks.add(track);
+        }
+
+        return true;
+    }
+
+    root.deferred?.dispose();
+
+    const changed = new Set(tracks);
+    let queued = false;
+    const dispose = adapter.subscribe(page, () => {
+        if (queued) {
+            return;
+        }
+
+        queued = true;
+        queueMicrotask(() => {
+            queued = false;
+
+            if (!roots.has(root) || root.deferred?.dispose !== dispose) {
+                return;
+            }
+
+            const active =
+                currentRoute() === route &&
+                root.store[type] === page &&
+                adapter.isAlive(page) &&
+                String(page.id) === id;
+
+            if (active && loading()) {
+                return;
+            }
+
+            dispose();
+            root.deferred = undefined;
+
+            if (active) {
+                notifyLibraryChanges({
+                    artists: type === 'artist' ? [id] : [],
+                    albums: type === 'album' ? [id] : [],
+                    tracks: changed,
+                });
+            }
+        });
+    });
+
+    root.deferred = { page, route, tracks: changed, dispose };
+
+    return true;
 }
 
 async function refreshAlbum(root: Root, ids: Set<string>, generation: number, route: string) {
@@ -151,13 +225,31 @@ async function refreshArtist(root: Root, ids: Set<string>, tracks: Set<string>, 
     const id = routeId('artist');
     const page = root.store.artist;
 
-    if (!id || String(page?.id) !== id || !page?.meta) {
+    if (!id || String(page?.id) !== id) {
         return;
     }
 
     const stillCurrent = () =>
         roots.has(root) && revision === generation && currentRoute() === route && String(page.id) === id;
     const subpage = window.location.pathname.split('/')[2];
+
+    if (
+        ids.has(id) &&
+        deferUntilLoaded(
+            root,
+            'artist',
+            id,
+            route,
+            tracks,
+            () => page.infoLoadingState?.isLoading || (subpage === 'tracks' && page.fullTracksListSubpage?.isLoading),
+        )
+    ) {
+        return;
+    }
+
+    if (!page.meta) {
+        return;
+    }
 
     if (!ids.has(id)) {
         const list = page.fullTracksListSubpage;

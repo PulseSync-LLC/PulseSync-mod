@@ -756,7 +756,7 @@ export async function runLibraryResource(
     auxiliary?: ResourceAuxiliary,
     signal?: AbortSignal,
 ): Promise<any> {
-    if (!registrations.size) {
+    if (!registrations.size && resource !== 'artists' && resource !== 'landing') {
         return invoke(request);
     }
 
@@ -794,6 +794,11 @@ export async function runLibraryResource(
     }
 
     const response = await invoke(request);
+
+    if (!registrations.size) {
+        return response;
+    }
+
     const artistId = getArtistId(request),
         patch = lookup('artists', artistId);
 
