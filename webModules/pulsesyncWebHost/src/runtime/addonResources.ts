@@ -8,7 +8,7 @@ import type {
     PulseSyncWebHostClient,
 } from '../contracts'
 import { createAddonModals } from './addonModals'
-import { getAddonClientArgs } from './addonClientPolicy'
+import { canCallAddonClient, getAddonClientArgs } from './addonClientPolicy'
 import { subscribeAddonListener } from './addonLifecycle'
 import type { PulseSyncRouteSnapshot } from '@pulsesync/yamusic-types'
 import type { AddonDiagnostics } from './addonDiagnostics'
@@ -168,7 +168,7 @@ export function createAddonClient(
                 }
 
                 return (...args: unknown[]) => {
-                    if (property !== 'closeModal') {
+                    if (!canCallAddonClient(lifetime, property)) {
                         lifetime.throwIfAborted()
                     }
 

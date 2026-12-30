@@ -4,6 +4,7 @@ import { resolveStandardSlot } from '../slots'
 import { resolveAddonMountTargets } from '../mountTargets'
 import { createAddonApi } from './pulsesyncApi'
 import { runAddonCleanup } from './addonLifecycle'
+import { withAddonClientCleanup } from './addonClientPolicy'
 
 export type RegisteredAddon = {
     api: PulseSyncAddonApi
@@ -60,12 +61,14 @@ function unregisterAddonInternal(addonId: string, expectedGeneration: number | u
     }
 
     addons.delete(addonId)
-    addon.lifetime.abort(new DOMException('Addon disabled', 'AbortError'))
+    withAddonClientCleanup(addon.api.signal, () => {
+        addon.lifetime.abort(new DOMException('Addon disabled', 'AbortError'))
 
-    runAddonCleanup(
-        () => addon.cleanup?.(),
-        error => addon.api.logger.error('Cleanup failed', error),
-    )
+        runAddonCleanup(
+            () => addon.cleanup?.(),
+            error => addon.api.logger.error('Cleanup failed', error),
+        )
+    })
 
     emitRegistryChange()
 

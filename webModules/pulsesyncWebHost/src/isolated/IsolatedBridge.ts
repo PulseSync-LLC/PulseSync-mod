@@ -18,6 +18,7 @@ import { MAX_MOD_SETTING_SUBSCRIPTIONS, isPublicModSetting, type ModSettingValue
 import { createAddonAssets, createAddonIdentity, createAddonNamespaces } from '../runtime/addonResources'
 import { createAddonNet } from '../runtime/addonNet'
 import { createAddonLifecycle, runAddonCleanup } from '../runtime/addonLifecycle'
+import { canCallAddonClient } from '../runtime/addonClientPolicy'
 import { createAddonStorage } from '../runtime/addonStorage'
 import {
     AddonDiagnostics,
@@ -367,9 +368,9 @@ export class IsolatedBridge {
                     }
 
                     return (...args: unknown[]) =>
-                        signal.aborted && property !== 'closeModal'
-                            ? Promise.reject(signal.reason)
-                            : this.callApi(property, args)
+                        canCallAddonClient(signal, property)
+                            ? this.callApi(property, args)
+                            : Promise.reject(signal.reason)
                 },
                 has: (_target, property) =>
                     property === 'getSettings' ||

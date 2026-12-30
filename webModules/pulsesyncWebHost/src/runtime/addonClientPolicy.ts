@@ -1,15 +1,48 @@
+const clearMethods = new Set([
+    'clearNativeLyricsTimings',
+    'clearNativeLyricsOverride',
+    'clearLibraryOverrides',
+    'clearMetadataOverrides',
+    'clearTrackReplacements',
+    'clearTrackDownloads',
+    'clearAddonModals',
+    'clearAddonNotifications',
+])
+const removeMethods = new Set([
+    'removeTrackReplacement',
+    'removeLibraryOverride',
+    'removeMetadataOverride',
+    'cancelTrackDownload',
+])
+
+let cleanupSignal: AbortSignal | undefined
+
+export function withAddonClientCleanup(signal: AbortSignal, cleanup: () => void) {
+    const previous = cleanupSignal
+
+    cleanupSignal = signal
+
+    try {
+        cleanup()
+    } finally {
+        cleanupSignal = previous
+    }
+}
+
+export function canCallAddonClient(signal: AbortSignal, method: string) {
+    return (
+        !signal.aborted ||
+        method === 'closeModal' ||
+        (signal === cleanupSignal && (clearMethods.has(method) || removeMethods.has(method)))
+    )
+}
+
 export function getAddonClientArgs(method: string, args: unknown[], ownerId: string): unknown[] {
+    if (method === 'getSettings' || clearMethods.has(method)) {
+        return [ownerId]
+    }
+
     switch (method) {
-        case 'getSettings':
-        case 'clearNativeLyricsTimings':
-        case 'clearNativeLyricsOverride':
-        case 'clearLibraryOverrides':
-        case 'clearMetadataOverrides':
-        case 'clearTrackReplacements':
-        case 'clearTrackDownloads':
-        case 'clearAddonModals':
-        case 'clearAddonNotifications':
-            return [ownerId]
         case 'setNativeLyricsTimings':
         case 'setNativeLyricsOverride':
         case 'setLibraryOverrides':

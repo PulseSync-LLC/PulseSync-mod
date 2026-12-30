@@ -7,6 +7,7 @@ import { AddonModals } from '../components/AddonModals'
 import type { Cleanup, PulseSyncAddonDefinition, PulseSyncAddonFactory, PulseSyncWebHostApi } from '../contracts'
 import { clearAddonModalSessions } from '../runtime/addonModals'
 import { runAddonCleanup } from '../runtime/addonLifecycle'
+import { withAddonClientCleanup } from '../runtime/addonClientPolicy'
 import { IsolatedAddonHost } from './IsolatedAddonHost'
 import { IsolatedBridge } from './IsolatedBridge'
 import { IsolatedTargetRegistry } from './IsolatedTargetRegistry'
@@ -436,23 +437,23 @@ export class IsolatedWebHostRuntime {
             this.clearRegistrationTimer()
         }
 
-        activation?.abort(new DOMException('Addon disabled', 'AbortError'))
+        if (activation) {
+            withAddonClientCleanup(api?.signal ?? activation.signal, () => {
+                activation.abort(new DOMException('Addon disabled', 'AbortError'))
 
-        if (api) {
-            runAddonCleanup(() => clearAddonModalSessions(api.modals))
+                if (cleanup) {
+                    runAddonCleanup(
+                        () => this.bridge.diagnostics.invoke('addon.cleanup', 'lifecycle', cleanup),
+                        error => this.bridge.log('error', ['Addon cleanup failed', error]),
+                    )
+                }
+            })
         }
 
         if (hadDefinition || this.disposed) {
             for (const modals of this.moduleModals.values()) {
                 runAddonCleanup(() => clearAddonModalSessions(modals))
             }
-        }
-
-        if (cleanup) {
-            runAddonCleanup(
-                () => this.bridge.diagnostics.invoke('addon.cleanup', 'lifecycle', cleanup),
-                error => this.bridge.log('error', ['Addon cleanup failed', error]),
-            )
         }
 
         if (this.reactRoot && !this.disposed) {
