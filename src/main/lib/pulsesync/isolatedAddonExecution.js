@@ -236,7 +236,10 @@ const normalizeCanonicalSnapshot = (payload, onBlocked = () => {}) => {
         throw createBlockedAddonError('<snapshot>', 'invalid-runtime', `runtime ${String(payload.runtime)} is not isolated`);
     }
 
-    const sourceAddons = Array.isArray(payload?.addons) ? payload.addons : [];
+    if (!Array.isArray(payload?.addons)) {
+        throw createBlockedAddonError('<snapshot>', 'invalid-snapshot', 'snapshot must contain an addons array');
+    }
+    const sourceAddons = payload.addons;
     if (sourceAddons.length > 256) {
         throw createBlockedAddonError('<snapshot>', 'too-many-addons', 'snapshot contains more than 256 addons');
     }

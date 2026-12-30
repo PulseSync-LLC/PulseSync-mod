@@ -88,6 +88,10 @@ async function sendRecoveryAction(action: 'begin' | 'complete' | 'failure', asse
             ...(reason ? { reason } : {}),
         })
     } catch (error) {
+        if (action === 'begin') {
+            throw error
+        }
+
         console.error(`[PulseSync WebHost] Legacy addon recovery ${action} failed for ${recoveryAsset.id}:`, error)
 
         return { allowed: false, quarantined: false }
@@ -144,29 +148,33 @@ async function applyScript(asset: LegacyScriptAsset) {
     }
 }
 
-function normalizeSnapshot(snapshot: unknown): LegacyAssetsSnapshot | null {
+function normalizeSnapshot(snapshot: unknown): LegacyAssetsSnapshot {
     if (!snapshot || typeof snapshot !== 'object') {
-        return null
+        throw new TypeError('Invalid legacy snapshot')
     }
 
     const value = snapshot as Partial<LegacyAssetsSnapshot>
 
-    if (value.runtime !== undefined && value.runtime !== LEGACY_ADDON_RUNTIME) {
-        return null
+    if (
+        (value.runtime !== undefined && value.runtime !== LEGACY_ADDON_RUNTIME) ||
+        !Array.isArray(value.styles) ||
+        !Array.isArray(value.scripts)
+    ) {
+        throw new TypeError('Invalid legacy snapshot')
     }
 
     return {
         runtime: LEGACY_ADDON_RUNTIME,
         revision: Number.isFinite(Number(value.revision)) ? Number(value.revision) : 0,
-        styles: Array.isArray(value.styles) ? value.styles : [],
-        scripts: Array.isArray(value.scripts) ? value.scripts : [],
+        styles: value.styles,
+        scripts: value.scripts,
     }
 }
 
 export async function applyLegacyAssetsSnapshot(snapshot: unknown) {
     const normalized = normalizeSnapshot(snapshot)
 
-    if (!normalized || normalized.revision <= lastAppliedRevision) {
+    if (normalized.revision <= lastAppliedRevision) {
         return false
     }
 
@@ -188,8 +196,18 @@ export async function applyLegacyAssetsSnapshot(snapshot: unknown) {
 
     styles.forEach(applyStyle)
 
+    const errors: unknown[] = []
+
     for (const script of scripts) {
-        await applyScript(script)
+        try {
+            await applyScript(script)
+        } catch (error) {
+            errors.push(error)
+        }
+    }
+
+    if (errors.length) {
+        throw new AggregateError(errors, 'Failed to apply legacy scripts')
     }
 
     lastAppliedRevision = normalized.revision

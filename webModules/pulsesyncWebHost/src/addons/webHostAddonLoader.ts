@@ -75,7 +75,7 @@ async function persistWebHostQuarantine(addon: WebHostAsset, failure: IsolatedAd
     }
 
     try {
-        await window.musicDesktop.pulsesync.addons.recover({
+        const result = await window.musicDesktop.pulsesync.addons.recover<{ quarantined?: boolean }>({
             runtime: 'webhost',
             action: 'quarantine',
             addonId: addon.id,
@@ -83,6 +83,10 @@ async function persistWebHostQuarantine(addon: WebHostAsset, failure: IsolatedAd
             reason: failure.category,
             details: [failure.message, failure.stack].filter(Boolean).join('\n'),
         })
+
+        if (result?.quarantined && !appliedAddons.has(addon.id)) {
+            void showRecoveryToast(addon, failure)
+        }
     } catch (error) {
         console.error(`[PulseSync WebHost] Failed to persist quarantine for ${addon.id}:`, error)
     }
@@ -173,15 +177,13 @@ function handleAddonFailure(addon: WebHostAsset, runtime: WebHostAssetRuntime, f
                   }
 
                   lastAppliedHash = ''
-                  applyWebHostAddonsSnapshot(snapshot)
+                  applySnapshot(snapshot)
               }
             : undefined
 
     reportAddonFailure(addon.id, error, retry)
 
-    if (shouldQuarantine) {
-        void showRecoveryToast(addon, failure)
-    } else {
+    if (!shouldQuarantine) {
         void reportRecoveryComplete(addon, failure.category)
     }
 
@@ -293,7 +295,9 @@ function normalizeAddon(value: unknown): WebHostAsset | null {
     }
 
     if (addon.type === 'theme') {
-        if (!baseAsset.css.trim() || baseAsset.css.trim() === '{}') {
+        const css = baseAsset.css.trim()
+
+        if (!css || css === '{}') {
             return null
         }
 
@@ -327,33 +331,40 @@ function normalizeAddon(value: unknown): WebHostAsset | null {
     }
 }
 
-function normalizeSnapshot(value: unknown): WebHostAddonsSnapshot | null {
+function normalizeSnapshot(value: unknown, skipHash?: string): WebHostAddonsSnapshot | null {
     if (!value || typeof value !== 'object') {
-        return null
+        throw new TypeError('Invalid WebHost snapshot')
     }
 
     const snapshot = value as Partial<WebHostAddonsSnapshot>
 
-    if (snapshot.runtime !== undefined && snapshot.runtime !== ISOLATED_ADDON_RUNTIME) {
+    if (
+        (snapshot.runtime !== undefined && snapshot.runtime !== ISOLATED_ADDON_RUNTIME) ||
+        !Array.isArray(snapshot.addons)
+    ) {
+        throw new TypeError('Invalid WebHost snapshot')
+    }
+
+    const hash = normalizeId(snapshot.hash)
+
+    if (hash && hash === skipHash) {
         return null
     }
 
     return {
         runtime: ISOLATED_ADDON_RUNTIME,
-        hash: normalizeId(snapshot.hash),
-        addons: Array.isArray(snapshot.addons)
-            ? snapshot.addons.map(normalizeAddon).filter((addon): addon is WebHostAsset => addon !== null)
-            : [],
+        hash,
+        addons: snapshot.addons.map(normalizeAddon).filter((addon): addon is WebHostAsset => addon !== null),
     }
 }
 
 export function applyWebHostAddonsSnapshot(value: unknown) {
-    const snapshot = normalizeSnapshot(value)
+    const snapshot = normalizeSnapshot(value, lastAppliedHash)
 
-    if (!snapshot || (snapshot.hash && snapshot.hash === lastAppliedHash)) {
-        return false
-    }
+    return snapshot ? applySnapshot(snapshot) : false
+}
 
+function applySnapshot(snapshot: WebHostAddonsSnapshot) {
     snapshotRevision += 1
 
     const nextAddons = new Map(snapshot.addons.map(addon => [addon.id, addon]))
