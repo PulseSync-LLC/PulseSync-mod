@@ -1,7 +1,47 @@
-import type { PulseSyncAddonMountTarget } from './contracts'
+import type { PulseSyncAddonMount, PulseSyncAddonMountTarget } from './contracts'
 
 const targetKeys = new WeakMap<Element, number>()
 let nextTargetKey = 0
+
+export function getMountAttributeFilter(mounts: readonly PulseSyncAddonMount[]) {
+    const attributes = new Set([
+        'data-pulsesync-slot',
+        'data-pulsesync-slots',
+        'data-pulsesync-standard-slot',
+        'data-test-id',
+        'class',
+        'id',
+    ])
+
+    for (const { target, watchAttributes } of mounts) {
+        if (Array.isArray(watchAttributes)) {
+            for (const name of watchAttributes) {
+                if (typeof name === 'string' && /^[a-zA-Z_][\w:-]*$/.test(name)) {
+                    attributes.add(name)
+                }
+            }
+
+            continue
+        }
+
+        if (typeof target === 'function') {
+            return undefined
+        }
+
+        const selector =
+            typeof target === 'string'
+                ? target
+                : target && typeof target === 'object' && 'selector' in target
+                  ? target.selector
+                  : ''
+
+        if (/[^a-zA-Z0-9_#.*>,+~\s-]/.test(selector)) {
+            return undefined
+        }
+    }
+
+    return [...attributes]
+}
 
 export function mountTargetKey(target: Element) {
     let key = targetKeys.get(target)

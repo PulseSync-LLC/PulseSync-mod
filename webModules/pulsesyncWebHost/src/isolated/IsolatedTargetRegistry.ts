@@ -1,6 +1,6 @@
 import type { Cleanup, PulseSyncAddonMountTarget, PulseSyncAddonDefinition } from '../contracts'
 import { resolveStandardSlot } from '../slots'
-import { resolveAddonMountTargets } from '../mountTargets'
+import { getMountAttributeFilter, resolveAddonMountTargets } from '../mountTargets'
 import type { IsolatedLog } from './contracts'
 
 export class IsolatedTargetRegistry {
@@ -99,37 +99,7 @@ export class IsolatedTargetRegistry {
             ...mounts.flatMap(mount => [...this.resolveMountTargets(mount.target), null]),
         ]
 
-        const slotAttributes = ['data-pulsesync-slot', 'data-pulsesync-slots', 'data-test-id', 'class', 'id']
-
-        // Plain class/id selectors do not depend on inline animation styles. Custom resolvers and
-        // complex selectors (including attribute and pseudo-class selectors) need the full observer.
-        const needsAllAttributes = mounts.some(({ target, watchAttributes }) => {
-            if (Array.isArray(watchAttributes)) {
-                return false
-            }
-
-            if (typeof target === 'function') {
-                return true
-            }
-
-            const selector = typeof target === 'string' ? target : 'selector' in target ? target.selector : ''
-
-            return /[^a-zA-Z0-9_#.*>,+~\s-]/.test(selector)
-        })
-        const attributeFilter = needsAllAttributes
-            ? undefined
-            : [
-                  ...new Set([
-                      ...slotAttributes,
-                      ...mounts.flatMap(({ watchAttributes }) =>
-                          Array.isArray(watchAttributes)
-                              ? watchAttributes.filter(
-                                    name => typeof name === 'string' && /^[a-zA-Z_][\w:-]*$/.test(name),
-                                )
-                              : [],
-                      ),
-                  ]),
-              ]
+        const attributeFilter = getMountAttributeFilter(mounts)
 
         let previous = resolve()
         let frame = 0
@@ -200,7 +170,7 @@ export class IsolatedTargetRegistry {
                 observer.observe(ancestor, {
                     childList: true,
                     attributes: true,
-                    attributeFilter: slotAttributes,
+                    attributeFilter,
                 })
             }
         }

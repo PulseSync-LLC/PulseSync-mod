@@ -1,4 +1,4 @@
-import { mountTargetKey } from '../mountTargets'
+import { getMountAttributeFilter, mountTargetKey } from '../mountTargets'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { installNativeSlotTooltips } from '../runtime/pulsesyncApi'
@@ -67,7 +67,7 @@ function samePortalTargets(previous: PortalTargets, current: PortalTargets) {
 }
 
 export function PulseSyncWebHost() {
-    useSyncExternalStore(subscribeRegistry, getRegistryRevision, getRegistryRevision)
+    const registryRevision = useSyncExternalStore(subscribeRegistry, getRegistryRevision, getRegistryRevision)
 
     const [, setDomRevision] = useState(0)
     const addons = getRegisteredAddons()
@@ -115,14 +115,23 @@ export function PulseSyncWebHost() {
             })
         })
 
-        observer.observe(document.body, { childList: true, subtree: true, attributes: true })
+        const mounts = [...getRegisteredAddons().values()].flatMap(({ definition, pending }) =>
+            pending ? [] : (definition.mounts ?? []),
+        )
+
+        observer.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: getMountAttributeFilter(mounts),
+        })
         checkTargets()
 
         return () => {
             cancelAnimationFrame(animationFrame)
             observer.disconnect()
         }
-    }, [hasPortals])
+    }, [hasPortals, registryRevision])
 
     const content: ReactNode[] = []
 
