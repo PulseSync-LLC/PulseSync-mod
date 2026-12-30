@@ -5127,16 +5127,21 @@
                                                                 disabled: !trackId,
                                                                 onClick: onDownloadClick,
                                                                 icon: (0, m.jsxs)('span', {
-                                                                    style: { display: 'flex', flexDirection: 'column', gap: '2px' },
+                                                                    style: { display: 'flex', position: 'relative' },
                                                                     children: [
-                                                                        (0, m.jsx)(I.t, { variant: 'download', size: 'xxs', style: { width: '24px', height: '24px' } }),
+                                                                        (0, m.jsx)(I.t, { variant: 'download', size: 'xxs', style: { width: '100%', height: '100%' } }),
                                                                         (0, m.jsx)('span', {
                                                                             style: {
+                                                                                position: 'absolute',
+                                                                                insetInline: '0.125rem',
+                                                                                insetBlockEnd: 0,
+                                                                                pointerEvents: 'none',
                                                                                 backgroundColor: 'var(--ym-controls-color-secondary-text-enabled)',
-                                                                                width: downloadProgress > 0 ? downloadProgress + '%' : '0%',
-                                                                                transition: 'width 0.3s, opacity 0.3s linear 0.5s',
+                                                                                transformOrigin: 'left',
+                                                                                transform: `scaleX(${Math.min(100, Math.max(0, downloadProgress)) / 100})`,
+                                                                                transition: 'transform 0.3s, opacity 0.3s linear 0.5s',
                                                                                 opacity: downloadProgress >= 0 && downloadProgress < 100 ? 1 : 0,
-                                                                                height: '2px',
+                                                                                height: '0.125rem',
                                                                                 borderRadius: '10px',
                                                                             },
                                                                         }),
