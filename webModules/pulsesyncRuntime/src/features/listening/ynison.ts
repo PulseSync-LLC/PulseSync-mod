@@ -282,7 +282,8 @@ export async function applyListeningFrame(
         throw new Error('ynison_unavailable');
     }
 
-    const desired = desiredPlayback(frame, receivedAt, local.playerState ?? controller.currentState.player_state);
+    const initialPlayer = local.playerState;
+    const desired = desiredPlayback(frame, receivedAt, initialPlayer ?? controller.currentState.player_state);
     let dispatched = false;
     let correctedAt = 0;
     let first = true;
@@ -293,9 +294,10 @@ export async function applyListeningFrame(
         const now = performance.now();
         const snapshot = first ? local : controller.getLocalPlaybackSnapshot?.();
 
+        const actual = first ? initialPlayer : snapshot?.playerState;
+
         first = false;
 
-        const actual = snapshot?.playerState;
         const selected = actual && queueMatches(actual, desired);
         const position = Math.min(
             actual && selected && actual.status.duration_ms > 0 ? actual.status.duration_ms : 86400000,

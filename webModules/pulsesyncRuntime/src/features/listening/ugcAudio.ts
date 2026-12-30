@@ -90,7 +90,7 @@ export function localPlaybackStatus(snapshot?: YnisonLocalSnapshot): string | un
     return snapshot?.playbackStatus ?? getPlayerInstance()?.state?.playerState?.status?.value;
 }
 
-export async function pauseForUpload(current: () => boolean): Promise<void> {
+export async function pauseLocalPlayback(current: () => boolean): Promise<void> {
     const controller = getYnison();
 
     if (controller && !(await waitForPlayback(controller, current, performance.now() + 5000))) {

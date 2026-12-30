@@ -55,7 +55,7 @@ export function installTrackSuggestions(
     currentFrame: () => ListeningFrame | null,
 ) {
     let menu: HTMLSpanElement | undefined;
-    let sending = false;
+    let sending: { roomId: string; epoch: number } | undefined;
     let pending: { id: string; roomId: string; epoch: number; timer: number; catalog: AbortController } | undefined;
 
     const close = () => {
@@ -89,6 +89,9 @@ export function installTrackSuggestions(
         }
 
         const { roomId, epoch } = frame;
+        const request = { roomId, epoch };
+
+        sending = request;
 
         try {
             const context = record(JSON.parse((event as CustomEvent<string>).detail));
@@ -100,11 +103,9 @@ export function installTrackSuggestions(
                 return;
             }
 
-            sending = true;
-
             const result = await desktop.suggestListeningTrack(roomId, epoch, track);
 
-            if (!isCurrent(roomId, epoch, 'listener')) {
+            if (sending !== request || !isCurrent(roomId, epoch, 'listener')) {
                 return;
             }
 
@@ -116,11 +117,13 @@ export function installTrackSuggestions(
                 toast('Ведущий сейчас не может получить предложение');
             }
         } catch {
-            if (isCurrent(roomId, epoch, 'listener')) {
+            if (sending === request && isCurrent(roomId, epoch, 'listener')) {
                 toast('Не удалось отправить предложение');
             }
         } finally {
-            sending = false;
+            if (sending === request) {
+                sending = undefined;
+            }
         }
     };
 
@@ -203,6 +206,10 @@ export function installTrackSuggestions(
 
     return {
         sync() {
+            if (sending && !isCurrent(sending.roomId, sending.epoch, 'listener')) {
+                sending = undefined;
+            }
+
             if (pending && !isCurrent(pending.roomId, pending.epoch, 'host')) {
                 close();
             }
@@ -226,6 +233,7 @@ export function installTrackSuggestions(
             }
         },
         dispose() {
+            sending = undefined;
             unsubscribe?.();
             removeMenu();
             close();

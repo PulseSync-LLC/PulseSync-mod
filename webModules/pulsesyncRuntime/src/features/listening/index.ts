@@ -1,4 +1,5 @@
 import { applyListeningFrame, targetPositionTolerance } from './ynison';
+import { getPlayerInstance } from '../../core/values';
 import {
     lockListeningControls,
     ownedByOtherDevice,
@@ -11,9 +12,9 @@ import { isUgcTrack, parseFrame } from './protocol';
 import { ListeningRoomPanel } from './roomPanel';
 import { installTrackSuggestions } from './trackSuggestions';
 import { installUgc } from './ugc';
-import { localPlaybackStatus, pauseForUpload } from './ugcAudio';
+import { localPlaybackStatus, pauseLocalPlayback } from './ugcAudio';
 import type { ListeningFrame } from './protocol';
-import type { ListeningSynchronization } from './nativeYnison';
+import type { ListeningSynchronization, YnisonController } from './nativeYnison';
 
 // Only the desktop client can enable the feature. No ticket or raw Ynison state is sent
 // through this bridge; Ynison ownership is reduced to a local following failure reason.
@@ -32,15 +33,15 @@ export function installListeningRuntime(): void {
     let reason: string | null = null;
     let synchronization: ListeningSynchronization = null;
     let confirmedTargetId: string | null = null;
-    let allowTakeover = false;
+    let takeover: { controller: YnisonController; until: number } | null = null;
     let button: HTMLSpanElement | undefined;
-    let leavingRoomId: string | null = null;
+    let leaving: { roomId: string; epoch: number } | null = null;
     let buttonAt = -Infinity;
     let intent = '';
     let scheduled = false;
     let disposed = false;
     const currentFrame = () =>
-        !disposed && latest && performance.now() - receivedAt < latest.validForMs ? latest : null;
+        !disposed && !leaving && latest && performance.now() - receivedAt < latest.validForMs ? latest : null;
     const trackSuggestions = installTrackSuggestions(desktop, currentFrame);
     const ugc = installUgc(desktop, currentFrame, () => scheduleProcess());
     const listeningWindow = window as Window & { pulseSyncListeningRole?: ListeningFrame['role'] };
@@ -61,6 +62,7 @@ export function installListeningRuntime(): void {
     const commands = new Set<string>();
     const disable = () => {
         latest = null;
+        leaving = null;
         ugc.reset();
         trackSuggestions.sync();
         intent = '';
@@ -73,18 +75,27 @@ export function installListeningRuntime(): void {
         reason = null;
         synchronization = null;
         confirmedTargetId = null;
-        allowTakeover = false;
+        takeover = null;
         lockListeningControls(0);
         button?.remove();
         button = undefined;
     };
     const resumePlayback = () => {
+        const frame = currentFrame();
+        const controller = getYnison();
+
+        if (!frame?.roomId || !controller || reason !== 'device_taken_over') {
+            return;
+        }
+
         try {
             if (reclaimLocalPlayback()) {
-                allowTakeover = true;
+                takeover = { controller, until: receivedAt + frame.validForMs };
                 reason = null;
+                retryAt = 0;
                 generation++;
                 roomPanel.close();
+                scheduleProcess();
             }
         } catch {
             reason = 'device_taken_over';
@@ -116,47 +127,50 @@ export function installListeningRuntime(): void {
 
         openRoom(anchor instanceof HTMLElement ? anchor : button);
     };
-    const leaveRoom = () => {
-        const frame = latest;
+    const leaveRoom = async () => {
+        const frame = currentFrame();
         const roomId = frame?.roomId;
 
-        if (
-            !roomId ||
-            frame.canLeave !== true ||
-            leavingRoomId ||
-            !desktop.leaveListeningRoom ||
-            performance.now() - receivedAt >= frame.validForMs
-        ) {
+        if (!roomId || frame.canLeave !== true || !desktop.leaveListeningRoom) {
             return;
         }
 
-        leavingRoomId = roomId;
+        const request = { roomId, epoch: frame.epoch };
+
+        leaving = request;
+        generation++;
+        takeover = null;
+        confirmedTargetId = null;
+        lockListeningControls(0);
         ugc.reset();
+        trackSuggestions.sync();
         updateButton(true);
-        void desktop
-            .leaveListeningRoom(roomId)
-            .then((result) => {
-                if (!result.ok) {
-                    throw new Error('Leave failed');
-                }
-            })
-            .catch(() => {
-                if (latest?.roomId !== roomId || disposed) {
-                    return;
-                }
 
-                roomPanel.error('Не удалось выйти из комнаты. Проверьте соединение с PulseSync и попробуйте ещё раз.');
-            })
-            .finally(() => {
-                leavingRoomId = null;
+        try {
+            const result = await desktop.leaveListeningRoom(roomId);
 
-                if (!disposed && latest) {
-                    updateButton(true);
-                }
-            });
+            if (!result.ok) {
+                throw new Error('Leave failed');
+            }
+
+            if (leaving === request) {
+                disable();
+            }
+        } catch {
+            if (leaving !== request) {
+                return;
+            }
+
+            leaving = null;
+            retryAt = 0;
+            trackSuggestions.sync();
+            updateButton(true);
+            roomPanel.error('Не удалось выйти из комнаты. Проверьте соединение с PulseSync и попробуйте ещё раз.');
+            scheduleProcess();
+        }
     };
     const updateButton = (force = false) => {
-        roomPanel.sync(latest?.roomId ?? null, leavingRoomId !== null, reason === 'device_taken_over', ugc.action);
+        roomPanel.sync(latest?.roomId ?? null, leaving !== null, reason === 'device_taken_over', ugc.action);
 
         if (!force && performance.now() - buttonAt < 1000) {
             return;
@@ -183,7 +197,7 @@ export function installListeningRuntime(): void {
         const control = JSON.stringify({
             kind: 'icon-button',
             icon: 'twoUsers',
-            disabled: leavingRoomId !== null,
+            disabled: leaving !== null,
             label,
             tooltip: label,
             variant: 'text',
@@ -250,23 +264,30 @@ export function installListeningRuntime(): void {
         }
 
         if (latest?.roomId !== frame.roomId || latest?.epoch !== frame.epoch) {
+            leaving = null;
             commands.clear();
             lastSource = null;
             waitingForUpload = null;
             reason = null;
-            allowTakeover = false;
+            takeover = null;
+
+            if (latest?.roomId === frame.roomId) {
+                roomPanel.close();
+            }
         }
 
         latest = frame;
         receivedAt = performance.now();
 
-        if (frame.role === 'listener' && frame.roomId !== leavingRoomId && currentFrame()) {
+        if (frame.role === 'listener' && currentFrame()) {
             ugc.prepare(frame);
         }
 
         trackSuggestions.sync();
         publishRole(frame);
-        lockListeningControls(frame.role === 'listener' ? receivedAt + frame.validForMs : 0);
+        lockListeningControls(
+            frame.role === 'listener' && !leaving && reason !== 'device_taken_over' ? receivedAt + frame.validForMs : 0,
+        );
         updateButton(true);
         scheduleProcess();
     };
@@ -283,13 +304,24 @@ export function installListeningRuntime(): void {
             return;
         }
 
-        const remote = ownedByOtherDevice();
-
-        if (!remote) {
-            allowTakeover = false;
+        if (leaving) {
+            return;
         }
 
-        if (remote && !allowTakeover) {
+        const controller = getYnison();
+        const remote = ownedByOtherDevice();
+
+        if (takeover && (!remote || takeover.controller !== controller || performance.now() >= takeover.until)) {
+            takeover = null;
+        }
+
+        if (remote && !takeover) {
+            if (reason !== 'device_taken_over') {
+                generation++;
+                synchronization = null;
+                retryAt = 0;
+            }
+
             reason = 'device_taken_over';
             confirmedTargetId = null;
         } else if (reason === 'device_taken_over') {
@@ -307,18 +339,13 @@ export function installListeningRuntime(): void {
             return;
         }
 
-        const snapshot = getYnison()?.getLocalPlaybackSnapshot?.();
-        const localTrack = frame.role === 'host' && frame.roomId ? currentLocalTrack(snapshot) : null;
+        const snapshot = controller?.getLocalPlaybackSnapshot?.();
+        const playerState = snapshot?.localTrackId ? null : (snapshot?.playerState ?? null);
+        const localTrack = frame.role === 'host' ? currentLocalTrack(snapshot, playerState) : null;
         const marked = frame.queue.some((item) => isUgcTrack(item.trackId));
         const receiving = frame.role === 'listener' && marked;
-        const uploadSource = leavingRoomId === frame.roomId ? null : ugc.sync(frame, snapshot, receivedAt);
-        const pendingUpload =
-            localTrack &&
-            snapshot?.localTrackId &&
-            frame.ugc &&
-            !ugc.hasUpload &&
-            !remote &&
-            leavingRoomId !== frame.roomId;
+        const uploadSource = ugc.sync(frame, snapshot, receivedAt);
+        const pendingUpload = localTrack && snapshot?.localTrackId && frame.ugc && !ugc.hasUpload && !remote;
 
         if (!pendingUpload || ['error', 'failed', 'stopped', 'ended'].includes(snapshot.playbackStatus)) {
             waitingForUpload = null;
@@ -337,7 +364,7 @@ export function installListeningRuntime(): void {
 
         if (!unavailable) {
             warnedLocalTrack = null;
-        } else if (warnedLocalTrack !== localTrack && leavingRoomId !== frame.roomId) {
+        } else if (warnedLocalTrack !== localTrack) {
             warnedLocalTrack = localTrack;
             void window.pulsesyncApi
                 ?.showToast(
@@ -350,7 +377,7 @@ export function installListeningRuntime(): void {
 
         const nativeSource =
             !uploadSource && !localTrack
-                ? readListeningSource(reason, snapshot, synchronization, confirmedTargetId)
+                ? readListeningSource(reason, snapshot, synchronization, confirmedTargetId, playerState)
                 : null;
         const source =
             uploadSource ??
@@ -407,6 +434,10 @@ export function installListeningRuntime(): void {
             }
         }
 
+        const waiting = !receiving && !frame.target && frame.role === 'listener';
+        const directPause =
+            waiting && !nativeSource && snapshot?.canRestore && localPlaybackStatus(snapshot) === 'playing';
+
         if (
             busy ||
             ugc.controlsPlayer ||
@@ -414,10 +445,7 @@ export function installListeningRuntime(): void {
             reason === 'device_taken_over' ||
             (localTrack && !uploadSource && !marked) ||
             (receiving && localPlaybackStatus(snapshot) !== 'playing') ||
-            (!receiving &&
-                !frame.target &&
-                frame.role === 'listener' &&
-                (!snapshot?.playerState || snapshot.playerState.status.paused)) ||
+            (waiting && !directPause && (!playerState || (snapshot?.status ?? playerState.status).paused)) ||
             (!frame.target && !frame.command && frame.role !== 'listener')
         ) {
             return;
@@ -429,18 +457,25 @@ export function installListeningRuntime(): void {
 
         const currentGeneration = generation,
             capturedAt = receivedAt;
+        const player = getPlayerInstance();
         const current = () =>
-            latest !== null && generation === currentGeneration && performance.now() - receivedAt < latest.validForMs;
+            generation === currentGeneration &&
+            currentFrame() !== null &&
+            controller === getYnison() &&
+            player === getPlayerInstance() &&
+            (!ownedByOtherDevice() ||
+                Boolean(takeover && takeover.controller === controller && performance.now() < takeover.until));
         const targetId = frame.target?.confirmationId ?? null;
 
         busy = true;
 
         const uploadCommand = frame.role === 'host' && (marked || Boolean(uploadSource));
-        const applying = receiving
-            ? pauseForUpload(() => current() && !ugc.controlsPlayer)
-            : uploadCommand
-              ? ugc.applyCommand(frame, current)
-              : applyListeningFrame(frame, capturedAt, current, snapshot, targetId !== confirmedTargetId);
+        const applying =
+            receiving || directPause
+                ? pauseLocalPlayback(() => current() && !ugc.controlsPlayer)
+                : uploadCommand
+                  ? ugc.applyCommand(frame, current)
+                  : applyListeningFrame(frame, capturedAt, current, snapshot, targetId !== confirmedTargetId);
 
         void applying
             .then(() => {
@@ -499,6 +534,10 @@ export function installListeningRuntime(): void {
             })
             .finally(() => {
                 busy = false;
+
+                if (generation !== currentGeneration) {
+                    scheduleProcess();
+                }
             });
     };
     const scheduleProcess = () => {

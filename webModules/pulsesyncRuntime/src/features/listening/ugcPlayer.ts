@@ -211,7 +211,7 @@ export class NativeUploadPlayer {
         const player = getPlayerInstance();
         const playback = player?.playbackController?.getPlayback?.();
 
-        if (!player?.factory || !playback || !this.current() || ownedByOtherDevice()) {
+        if (controller !== getYnison() || !player?.factory || !playback || !this.current() || ownedByOtherDevice()) {
             return;
         }
 
@@ -222,7 +222,13 @@ export class NativeUploadPlayer {
 
         await playback.stop({ triggerAfterMediaEndPlaying: false });
 
-        if (!this.current() || playback.state.currentContext.value !== saved.context || ownedByOtherDevice()) {
+        if (
+            !this.current() ||
+            player !== getPlayerInstance() ||
+            controller !== getYnison() ||
+            playback.state.currentContext.value !== saved.context ||
+            ownedByOtherDevice()
+        ) {
             return;
         }
 
@@ -408,7 +414,19 @@ export class NativeUploadPlayer {
 
         const { playback, saved } = this.binding;
 
-        await playback.interrupt();
+        try {
+            await playback.interrupt();
+        } catch {
+            if (!this.ownsPlayer) {
+                return;
+            }
+
+            try {
+                await playback.stop({ triggerAfterMediaEndPlaying: false });
+            } catch {
+                console.warn('[PulseSync] Unable to stop shared audio before restoring the queue');
+            }
+        }
 
         if (!this.ownsPlayer) {
             return;

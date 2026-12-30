@@ -114,12 +114,15 @@ export function catalogItem(playable: YnisonPlayable): { trackId: string; albumI
     return { trackId, albumId };
 }
 
-export function currentLocalTrack(snapshot = getYnison()?.getLocalPlaybackSnapshot?.()): string | null {
+export function currentLocalTrack(
+    snapshot: YnisonLocalSnapshot | undefined,
+    player: YnisonPlayerState | null,
+): string | null {
     if (snapshot?.localTrackId) {
         return snapshot.localTrackId;
     }
 
-    const queue = snapshot?.playerState?.player_queue;
+    const queue = player?.player_queue;
     const playable = queue?.playable_list[queue.current_playable_index];
 
     return playable?.playable_type === 'TRACK' && !catalogItem(playable) ? playable.playable_id : null;
@@ -132,10 +135,9 @@ export function readListeningSource(
     snapshot = getYnison()?.getLocalPlaybackSnapshot?.(),
     synchronization: ListeningSynchronization = null,
     confirmedTargetId: string | null = null,
+    player = snapshot?.localTrackId ? null : (snapshot?.playerState ?? null),
 ) {
-    const player = snapshot?.playerState;
-
-    if (!player || snapshot.localTrackId) {
+    if (!player || !snapshot || snapshot.localTrackId) {
         return null;
     }
 
