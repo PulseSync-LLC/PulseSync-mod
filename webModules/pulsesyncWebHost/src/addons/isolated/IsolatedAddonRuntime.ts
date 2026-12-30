@@ -194,6 +194,7 @@ export class IsolatedAddonRuntime {
     private readonly subscriptionCleanups = new Map<string, () => void>()
     private currentSettings: unknown = {}
     private readonly resourceHooks = new Map<number, () => void>()
+    private readonly modalRequests = new Map<string, ApiRequest>()
     private readonly resourceCalls = new Map<
         number,
         { hookId: number; resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }
@@ -382,6 +383,28 @@ export class IsolatedAddonRuntime {
     }
 
     private checkApiRateLimit(request: ApiRequest) {
+        const [id] = request.args
+
+        if (
+            request.target === 'resources' &&
+            request.method === 'unregisterHook' &&
+            request.args.length === 1 &&
+            typeof id === 'number' &&
+            this.resourceHooks.has(id)
+        ) {
+            return
+        }
+
+        if (
+            request.target === undefined &&
+            request.method === 'closeModal' &&
+            request.args.length <= 2 &&
+            typeof id === 'string' &&
+            this.modalRequests.delete(id)
+        ) {
+            return
+        }
+
         const clientRead =
             request.target === undefined && request.args.length === 0 && LOCAL_CLIENT_READS.has(request.method)
         const storageRead =
@@ -394,9 +417,9 @@ export class IsolatedAddonRuntime {
         const bucket = clientRead ? this.clientReads : storageRead ? this.storageReads : this.apiCalls
         const windowMs = localRead ? 1000 : API_RATE_WINDOW_MS
         const limit = localRead ? MAX_LOCAL_READS_PER_SECOND : MAX_API_CALLS_PER_WINDOW
-        const now = Date.now()
+        const now = performance.now()
 
-        if (now - bucket.startedAt >= windowMs) {
+        if (!bucket.count || now - bucket.startedAt >= windowMs) {
             bucket.startedAt = now
             bucket.count = 0
         }
@@ -737,9 +760,20 @@ export class IsolatedAddonRuntime {
 
             stage = 'host'
 
-            const value = await Reflect.apply(method, api, args)
+            const modalId =
+                request.method === 'showModal' ? args[3] : request.method === 'showFormModal' ? args[2] : undefined
 
-            respond(value)
+            if (typeof modalId === 'string' && /^[a-f0-9-]{36}$/i.test(modalId) && !this.modalRequests.has(modalId)) {
+                this.modalRequests.set(modalId, request)
+            }
+
+            try {
+                respond(await Reflect.apply(method, api, args))
+            } finally {
+                if (typeof modalId === 'string' && this.modalRequests.get(modalId) === request) {
+                    this.modalRequests.delete(modalId)
+                }
+            }
         } catch (error) {
             const details = describeDiagnosticError(error, {
                 operation,
@@ -1043,6 +1077,7 @@ export class IsolatedAddonRuntime {
         }
 
         this.destroyed = true
+        this.modalRequests.clear()
         this.completeSettingsAction(this.pendingSettingsAction?.requestId, false)
         this.diagnostics.record({ operation: 'runtime.destroy', stage: 'lifecycle', status: 'started' })
         this.resourceLifetime.abort()
