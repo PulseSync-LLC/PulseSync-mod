@@ -523,7 +523,7 @@ class PulseSyncManager extends EventEmitter {
 
             if (action === 'failure') {
                 const quarantined = this.quarantineLegacyAsset(current, typeof payload.reason === 'string' ? payload.reason : 'legacy-execution-failed');
-                if (quarantined) this.publishLegacyAssets();
+                if (quarantined) this.publishLegacyAssets({ force: true });
                 return { allowed: false, quarantined: Boolean(quarantined) };
             }
 
@@ -1600,13 +1600,13 @@ class PulseSyncManager extends EventEmitter {
         };
     }
 
-    publishLegacyAssets() {
+    publishLegacyAssets({ force = false } = {}) {
         const currentSnapshot = this.getLegacyAssetsSnapshot();
         const fingerprint = JSON.stringify({
             styles: [...currentSnapshot.styles].sort((left, right) => left.id.localeCompare(right.id)),
             scripts: [...currentSnapshot.scripts].sort((left, right) => left.id.localeCompare(right.id)),
         });
-        if (fingerprint === this._legacyAssetsFingerprint) return currentSnapshot;
+        if (!force && fingerprint === this._legacyAssetsFingerprint) return currentSnapshot;
 
         this._legacyAssetsFingerprint = fingerprint;
         this._legacyAssetsRevision += 1;
