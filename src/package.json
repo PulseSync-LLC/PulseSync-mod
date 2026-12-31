@@ -84,7 +84,7 @@
         "REVOCATION_DEFENSE_ENABLED": false
     },
     "modification": {
-        "version": "2.4.0",
+        "version": "2.4.1",
         "realYMVersion": "5.133.2",
         "lastfm": {
             "apikey": "e6c5281b3221cb5d9b6684ec1a5f6f85",
