@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 type AddonErrorFallbackProps = {
     addonId: string
     error: Error
+    description?: string
     onRetry?: () => void
     onDismiss: () => void
     stopped?: boolean
@@ -254,7 +255,14 @@ const styles = `
 
 `
 
-export function AddonErrorFallback({ addonId, error, onRetry, onDismiss, stopped = false }: AddonErrorFallbackProps) {
+export function AddonErrorFallback({
+    addonId,
+    error,
+    description,
+    onRetry,
+    onDismiss,
+    stopped = false,
+}: AddonErrorFallbackProps) {
     const dialogRef = useRef<HTMLDialogElement>(null)
     const [titleId] = useState(() => `pulsesync-addon-error-${crypto.randomUUID()}`)
     const [closing, setClosing] = useState<{ error: Error; action: () => void } | null>(null)
@@ -333,10 +341,14 @@ export function AddonErrorFallback({ addonId, error, onRetry, onDismiss, stopped
                             </>
                         ) : (
                             <>
-                                Аддон <code>{addonId}</code> остановлен после ошибки.{' '}
-                                {onRetry
-                                    ? 'Попробуйте запустить его ещё раз.'
-                                    : 'Откройте страницу «Аддоны» в PulseSync, чтобы проверить состояние и повторить запуск.'}
+                                {description ?? (
+                                    <>
+                                        Аддон <code>{addonId}</code> остановлен после ошибки.
+                                        {onRetry && ' Попробуйте запустить его ещё раз.'}
+                                    </>
+                                )}
+                                {!onRetry &&
+                                    ' Откройте страницу «Аддоны» в PulseSync, чтобы проверить состояние и повторить запуск.'}
                             </>
                         )}
                     </p>

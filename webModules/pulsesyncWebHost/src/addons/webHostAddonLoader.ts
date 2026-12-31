@@ -189,7 +189,12 @@ function handleAddonFailure(addon: WebHostAsset, runtime: WebHostAssetRuntime, f
               }
             : undefined
 
-    reportAddonFailure(addon.id, error, retry)
+    const description =
+        failure.category === 'webhost-modules-clock-skew'
+            ? `Часы компьютера отстают от времени сервера больше чем на минуту. Чтобы запустить аддон «${addon.name}», синхронизируйте время в настройках системы.`
+            : undefined
+
+    reportAddonFailure({ addonId: addon.id, error, description, retry })
 
     if (!shouldQuarantine) {
         void reportRecoveryComplete(addon, failure.category)
@@ -208,9 +213,10 @@ function handleAddonFailure(addon: WebHostAsset, runtime: WebHostAssetRuntime, f
             .show?.({
                 ownerId: `webhost-modules-${addon.id}`,
                 message:
-                    failure.category === 'webhost-modules-reload-required'
+                    description ??
+                    (failure.category === 'webhost-modules-reload-required'
                         ? `Для запуска модулей аддона «${addon.name}» перезапустите Яндекс Музыку.`
-                        : `Не удалось запустить модули аддона «${addon.name}». Повторите включение аддона позже.`,
+                        : `Не удалось запустить модули аддона «${addon.name}». Повторите включение аддона позже.`),
                 durationMs: 7000,
             })
             .catch(() => {})

@@ -1,6 +1,7 @@
 type AddonFailure = {
     addonId: string
     error: Error
+    description?: string
     retry?: () => Promise<void>
     retrying?: boolean
 }
@@ -24,8 +25,8 @@ export function getNextAddonFailure(): AddonFailure | undefined {
     }
 }
 
-export function reportAddonFailure(addonId: string, error: Error, retry?: () => Promise<void>) {
-    failures.set(addonId, { addonId, error, retry })
+export function reportAddonFailure(failure: AddonFailure) {
+    failures.set(failure.addonId, failure)
     subscribers.forEach(subscriber => subscriber())
 }
 
@@ -49,7 +50,11 @@ export async function retryAddonFailure(addonId: string) {
         }
     } catch (error) {
         if (failures.get(addonId) === pending) {
-            reportAddonFailure(addonId, error instanceof Error ? error : new Error(String(error)), failure.retry)
+            reportAddonFailure({
+                addonId,
+                error: error instanceof Error ? error : new Error(String(error)),
+                retry: failure.retry,
+            })
         }
     }
 }
