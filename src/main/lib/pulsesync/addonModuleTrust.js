@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { moduleError, validAlias } = require('./addonModuleExecution.js');
 const trustedKeys = require('./addonModuleTrustedKeys.json');
 
+const MAX_CLOCK_LAG_MS = 60_000;
 const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 const normalizeModuleManifest = (manifest) => {
@@ -84,13 +85,14 @@ const verifyModuleToken = (token, type, keys = trustedKeys, now = Date.now()) =>
         !Number.isSafeInteger(payload.exp) ||
         !Number.isSafeInteger(payload.iat) ||
         payload.exp * 1000 <= now ||
-        payload.iat * 1000 > now + 5000 ||
+        payload.exp <= payload.iat ||
         payload.exp - payload.iat > (type === 'ps-addon-release-binding+jwt' ? 900 : 60)
     )
         throw moduleError('access-denied');
     if (!crypto.verify('RSA-SHA256', Buffer.from(`${parts[0]}.${parts[1]}`), keys[header.kid], Buffer.from(parts[2], 'base64url'))) {
         throw moduleError('integrity-mismatch');
     }
+    if (payload.iat * 1000 > now + MAX_CLOCK_LAG_MS) throw moduleError('clock-skew');
     return payload;
 };
 
